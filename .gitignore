@@ -52,3 +52,7 @@ yarn-error.log*
 
 # ZCode 本地会话目录
 .zcode/
+.gstack/
+
+# Local QA sessions, preview codes, and platform responses
+.task-evidence/

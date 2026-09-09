@@ -1,5 +1,7 @@
 # Geometry Wars 精髓调研与落地对照
 
+> 历史调研记录：文中的“本次”指此前版本，部分实现和性能数字已变化。2026-09-08 已补充旋翼体分裂、蛇身碰撞、加法光效、运行时恢复与性能对照；当前状态以 [优化与验证记录](docs/optimization-2026-09-08.md) 和源码为准。
+
 本文档沉淀对 Bizarre Creations《Geometry Wars》系列（Retro Evolved 1/2、GW3: Dimensions）的精髓调研结论，并逐条对照本项目（Geometry Fighter）当前实现状态：已保留、本次已落地、有意改造、或列入后续 backlog。调研结论来自 Wikipedia、Eurogamer 回顾与评测、Guardian 开发者访谈（Cakebread）、Digital Foundry 技术分析，以及社区公认的 Tuts+ 复刻参考实现（网格/粒子/Bloom 参数的事实标准）。
 
 ## 1. 系列 facts 速览

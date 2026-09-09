@@ -101,6 +101,11 @@ export class ReactiveGridLattice {
   private readonly scratch: LatticePoint = { x: 0, y: 0 }
   private readonly stiffness: number
   private readonly damping: number
+  private minimumColumn = 0
+  private minimumRow = 0
+  private rowCount = 0
+  private columnCount = 0
+  private spacing = 0
 
   constructor(stiffness: number, damping: number) {
     this.stiffness = stiffness
@@ -108,6 +113,14 @@ export class ReactiveGridLattice {
   }
 
   advance(layout: GridBounds, spacing: number, dt: number, target: WarpTargetFn): void {
+    if (this.minimumColumn !== layout.minimumColumn || this.minimumRow !== layout.minimumRow || this.rowCount !== layout.rowCount || this.columnCount !== layout.columnCount || this.spacing !== spacing) {
+      this.points.length = this.velocityX.length = this.velocityY.length = 0
+      this.minimumColumn = layout.minimumColumn
+      this.minimumRow = layout.minimumRow
+      this.rowCount = layout.rowCount
+      this.columnCount = layout.columnCount
+      this.spacing = spacing
+    }
     for (let column = layout.minimumColumn; column <= layout.maximumColumn; column += 1) {
       for (let row = layout.minimumRow; row <= layout.maximumRow; row += 1) {
         const pointIndex = gridPointIndex(layout, column, row)

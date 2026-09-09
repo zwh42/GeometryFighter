@@ -34,15 +34,8 @@ export const FIGHTER_INNER_PATH: readonly FighterPoint[] = [
   { forward: 4, side: 0 }
 ]
 
-export const FIGHTER_THRUSTER_PATH: readonly FighterPoint[] = [
-  { forward: -8, side: 5 },
-  { forward: -19, side: 0 },
-  { forward: -8, side: -5 }
-]
-
 export const FIGHTER_HULL_COLOR = FIGHTER_ART.hull
 export const FIGHTER_GLOW_COLOR = FIGHTER_ART.glow
-export const FIGHTER_THRUSTER_COLOR = FIGHTER_ART.thruster
 export const FIGHTER_OUTER_STROKE = STROKES.fighterOuter
 export const FIGHTER_INNER_STROKE = STROKES.fighterInner
 export const FIGHTER_OUTER_GLOW_STROKE = STROKES.fighterOuterGlow

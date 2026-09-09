@@ -7,11 +7,13 @@
 import {
   AIM_ASSIST_HALF_ANGLE,
   GeometryWorld,
+  SUPPORT_CHARGE_REQUIRED,
+  snakeSegmentRadius,
   clamp,
   length,
   weaponTier
 } from './simulation.ts'
-import type { Ally, Bullet, ControlState, Enemy, Geom, Supply, Vector, WorldEvent } from './simulation.ts'
+import type { Ally, Bullet, ControlState, Enemy, GameMode, Geom, Supply, Vector, WorldEvent } from './simulation.ts'
 import {
   DESIGN_WIDTH,
   GRID_SPACING,
@@ -26,7 +28,7 @@ import {
   titleGlowPulse
 } from './presentation.ts'
 import type { GridBounds } from './presentation.ts'
-import { ALLY_ART, COLORS, COMBAT_ART_SCALE, ENEMY_ART_RADIUS, GEOM_ART, GRID_LINES, LAYOUT, MISSILE_ART, PROJECTILE_ART, STROKES, SUPER_WEAPON_ART, TITLE_GLOW, TITLE_HALO, TOUCH, TYPOGRAPHY } from './design-tokens.ts'
+import { ALLY_ART, COLORS, COMBAT_ART_SCALE, ENEMY_ART_RADIUS, EXHAUST_ART, GEOM_ART, GRID_LINES, LAYOUT, MISSILE_ART, PROJECTILE_ART, STROKES, SUPPORT_ART, SUPER_EVENT_ART, SUPER_LABELS, SUPER_WEAPON_ART, TITLE_GLOW, TITLE_HALO, TOUCH, TYPOGRAPHY } from './design-tokens.ts'
 import type { GridLineStyle } from './design-tokens.ts'
 import { Synth } from './synth.ts'
 import { TouchControls } from './touch-controls.ts'
@@ -35,18 +37,16 @@ import {
   FIGHTER_GLOW_ALPHA,
   FIGHTER_GLOW_COLOR,
   FIGHTER_HULL_COLOR,
-  FIGHTER_INNER_GLOW_STROKE,
   FIGHTER_INNER_PATH,
   FIGHTER_INNER_STROKE,
   FIGHTER_OUTER_GLOW_STROKE,
   FIGHTER_OUTER_PATH,
-  FIGHTER_OUTER_STROKE,
-  FIGHTER_THRUSTER_COLOR,
-  FIGHTER_THRUSTER_PATH
+  FIGHTER_OUTER_STROKE
 } from './fighter-shape.ts'
 import { VectorRenderer } from './renderer.ts'
+import { ExhaustEmitter } from './exhaust.ts'
 import { TextLabel } from './text-surface.ts'
-import type { FrameCamera } from './gl-surface.ts'
+import type { FrameOptions } from './gl-surface.ts'
 import type { PlatformHost, TouchPoint } from './platform.ts'
 
 const DEATH_SLOW_SECONDS = 0.9
@@ -65,16 +65,20 @@ const GRID_WELL_RADIUS_REFERENCE = 13
 const GRID_WARP_CLAMP = 90
 const QUALITY_PARTICLE_BUDGETS = [Math.floor(MAX_PARTICLES * 0.4), Math.floor(MAX_PARTICLES * 0.7), MAX_PARTICLES]
 const HIGH_SCORE_KEY = 'geometry-fighter-high-score'
+const DEADLINE_HIGH_SCORE_KEY = 'geometry-fighter-deadline-high-score'
+const MODE_CARD_WIDTH = 294
+const MODE_CARD_HEIGHT = 106
+const MODE_CARD_X = 157
 const HIGH_SCORE_WRITE_INTERVAL = 2
 const HUD_REFRESH_INTERVAL = 0.1
 const BACKGROUND_RGB: readonly [number, number, number] = [0, 0, 6 / 255]
 const OVERLOAD_ICON_FLAT: readonly number[] = [2, 11, -5, -1, 1, -1, -2, -11, 7, 3, 1, 3]
 const REPULSAR_SHELL_FLAT: readonly number[] = [1, 0, 0.15, 0.62, -0.72, 0.42, -0.35, 0, -0.72, -0.42, 0.15, -0.62]
-const REPULSAR_TAIL_FLAT: readonly number[] = [-0.72, 0.42, -1, 0, -0.72, -0.42]
 const MISSILE_CONTRAIL_ALPHAS: readonly number[] = [0.35, 0.18, 0.11, 0.08]
 
 export interface FrameSink {
-  drawFrame(renderer: VectorRenderer, labels: readonly TextLabel[], options: { camera: FrameCamera; background: readonly [number, number, number] }): void
+  readonly available?: boolean
+  drawFrame(renderer: VectorRenderer, labels: readonly TextLabel[], options: FrameOptions): void
 }
 
 interface Particle extends Vector {
@@ -96,10 +100,6 @@ interface Ripple extends Vector {
   color: string
 }
 
-interface TrailPoint extends Vector {
-  life: number
-}
-
 interface Star extends Vector {
   size: number
   phase: number
@@ -111,10 +111,12 @@ interface Burst {
   readonly color: string
   readonly count: number
   readonly speed: number
+  readonly angle?: number
+  readonly duration?: number
 }
 
 interface LabelSpec {
-  readonly name: 'score' | 'status' | 'title' | 'subtitle' | 'prompt' | 'message'
+  readonly name: 'score' | 'status' | 'title' | 'subtitle' | 'prompt' | 'message' | 'survival' | 'deadline' | 'timer' | 'charge'
   readonly width: number
   readonly height: number
   readonly fontSize: number
@@ -130,7 +132,11 @@ const LABEL_SPECS: readonly LabelSpec[] = [
   { name: 'title', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.display, lineHeight: TYPOGRAPHY.displayLineHeight, align: 'center', monospace: false, display: true },
   { name: 'subtitle', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.subtitle, lineHeight: TYPOGRAPHY.subtitle + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: false },
   { name: 'prompt', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.prompt, lineHeight: TYPOGRAPHY.prompt + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: false },
-  { name: 'message', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.message, lineHeight: TYPOGRAPHY.message + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: true }
+  { name: 'message', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.message, lineHeight: TYPOGRAPHY.message + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: true },
+  { name: 'survival', width: MODE_CARD_WIDTH, height: MODE_CARD_HEIGHT, fontSize: 24, lineHeight: 34, align: 'center', monospace: false },
+  { name: 'deadline', width: MODE_CARD_WIDTH, height: MODE_CARD_HEIGHT, fontSize: 24, lineHeight: 34, align: 'center', monospace: false },
+  { name: 'timer', width: 210, height: 54, fontSize: 32, lineHeight: 38, align: 'center', monospace: true },
+  { name: 'charge', width: 82, height: 60, fontSize: 18, lineHeight: 24, align: 'center', monospace: false }
 ]
 
 function fighterFlat(points: readonly { forward: number; side: number }[]): number[] {
@@ -141,7 +147,6 @@ function fighterFlat(points: readonly { forward: number; side: number }[]): numb
 
 const FIGHTER_OUTER_FLAT = fighterFlat(FIGHTER_OUTER_PATH)
 const FIGHTER_INNER_FLAT = fighterFlat(FIGHTER_INNER_PATH)
-const FIGHTER_THRUSTER_FLAT = fighterFlat(FIGHTER_THRUSTER_PATH)
 
 // Missile silhouette in local frame: +forward is the nose, +side is one wing.
 const MISSILE_HULL_FLAT: readonly number[] = [
@@ -189,8 +194,9 @@ export class GameApp {
   private readonly rightStick = this.touchControls.right
   private readonly keys = new Set<string>()
   private readonly particles: Particle[] = []
+  private readonly particlePool: Particle[] = []
   private readonly ripples: Ripple[] = []
-  private readonly playerTrail: TrailPoint[] = []
+  private readonly exhaust = new ExhaustEmitter()
   private readonly stars: Star[] = []
   private readonly gridWells: number[] = []
   private readonly activeGridRipples: Ripple[] = []
@@ -200,7 +206,7 @@ export class GameApp {
   private readonly pathScratch: number[] = []
   private readonly platform: PlatformHost
   private readonly sink: FrameSink
-  private readonly glCanvas: { width: number; height: number }
+  private readonly glCanvas: { width: number; height: number; addEventListener?(type: string, handler: () => void): void }
   private gridLayout: GridBounds = gridBounds(DESIGN_WIDTH, 1280, GRID_SPACING)
   private particleReplaceCursor = 0
   private frameDt = 0.016
@@ -209,16 +215,33 @@ export class GameApp {
   private slowMotion = 0
   private qualityTier = 2
   private qualityHold = 0
+  private qualityDirection = 0
   private frameCost = 16.7
+  private frameWork = 0
   private particleBudget = MAX_PARTICLES
   private messageTimer = 0
   private time = 0
   private highScoreClock = 0
   private storedHighScore = 0
+  private savedHighScore = 0
+  private readonly modeScores: Partial<Record<GameMode, number>> = {}
   private hudClock = 0
   private hudState = ''
   private lastFrameAt = 0
   private running = false
+  private visible = true
+  private contextReady = true
+  private framePending = false
+  private frameGeneration = 0
+  private frame = this.makeFrame()
+  private readonly keyboardMove: Vector = { x: 0, y: 0 }
+  private readonly keyboardAim: Vector = { x: 0, y: 0 }
+  private readonly frameOptions = {
+    camera: { halfWidth: 360, halfHeight: 640, offsetX: 0, offsetY: 0 },
+    background: BACKGROUND_RGB,
+    bloomIntensity: 0
+  }
+  private readonly gridTarget = (x: number, y: number, output: Vector): void => this.warpTarget(x, y, output)
   private unitsPerCssPixel = 1
   private metricsWidth = 390
   private metricsHeight = 844
@@ -228,7 +251,6 @@ export class GameApp {
   private safeRight = 0
   private safeTop = 0
   private menuBottomWorld = 0
-  private lastPlayerPosition: Vector = { x: 0, y: 0 }
   private wasPlayerAlive = false
   private demoMode: 'play' | 'missile' | null = null
   private demoElapsed = 0
@@ -247,7 +269,12 @@ export class GameApp {
       for (const label of this.labels) label.dirty = true
     })
     this.populateStars()
-    this.storedHighScore = Number(platform.storageGet(HIGH_SCORE_KEY) || 0)
+    for (let index = 0; index < MAX_PARTICLES; index += 1) {
+      this.particlePool.push({ x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, size: 0, color: COLORS.white, drag: 0 })
+    }
+    this.storedHighScore = Math.max(0, Number(platform.storageGet(HIGH_SCORE_KEY)) || 0)
+    this.savedHighScore = this.storedHighScore
+    this.modeScores.survival = this.storedHighScore
     this.world.highScore = this.storedHighScore
     this.resizeWorld()
   }
@@ -257,13 +284,14 @@ export class GameApp {
     this.running = true
     this.bindInput()
     this.lastFrameAt = this.platform.now()
-    this.platform.requestFrame(this.frame)
+    this.requestNextFrame()
   }
 
   // Browser-preview art QA hook: a hands-free run that moves and fires on its
   // own so combat frames can be captured without touch input.
   runHandsFreeDemo(missiles: boolean): void {
     this.world.reset()
+    this.exhaust.reset()
     this.demoMode = missiles ? 'missile' : 'play'
     if (missiles) this.world.missileTimer = Number.POSITIVE_INFINITY
   }
@@ -294,13 +322,39 @@ export class GameApp {
       up: (event) => this.keys.delete(event.key.toLowerCase())
     })
     this.platform.onVisibility((visible) => {
+      this.visible = visible
       if (!visible) {
-        this.touchControls.end(this.leftStick.id)
-        this.touchControls.end(this.rightStick.id)
-        this.syncSticks()
+        this.suspendRun()
+      } else {
+        this.lastFrameAt = this.platform.now()
+        this.requestNextFrame()
       }
     })
+    this.glCanvas.addEventListener?.('webglcontextlost', () => {
+      this.contextReady = false
+      this.suspendRun()
+    })
+    this.glCanvas.addEventListener?.('webglcontextrestored', () => {
+      this.contextReady = true
+      this.lastFrameAt = this.platform.now()
+      this.requestNextFrame()
+    })
     this.platform.onResize(() => this.resizeWorld())
+  }
+
+  private suspendRun(): void {
+    this.frameGeneration += 1
+    this.frame = this.makeFrame()
+    this.framePending = false
+    this.keys.clear()
+    this.touchControls.end(this.leftStick.id)
+    this.touchControls.end(this.rightStick.id)
+    this.syncSticks()
+    this.controls.start = false
+    this.controls.pause = false
+    if (this.world.state === 'playing') this.world.state = 'paused'
+    this.synth.setPaused(true)
+    this.persistHighScore(0, true)
   }
 
   private resizeWorld(): void {
@@ -320,6 +374,7 @@ export class GameApp {
     this.safeAreaHeightWorld = Math.max(0, (metrics.height - metrics.safeTop - metrics.safeBottom) * this.unitsPerCssPixel)
     this.menuBottomWorld = metrics.menuBottom * this.unitsPerCssPixel
     this.gridLayout = gridBounds(this.world.width, this.world.height, GRID_SPACING)
+    this.exhaust.reset()
     this.syncSticks()
   }
 
@@ -332,9 +387,25 @@ export class GameApp {
   }
 
   private onTouchStart(point: TouchPoint): void {
+    if (!this.contextReady || this.sink.available === false) return
     this.synth.unlock()
+    const worldPoint = this.touchToWorld(point)
+    if (this.world.state === 'title' || this.world.state === 'gameover') {
+      if (Math.abs(worldPoint.y - this.modeCardY()) <= MODE_CARD_HEIGHT * 0.5) {
+        if (Math.abs(worldPoint.x + MODE_CARD_X) <= MODE_CARD_WIDTH * 0.5) {
+          this.startMode('survival')
+          return
+        }
+        if (Math.abs(worldPoint.x - MODE_CARD_X) <= MODE_CARD_WIDTH * 0.5) {
+          this.startMode('deadline')
+          return
+        }
+      }
+      this.startMode(this.world.mode)
+    }
+    if (this.world.state === 'paused') this.world.state = 'playing'
     this.controls.start = true
-    this.touchControls.start(this.touchToWorld(point))
+    this.touchControls.start(worldPoint)
     this.syncSticks()
   }
 
@@ -353,15 +424,52 @@ export class GameApp {
     this.controls.move = vectors.move
     this.controls.aim = vectors.aim
     this.controls.engaged = vectors.engaged
+    this.controls.independentAim = !this.touchControls.singleHanded
   }
 
   private onKeyDown(key: string): void {
+    const held = this.keys.has(key)
     this.keys.add(key)
+    if (!held && (this.world.state === 'title' || this.world.state === 'gameover') && (key === '1' || key === '2')) {
+      this.synth.unlock()
+      this.startMode(key === '1' ? 'survival' : 'deadline')
+    }
     if (key === 'enter') {
       this.synth.unlock()
       this.controls.start = true
     }
-    if (key === 'p' || key === 'escape') this.controls.pause = true
+    if (!held && (key === 'p' || key === 'escape')) this.controls.pause = true
+  }
+
+  private modeCardY(): number {
+    return this.world.height < 600 ? -104 + this.compactMenuOffset() : -230
+  }
+
+  private compactMenuOffset(): number {
+    return Math.max(0, this.world.height - this.safeAreaBottomWorld - 14)
+  }
+
+  private startMode(mode: GameMode): void {
+    this.persistHighScore(0, true)
+    this.modeScores[this.world.mode] = this.storedHighScore
+    const key = mode === 'deadline' ? DEADLINE_HIGH_SCORE_KEY : HIGH_SCORE_KEY
+    const record = this.modeScores[mode] ?? Math.max(0, Number(this.platform.storageGet(key)) || 0)
+    this.modeScores[mode] = record
+    this.storedHighScore = this.savedHighScore = record
+    this.highScoreClock = 0
+    this.world.reset(mode)
+    this.world.highScore = record
+    this.demoMode = null
+    this.slowMotion = this.shakeIntensity = this.flashIntensity = 0
+    while (this.particles.length > 0) this.particlePool.push(this.particles.pop() as Particle)
+    this.ripples.length = 0
+    this.exhaust.reset()
+    this.touchControls.end(this.leftStick.id)
+    this.touchControls.end(this.rightStick.id)
+    this.syncSticks()
+    this.controls.start = false
+    this.controls.pause = false
+    this.hudClock = 0
   }
 
   private updateKeyboard(): void {
@@ -372,25 +480,52 @@ export class GameApp {
     const aimY = Number(keys.has('i')) - Number(keys.has('k'))
     if (moveX || moveY) {
       const size = length(moveX, moveY)
-      this.controls.move = { x: moveX / size, y: moveY / size }
-    } else if (!this.leftStick.active) this.controls.move = { x: 0, y: 0 }
+      this.keyboardMove.x = moveX / size
+      this.keyboardMove.y = moveY / size
+      this.controls.move = this.keyboardMove
+    } else if (!this.leftStick.active) {
+      this.keyboardMove.x = this.keyboardMove.y = 0
+      this.controls.move = this.keyboardMove
+    }
     if (aimX || aimY) {
       const size = length(aimX, aimY)
-      this.controls.aim = { x: aimX / size, y: aimY / size }
-    } else if (!this.rightStick.active && !(this.touchControls.singleHanded && this.leftStick.active)) this.controls.aim = { x: 0, y: 0 }
+      this.keyboardAim.x = aimX / size
+      this.keyboardAim.y = aimY / size
+      this.controls.aim = this.keyboardAim
+    } else if (!this.rightStick.active && !(this.touchControls.singleHanded && this.leftStick.active)) {
+      this.keyboardAim.x = this.keyboardAim.y = 0
+      this.controls.aim = this.keyboardAim
+    }
     this.controls.engaged = this.leftStick.active || (this.touchControls.singleHanded && Boolean(moveX || moveY))
   }
 
-  private readonly frame = (): void => {
-    if (!this.running) return
-    const now = this.platform.now()
-    const dt = clamp((now - this.lastFrameAt) / 1000, 0, 0.05)
-    this.lastFrameAt = now
-    this.update(dt)
+  private requestNextFrame(): void {
+    if (!this.running || !this.visible || !this.contextReady || this.framePending) return
+    this.framePending = true
     this.platform.requestFrame(this.frame)
   }
 
-  update(dt: number): void {
+  private makeFrame(): () => void {
+    const generation = this.frameGeneration
+    return () => {
+      if (generation === this.frameGeneration) this.runFrame()
+    }
+  }
+
+  private runFrame(): void {
+    this.framePending = false
+    if (!this.running || !this.visible || !this.contextReady) return
+    const now = this.platform.now()
+    const activeDt = Math.max(0, (now - this.lastFrameAt) / 1000)
+    const dt = Math.min(activeDt, 0.05)
+    this.lastFrameAt = now
+    this.update(dt, activeDt)
+    this.requestNextFrame()
+  }
+
+  update(dt: number, activeDt = dt): void {
+    const started = this.platform.now()
+    if (this.sink.available === false && this.world.state === 'playing') this.suspendRun()
     const frameMs = Math.min(50, dt * 1000)
     this.frameCost += (frameMs - this.frameCost) * 0.08
     this.frameDt = Math.min(dt, 0.034)
@@ -399,7 +534,12 @@ export class GameApp {
     this.updateKeyboard()
     if (this.demoMode) {
       this.demoElapsed += dt
-      this.controls.move = { x: Math.cos(this.demoElapsed * 0.6) * 0.5, y: Math.sin(this.demoElapsed * 0.8) * 0.6 }
+      this.keyboardMove.x = Math.cos(this.demoElapsed * 0.6) * 0.5
+      this.keyboardMove.y = Math.sin(this.demoElapsed * 0.8) * 0.6
+      this.controls.move = this.keyboardMove
+      this.keyboardAim.x = Math.cos(this.demoElapsed * 0.8)
+      this.keyboardAim.y = Math.sin(this.demoElapsed * 0.8)
+      this.controls.aim = this.keyboardAim
       this.controls.engaged = true
       if (this.demoMode === 'missile') this.world.missileTimer = Number.POSITIVE_INFINITY
     }
@@ -408,26 +548,33 @@ export class GameApp {
     const scaledDt = dt * timeScale
     // Synth updates first so this frame's world update sees the freshest beat
     // snapshot instead of one lagging a frame behind the audible grid.
+    this.synth.setPaused(this.world.state === 'paused')
     this.synth.update(this.time, this.world.state === 'playing')
-    this.world.update(scaledDt, this.controls, this.synth.beatSnapshot())
+    this.world.update(scaledDt, this.controls, this.synth.beatSnapshot(), activeDt)
+    this.synth.setPaused(this.world.state === 'paused')
     this.controls.start = false
     this.controls.pause = false
     this.processWorldEvents(this.world.consumeEvents())
     this.updateVisualState(Math.min(scaledDt, 0.034))
     this.updateFeedback(dt)
-    this.render()
     this.updateInterface(dt)
-    this.persistHighScore(dt)
+    this.render()
+    this.persistHighScore(dt, this.world.state === 'gameover')
+    this.frameWork += (Math.max(0, this.platform.now() - started) - this.frameWork) * 0.08
   }
 
   private evaluateQuality(dt: number): void {
-    this.qualityHold += dt
-    if (this.qualityHold < 0.75) return
-    if (this.frameCost > 21.5 && this.qualityTier > 0) {
+    const overloaded = this.frameCost > 18.5 && this.qualityTier > 0
+    const recovered = this.frameCost < 17.2 && this.frameWork < 10 && this.qualityTier < 2
+    const direction = overloaded ? -1 : recovered ? 1 : 0
+    this.qualityHold = direction !== 0 && direction === this.qualityDirection ? this.qualityHold + dt : direction === 0 ? 0 : dt
+    this.qualityDirection = direction
+    if (overloaded && this.qualityHold >= 0.75) {
       this.qualityTier -= 1
       this.particleBudget = QUALITY_PARTICLE_BUDGETS[this.qualityTier]
+      while (this.particles.length > this.particleBudget) this.particlePool.push(this.particles.pop() as Particle)
       this.qualityHold = 0
-    } else if (this.frameCost < 15.2 && this.qualityTier < 2) {
+    } else if (recovered && this.qualityHold >= 4) {
       this.qualityTier += 1
       this.particleBudget = QUALITY_PARTICLE_BUDGETS[this.qualityTier]
       this.qualityHold = 0
@@ -439,7 +586,7 @@ export class GameApp {
   }
 
   private updateFeedback(dt: number): void {
-    this.shakeIntensity *= Math.exp(-5.5 * dt)
+    this.shakeIntensity *= Math.exp(-14 * dt)
     if (this.shakeIntensity < 0.05) this.shakeIntensity = 0
     this.flashIntensity = Math.max(0, this.flashIntensity - dt * 2.4)
   }
@@ -447,18 +594,30 @@ export class GameApp {
   private processWorldEvents(events: WorldEvent[]): void {
     for (const event of events) {
       if (event.kind === 'shoot') {
-        this.spawnBurst({ x: event.x, y: event.y, color: COLORS.yellow, count: Math.min(4, event.amount), speed: 70 })
-        this.addRipple({ x: event.x, y: event.y, radius: 6, speed: 120, life: 0.22, maxLife: 0.22, strength: 5, color: event.color })
-        this.synth.tone(360 + event.amount * 65, 0.035, 0.018, 'square', 1.7)
+        const angle = event.angle ?? this.world.player.angle
+        const muzzle = 19 * this.unitsPerCssPixel
+        this.spawnBurst({ x: event.x + Math.cos(angle) * muzzle, y: event.y + Math.sin(angle) * muzzle, color: COLORS.yellow, count: 3, speed: 160, angle, duration: 0.075 })
+        this.synth.tone(780 + event.amount * 45, 0.045, 0.026, 'square', 0.28)
+      } else if (event.kind === 'hit') {
+        const blocked = event.amount === 0
+        this.spawnBurst({ x: event.x, y: event.y, color: blocked ? event.color : COLORS.white, count: blocked ? 3 : 6, speed: blocked ? 125 : 220, angle: event.angle === undefined ? undefined : event.angle + Math.PI, duration: 0.18 })
+        this.synth.tone(blocked ? 260 : 920, blocked ? 0.025 : 0.04, blocked ? 0.014 : 0.025, 'triangle', 0.3)
       } else if (event.kind === 'kill') {
         const count = event.weight > 0 ? event.weight : 26
-        this.spawnBurst({ x: event.x, y: event.y, color: event.color, count, speed: 235 })
-        this.addRipple({ x: event.x, y: event.y, radius: 10, speed: 270, life: 0.65, maxLife: 0.65, strength: Math.min(40, 14 + count * 0.28), color: event.color })
-        this.addShake(Math.min(7, 1.2 + count * 0.06))
-        this.synth.tone(90, 0.1, 0.04, 'sawtooth', 0.42)
+        this.spawnBurst({ x: event.x, y: event.y, color: event.color, count, speed: 290, angle: event.angle, duration: 0.52 })
+        this.spawnBurst({ x: event.x, y: event.y, color: COLORS.white, count: 5, speed: 420, duration: 0.12 })
+        this.addRipple({ x: event.x, y: event.y, radius: 5, speed: 240, life: 0.34, maxLife: 0.34, strength: Math.min(40, 14 + count * 0.28), color: event.color })
+        this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(4.5, 1.1 + count * 0.04))
+        this.synth.tone(180 - Math.min(90, count), 0.085 + count * 0.0006, Math.min(0.048, 0.028 + count * 0.00024), 'sawtooth', 0.25)
+        this.synth.tone(1250, 0.025, 0.022, 'triangle', 0.22)
       } else if (event.kind === 'geom') {
         this.spawnBurst({ x: event.x, y: event.y, color: GEOM_ART.core, count: 3, speed: 95 })
         this.synth.tone(860 + event.amount * 18, 0.05, 0.03, 'sine', 1.45)
+      } else if (event.kind === 'shield') {
+        this.spawnBurst({ x: event.x, y: event.y, color: event.color, count: 32, speed: 260, duration: 0.4 })
+        this.addRipple({ x: event.x, y: event.y, radius: 18, speed: 160, life: 0.3, maxLife: 0.3, strength: 22, color: event.color })
+        this.showMessage('护盾破裂', event.color, 0.8)
+        this.synth.tone(640, 0.15, 0.045, 'triangle', 0.16)
       } else if (event.kind === 'death') {
         this.spawnBurst({ x: event.x, y: event.y, color: COLORS.white, count: 220, speed: 360 })
         this.addRipple({ x: event.x, y: event.y, radius: 15, speed: 560, life: 0.9, maxLife: 0.9, strength: 44, color: COLORS.red })
@@ -494,26 +653,28 @@ export class GameApp {
 
   private spawnBurst(burst: Burst): void {
     for (let index = 0; index < burst.count; index += 1) {
-      const angle = Math.random() * Math.PI * 2
+      const angle = burst.angle !== undefined && index % 4 !== 0 ? burst.angle + (Math.random() - 0.5) * 2.2 : Math.random() * Math.PI * 2
       const velocity = burst.speed * (0.25 + Math.random() * 0.75)
-      const life = 0.25 + Math.random() * 0.75
+      const life = burst.duration === undefined ? 0.25 + Math.random() * 0.75 : burst.duration * (0.4 + Math.random() * 0.6)
       const color = index % 3 === 2 ? COLORS.white : burst.color
+      let particle: Particle
       if (this.particles.length < this.particleBudget) {
-        this.particles.push({ x: burst.x, y: burst.y, vx: Math.cos(angle) * velocity, vy: Math.sin(angle) * velocity, life, maxLife: life, size: 1.2 + Math.random() * 3.6, color, drag: 1.5 + Math.random() * 3 })
-        continue
+        particle = this.particlePool.pop() as Particle
+        this.particles.push(particle)
+      } else {
+        if (this.particles.length === 0) return
+        particle = this.particles[this.particleReplaceCursor % this.particles.length]
+        this.particleReplaceCursor = (this.particleReplaceCursor + 1) % this.particles.length
       }
-      if (this.particles.length === 0) return
-      const particle = this.particles[this.particleReplaceCursor % this.particles.length]
       particle.x = burst.x
       particle.y = burst.y
       particle.vx = Math.cos(angle) * velocity
       particle.vy = Math.sin(angle) * velocity
       particle.life = life
       particle.maxLife = life
-      particle.size = 1.2 + Math.random() * 3.6
+      particle.size = 0.65 + Math.random() * 1.65
       particle.color = color
       particle.drag = 1.5 + Math.random() * 3
-      this.particleReplaceCursor = (this.particleReplaceCursor + 1) % this.particles.length
     }
   }
 
@@ -534,7 +695,10 @@ export class GameApp {
       particle.vx *= drag
       particle.vy *= drag
       particle.life -= dt
-      if (particle.life <= 0) continue
+      if (particle.life <= 0) {
+        this.particlePool.push(particle)
+        continue
+      }
       this.particles[particleCount] = particle
       particleCount += 1
     }
@@ -556,14 +720,9 @@ export class GameApp {
         this.spawnBurst({ x: this.world.player.x, y: this.world.player.y, color: COLORS.cyan, count: 24, speed: 260 })
         this.synth.tone(520, 0.2, 0.05, 'triangle', 1.2)
       }
-      const moved = length(this.world.player.x - this.lastPlayerPosition.x, this.world.player.y - this.lastPlayerPosition.y)
-      if (moved > 2) this.playerTrail.push({ x: this.world.player.x, y: this.world.player.y, life: 0.34 })
-      this.lastPlayerPosition.x = this.world.player.x
-      this.lastPlayerPosition.y = this.world.player.y
     }
     this.wasPlayerAlive = this.world.player.alive && this.world.state === 'playing'
-    for (const point of this.playerTrail) point.life -= dt
-    while (this.playerTrail.length > 30 || (this.playerTrail.length > 0 && this.playerTrail[0].life <= 0)) this.playerTrail.shift()
+    this.exhaust.update(this.world.state === 'paused' ? 0 : dt, this.world.player, this.world.state === 'playing', this.qualityTier, this.unitsPerCssPixel)
     this.messageTimer -= dt
     if (this.messageTimer <= 0) this.labelOf('message').visible = false
   }
@@ -574,7 +733,9 @@ export class GameApp {
     this.renderGrid(renderer)
     this.renderEffects(renderer)
     this.renderEntities(renderer)
+    this.renderCharge(renderer)
     this.renderControls(renderer)
+    this.renderModeCards(renderer)
     const titleGlow = this.world.state === 'title' ? titleGlowPulse(this.time) : 0
     this.labelOf('title').glow = titleGlow
     if (titleGlow > 0) this.renderTitleHalo(renderer, titleGlow)
@@ -589,22 +750,19 @@ export class GameApp {
     }
     const jitterX = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity : 0
     const jitterY = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity : 0
-    this.sink.drawFrame(renderer, this.labels, {
-      camera: {
-        halfWidth: this.world.width * 0.5,
-        halfHeight: this.world.height * 0.5,
-        offsetX: -jitterX,
-        offsetY: -jitterY
-      },
-      background: BACKGROUND_RGB
-    })
+    this.frameOptions.camera.halfWidth = this.world.width * 0.5
+    this.frameOptions.camera.halfHeight = this.world.height * 0.5
+    this.frameOptions.camera.offsetX = -jitterX
+    this.frameOptions.camera.offsetY = -jitterY
+    this.frameOptions.bloomIntensity = this.qualityTier === 2 ? (this.world.state === 'gameover' ? 0.18 : 0.85) : 0
+    this.sink.drawFrame(renderer, this.labels, this.frameOptions)
   }
 
   // Fluorescent backdrop for the title sign: stacked flat discs fake a radial
   // falloff and one magenta ring keeps blooming outward in cycles, all riding
   // the same titleGlowPulse flicker as the additive glyph bloom.
   private renderTitleHalo(renderer: VectorRenderer, glow: number): void {
-    const y = LAYOUT.titleY
+    const y = this.labelOf('title').y
     for (const disc of TITLE_HALO.discs) {
       renderer.setColor(TITLE_GLOW.cyan, Math.round(disc.alpha * glow))
       renderer.disc(0, y, disc.radius, 26)
@@ -629,6 +787,7 @@ export class GameApp {
       renderer.disc(star.x * width, star.y * height, star.size, 8)
     }
     this.drawGridLines(renderer, GRID_LINES.main)
+    if (this.qualityTier >= 1) this.drawFineGrid(renderer)
     renderer.setWidth(STROKES.gridBoundary)
     renderer.setColor(COLORS.white, 230)
     renderer.rectStroke(-width * 0.5 + LAYOUT.arenaInset, -height * 0.5 + LAYOUT.arenaInset, width - LAYOUT.arenaInset * 2, height - LAYOUT.arenaInset * 2)
@@ -642,11 +801,12 @@ export class GameApp {
       const grace = enemy.spawnGrace > 0 ? enemy.spawnGrace : 0.45
       const materializing = clamp(enemy.spawnTimer / grace, 0, 1)
       if (materializing >= 1) continue
-      const bulk = ENEMY_ART_RADIUS[enemy.kind] / GRID_WELL_RADIUS_REFERENCE
+      const artRadius = ENEMY_ART_RADIUS[enemy.kind] * enemy.childScale
+      const bulk = artRadius / GRID_WELL_RADIUS_REFERENCE
       this.gridWells.push(
         enemy.x,
         enemy.y,
-        GRID_WELL_REACH_BASE + ENEMY_ART_RADIUS[enemy.kind] * GRID_WELL_REACH_SCALE * Math.sqrt(enemy.mass),
+        GRID_WELL_REACH_BASE + artRadius * GRID_WELL_REACH_SCALE * Math.sqrt(enemy.mass),
         GRID_WELL_STRENGTH * enemy.mass * bulk * bulk * (1 - materializing)
       )
     }
@@ -657,7 +817,7 @@ export class GameApp {
     }
 
     const dt = this.frameDt
-    this.gridLattice.advance(layout, spacing, dt, (x, y, output) => this.warpTarget(x, y, output))
+    this.gridLattice.advance(layout, spacing, dt, this.gridTarget)
     for (const bullet of this.world.bullets) {
       if (bullet.life <= 0) continue
       const speed = length(bullet.vx, bullet.vy)
@@ -745,12 +905,27 @@ export class GameApp {
     renderer.rectStroke(-halfWidth, -halfHeight, this.world.width, this.world.height)
   }
 
-  private renderEffects(renderer: VectorRenderer): void {
-    for (const point of this.playerTrail) {
-      const alpha = clamp(point.life / 0.34, 0, 1)
-      renderer.setColor(COLORS.cyan, Math.floor(alpha * 55))
-      renderer.disc(point.x, point.y, 10 * alpha, 8)
+  private drawFineGrid(renderer: VectorRenderer): void {
+    const layout = this.gridLayout
+    const points = this.gridLattice.points
+    renderer.setWidth(GRID_LINES.fine.lineWidth)
+    renderer.setColor(GRID_LINES.fine.color, GRID_LINES.fine.alpha)
+    for (let column = 0; column < layout.columnCount - 1; column += 1) {
+      for (let row = 0; row < layout.rowCount - 1; row += 1) {
+        const index = column * layout.rowCount + row
+        const a = points[index]
+        const b = points[index + 1]
+        const c = points[index + layout.rowCount]
+        const d = points[index + layout.rowCount + 1]
+        renderer.segment((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (c.x + d.x) * 0.5, (c.y + d.y) * 0.5)
+        renderer.segment((a.x + c.x) * 0.5, (a.y + c.y) * 0.5, (b.x + d.x) * 0.5, (b.y + d.y) * 0.5)
+      }
     }
+  }
+
+  private renderEffects(renderer: VectorRenderer): void {
+    renderer.setBlendMode('additive')
+    this.renderExhaust(renderer)
     const tailScale = 0.035
     if (this.qualityTier === 2) {
       for (const particle of this.particles) {
@@ -780,10 +955,37 @@ export class GameApp {
     for (const ripple of this.ripples) {
       const alpha = clamp(ripple.life / ripple.maxLife, 0, 1)
       renderer.setWidth(STROKES.rippleMain)
-      renderer.setColor(ripple.color, Math.floor(alpha * 230))
+      renderer.setColor(ripple.color, Math.floor(alpha * (ripple.strength >= 40 ? 190 : 100)))
       renderer.ring(ripple.x, ripple.y, ripple.radius)
     }
     for (const bullet of this.world.bullets) this.drawBullet(renderer, bullet, false)
+    renderer.setBlendMode('alpha')
+  }
+
+  private renderExhaust(renderer: VectorRenderer): void {
+    const exhaust = this.exhaust
+    for (let index = 0; index < exhaust.count; index += 1) {
+      const spark = exhaust.sparks[index]
+      const life = spark.life / spark.duration
+      const tail = 0.024 + life * 0.018
+      if (this.qualityTier === 2) {
+        renderer.setColor(EXHAUST_ART.glow, Math.floor(life * 42))
+        renderer.setWidth(spark.width * 4)
+        renderer.segment(spark.x, spark.y, spark.x - spark.vx * tail, spark.y - spark.vy * tail)
+      }
+      renderer.setColor(life > 0.78 ? EXHAUST_ART.hot : life > 0.35 ? EXHAUST_ART.gold : EXHAUST_ART.ember, Math.floor(life * 225))
+      renderer.setWidth(spark.width * Math.min(1, life * 3))
+      renderer.segment(spark.x, spark.y, spark.x - spark.vx * tail, spark.y - spark.vy * tail)
+    }
+    if (exhaust.strength > 0) {
+      const jet = (10 + Math.sin(this.time * 51) * 2) * exhaust.strength * this.unitsPerCssPixel
+      renderer.setColor(EXHAUST_ART.gold, Math.floor(exhaust.strength * 190))
+      renderer.setWidth(2.8 * this.unitsPerCssPixel)
+      renderer.segment(exhaust.x, exhaust.y, exhaust.x - exhaust.directionX * jet, exhaust.y - exhaust.directionY * jet)
+      renderer.setColor(EXHAUST_ART.hot, Math.floor(exhaust.strength * 240))
+      renderer.setWidth(1.1 * this.unitsPerCssPixel)
+      renderer.segment(exhaust.x, exhaust.y, exhaust.x - exhaust.directionX * jet * 0.6, exhaust.y - exhaust.directionY * jet * 0.6)
+    }
   }
 
   private drawBullet(renderer: VectorRenderer, bullet: Bullet, glow: boolean): void {
@@ -908,21 +1110,31 @@ export class GameApp {
   }
 
   private renderEntities(renderer: VectorRenderer): void {
+    if (this.world.state === 'title') return
+    renderer.setBlendMode('additive')
+    this.drawCarrier(renderer, true)
+    renderer.setBlendMode('alpha')
+    this.drawCarrier(renderer, false)
+    for (const enemy of this.world.enemies) {
+      if (!enemy.dead && enemy.spawnTimer > 0 && (enemy.spawnGrace > 0.6 || enemy.splitGeneration > 0)) this.drawSpawnTelegraph(renderer, enemy)
+    }
+    renderer.setBlendMode('additive')
     if (this.qualityTier >= 1) {
       for (const enemy of this.world.enemies) {
         if (enemy.dead) continue
         const spawnAlpha = enemy.spawnTimer > 0 ? 1 - enemy.spawnTimer / enemy.spawnGrace : 1
-        if (enemy.spawnTimer > 0 && enemy.spawnGrace > 0.6) this.drawSpawnTelegraph(renderer, enemy)
         this.drawEnemy(renderer, enemy, true, spawnAlpha)
       }
       for (const geom of this.world.geoms) if (!geom.dead) this.drawGeom(renderer, geom, true)
     }
     for (const supply of this.world.supplies) if (!supply.dead) this.drawSupply(renderer, supply, true)
     for (const ally of this.world.allies) if (ally.life > 0) this.drawAlly(renderer, ally, true)
+    this.drawSupport(renderer, true)
     if (this.world.player.alive) {
       const flicker = this.world.player.invulnerable > 0 && Math.floor(this.time * 14) % 2 === 0
       if (!flicker) this.drawPlayer(renderer, true)
     }
+    renderer.setBlendMode('alpha')
     for (const enemy of this.world.enemies) {
       if (enemy.dead) continue
       const spawnAlpha = enemy.spawnTimer > 0 ? 1 - enemy.spawnTimer / enemy.spawnGrace : 1
@@ -931,6 +1143,7 @@ export class GameApp {
     for (const geom of this.world.geoms) if (!geom.dead) this.drawGeom(renderer, geom, false)
     for (const supply of this.world.supplies) if (!supply.dead) this.drawSupply(renderer, supply, false)
     for (const ally of this.world.allies) if (ally.life > 0) this.drawAlly(renderer, ally, false)
+    this.drawSupport(renderer, false)
     if (this.world.player.alive) {
       const flicker = this.world.player.invulnerable > 0 && Math.floor(this.time * 14) % 2 === 0
       if (!flicker) this.drawPlayer(renderer, false)
@@ -949,11 +1162,7 @@ export class GameApp {
     const player = this.world.player
     renderer.setColor(glow ? FIGHTER_GLOW_COLOR : FIGHTER_HULL_COLOR, glow ? FIGHTER_GLOW_ALPHA : 255)
     this.drawPlayerPath(renderer, FIGHTER_OUTER_FLAT, glow ? FIGHTER_OUTER_GLOW_STROKE : FIGHTER_OUTER_STROKE, player)
-    this.drawPlayerPath(renderer, FIGHTER_INNER_FLAT, glow ? FIGHTER_INNER_GLOW_STROKE : FIGHTER_INNER_STROKE, player)
-    if (!glow) {
-      renderer.setColor(FIGHTER_THRUSTER_COLOR)
-      this.drawPlayerPath(renderer, FIGHTER_THRUSTER_FLAT, FIGHTER_INNER_STROKE, player)
-    }
+    if (!glow) this.drawPlayerPath(renderer, FIGHTER_INNER_FLAT, FIGHTER_INNER_STROKE, player)
   }
 
   private drawPlayerPath(renderer: VectorRenderer, flat: readonly number[], stroke: number, player: { x: number; y: number; angle: number }): void {
@@ -985,31 +1194,37 @@ export class GameApp {
     renderer.ring(ally.x, ally.y, ALLY_ART.coreRadius, 12)
     const noseX = ally.x + forwardX * ALLY_ART.nose
     const noseY = ally.y + forwardY * ALLY_ART.nose
-    renderer.segment(noseX, noseY, ally.x + forwardX * ALLY_ART.wingForward + sideX * ALLY_ART.wingSide, ally.y + forwardY * ALLY_ART.wingForward + sideY * ALLY_ART.wingSide)
-    renderer.segment(ally.x + forwardX * ALLY_ART.wingForward + sideX * ALLY_ART.wingSide, ally.y + forwardY * ALLY_ART.wingForward + sideY * ALLY_ART.wingSide, ally.x + forwardX * ALLY_ART.tailForward + sideX * ALLY_ART.tailSide, ally.y + forwardY * ALLY_ART.tailForward + sideY * ALLY_ART.tailSide)
-    renderer.segment(ally.x + forwardX * ALLY_ART.wingForward - sideX * ALLY_ART.wingSide, ally.y + forwardY * ALLY_ART.wingForward - sideY * ALLY_ART.wingSide, noseX, noseY)
-    renderer.segment(noseX, noseY, ally.x + forwardX * ALLY_ART.tailForward - sideX * ALLY_ART.tailSide, ally.y + forwardY * ALLY_ART.tailForward - sideY * ALLY_ART.tailSide)
+    for (let side = -1; side <= 1; side += 2) {
+      const wingX = ally.x + forwardX * ALLY_ART.wingForward + sideX * ALLY_ART.wingSide * side
+      const wingY = ally.y + forwardY * ALLY_ART.wingForward + sideY * ALLY_ART.wingSide * side
+      const tailX = ally.x + forwardX * ALLY_ART.tailForward + sideX * ALLY_ART.tailSide * side
+      const tailY = ally.y + forwardY * ALLY_ART.tailForward + sideY * ALLY_ART.tailSide * side
+      renderer.segment(noseX, noseY, wingX, wingY)
+      renderer.segment(wingX, wingY, tailX, tailY)
+    }
   }
 
   private drawSupply(renderer: VectorRenderer, supply: Supply, glow: boolean): void {
     const alpha = supply.spawnTimer > 0 ? 1 - supply.spawnTimer / 0.6 : 1
     const rotation = this.time * (glow ? 0.65 : -0.85)
-    const radius = SUPER_WEAPON_ART.radius
-    renderer.setWidth(glow ? SUPER_WEAPON_ART.glowWidth : SUPER_WEAPON_ART.coreWidth)
-    renderer.setColor(glow ? SUPER_WEAPON_ART.glow : SUPER_WEAPON_ART.core, Math.floor(alpha * (glow ? SUPER_WEAPON_ART.glowAlpha : 255)))
-    renderer.ring(supply.x, supply.y, radius + SUPER_WEAPON_ART.shellPadding)
-    for (let orbit = 0; orbit < 2; orbit += 1) {
-      const orbitRadius = radius - SUPER_WEAPON_ART.orbitInset - orbit * SUPER_WEAPON_ART.orbitGap
+    const scale = this.unitsPerCssPixel
+    const radius = SUPER_WEAPON_ART.radius * scale
+    renderer.setWidth((glow ? SUPER_WEAPON_ART.glowWidth : SUPER_WEAPON_ART.coreWidth) * scale)
+    renderer.setColor(SUPER_EVENT_ART[supply.effect], Math.floor(alpha * (glow ? SUPER_WEAPON_ART.glowAlpha : 255)))
+    renderer.ring(supply.x, supply.y, radius + SUPER_WEAPON_ART.shellPadding * scale)
+    if (glow) return
+    for (let orbit = 0; orbit < 1; orbit += 1) {
+      const orbitRadius = radius - SUPER_WEAPON_ART.orbitInset * scale - orbit * SUPER_WEAPON_ART.orbitGap * scale
       const orbitStart = rotation * (orbit === 0 ? -1.8 : 2.1) + orbit * Math.PI * 0.5
       renderer.arc(supply.x, supply.y, orbitRadius, orbitStart, orbitStart + Math.PI * 1.25)
     }
     for (let ray = 0; ray < 4; ray += 1) {
       const rayAngle = ray * Math.PI * 0.5 - rotation * 0.4
       renderer.segment(
-        supply.x + Math.cos(rayAngle) * (radius + SUPER_WEAPON_ART.rayStart),
-        supply.y + Math.sin(rayAngle) * (radius + SUPER_WEAPON_ART.rayStart),
-        supply.x + Math.cos(rayAngle) * (radius + SUPER_WEAPON_ART.rayEnd),
-        supply.y + Math.sin(rayAngle) * (radius + SUPER_WEAPON_ART.rayEnd)
+        supply.x + Math.cos(rayAngle) * (radius + SUPER_WEAPON_ART.rayStart * scale),
+        supply.y + Math.sin(rayAngle) * (radius + SUPER_WEAPON_ART.rayStart * scale),
+        supply.x + Math.cos(rayAngle) * (radius + SUPER_WEAPON_ART.rayEnd * scale),
+        supply.y + Math.sin(rayAngle) * (radius + SUPER_WEAPON_ART.rayEnd * scale)
       )
     }
     renderer.setColor(SUPER_WEAPON_ART.icon, Math.floor(alpha * (glow ? SUPER_WEAPON_ART.iconGlowAlpha : 255)))
@@ -1017,24 +1232,116 @@ export class GameApp {
       for (let spoke = 0; spoke < SUPER_WEAPON_ART.detonationSpokes; spoke += 1) {
         const spokeAngle = rotation + spoke / SUPER_WEAPON_ART.detonationSpokes * Math.PI * 2
         renderer.segment(
-          supply.x + Math.cos(spokeAngle) * SUPER_WEAPON_ART.detonationInner,
-          supply.y + Math.sin(spokeAngle) * SUPER_WEAPON_ART.detonationInner,
-          supply.x + Math.cos(spokeAngle) * SUPER_WEAPON_ART.detonationOuter,
-          supply.y + Math.sin(spokeAngle) * SUPER_WEAPON_ART.detonationOuter
+          supply.x + Math.cos(spokeAngle) * SUPER_WEAPON_ART.detonationInner * scale,
+          supply.y + Math.sin(spokeAngle) * SUPER_WEAPON_ART.detonationInner * scale,
+          supply.x + Math.cos(spokeAngle) * SUPER_WEAPON_ART.detonationOuter * scale,
+          supply.y + Math.sin(spokeAngle) * SUPER_WEAPON_ART.detonationOuter * scale
         )
       }
     } else if (supply.effect === 'overload') {
-      renderer.polyline(this.rotateFlat(OVERLOAD_ICON_FLAT, supply.x, supply.y, 0, 1))
+      renderer.polyline(this.rotateFlat(OVERLOAD_ICON_FLAT, supply.x, supply.y, 0, scale))
+    } else if (supply.effect === 'shield') {
+      this.polygonPath(renderer, supply.x, supply.y, 10 * scale, 6, Math.PI / 6, false, SUPER_EVENT_ART.shield, Math.floor(alpha * 255))
+    } else if (supply.effect === 'mothership') {
+      renderer.polyline(this.rotateFlat(SUPPORT_ART.carrierHull, supply.x, supply.y, Math.PI / 2, 0.33 * scale), true)
+    } else if (supply.effect === 'missiles') {
+      renderer.polyline(this.rotateFlat(MISSILE_HULL_FLAT, supply.x, supply.y, Math.PI / 2, 0.8 * scale), true)
     } else {
-      this.polygonPath(renderer, supply.x, supply.y, SUPER_WEAPON_ART.alliesRadius, 3, rotation, false, SUPER_WEAPON_ART.icon, Math.floor(alpha * (glow ? SUPER_WEAPON_ART.iconGlowAlpha : 255)))
-      renderer.setColor(SUPER_WEAPON_ART.icon, Math.floor(alpha * 255))
-      renderer.disc(supply.x, supply.y, SUPER_WEAPON_ART.iconRadius, 8)
+      for (let side = -1; side <= 1; side += 2) this.polygonPath(renderer, supply.x + side * 6 * scale, supply.y, 5 * scale, 3, Math.PI / 2, false, SUPER_WEAPON_ART.icon, Math.floor(alpha * (glow ? SUPER_WEAPON_ART.iconGlowAlpha : 255)))
     }
-    if (glow) return
     for (let index = 0; index < supply.maxHealth; index += 1) {
       const angle = index / supply.maxHealth * Math.PI * 2 - Math.PI * 0.5
       renderer.setColor(SUPER_WEAPON_ART.icon, index < supply.health ? 255 : 50)
-      renderer.disc(supply.x + Math.cos(angle) * (radius + SUPER_WEAPON_ART.durabilityOrbit), supply.y + Math.sin(angle) * (radius + SUPER_WEAPON_ART.durabilityOrbit), SUPER_WEAPON_ART.durabilityRadius, 6)
+      renderer.disc(supply.x + Math.cos(angle) * (radius + SUPER_WEAPON_ART.durabilityOrbit * scale), supply.y + Math.sin(angle) * (radius + SUPER_WEAPON_ART.durabilityOrbit * scale), SUPER_WEAPON_ART.durabilityRadius * scale, 6)
+    }
+  }
+
+  private drawSupport(renderer: VectorRenderer, glow: boolean): void {
+    const world = this.world
+    if (world.shieldCharges <= 0 || !world.player.alive) return
+    const scale = this.unitsPerCssPixel
+    const alpha = world.superTimer < 2 ? 155 + Math.sin(this.time * 18) * 65 : 235
+    const radius = SUPPORT_ART.shieldRadius * scale
+    renderer.setColor(SUPER_EVENT_ART.shield, glow ? 35 : 75)
+    renderer.setWidth((glow ? 4 : 0.7) * scale)
+    renderer.ring(world.player.x, world.player.y, radius, 48)
+    for (let arc = 0; arc < 3; arc += 1) {
+      const start = this.time * 1.8 + arc * Math.PI * 2 / 3
+      const points = this.pathScratch
+      points.length = 0
+      for (let step = 0; step <= 12; step += 1) {
+        const angle = start + step / 12 * 1.6
+        const jitter = Math.sin(step * 2.7 + Math.floor(this.time * 24) * 1.9 + arc) * 1.3 * scale
+        points.push(world.player.x + Math.cos(angle) * (radius + jitter), world.player.y + Math.sin(angle) * (radius + jitter))
+      }
+      renderer.setColor(glow ? SUPER_EVENT_ART.shield : '#caffed', glow ? 45 : alpha)
+      renderer.setWidth((glow ? 4 : SUPPORT_ART.shieldStroke) * scale)
+      renderer.polyline(points)
+    }
+  }
+
+  private drawCarrier(renderer: VectorRenderer, glow: boolean): void {
+    const ship = this.world.mothership
+    if (!ship) return
+    const age = 3 - this.world.superTimer
+    const fade = Math.min(1, age / 0.12, this.world.superTimer / 0.18)
+    const scale = this.unitsPerCssPixel
+    const points = this.pathScratch
+    points.length = 0
+    for (let index = 0; index < SUPPORT_ART.carrierHull.length; index += 2) {
+      points.push(ship.x + SUPPORT_ART.carrierHull[index + 1] / 50 * ship.width, ship.y + SUPPORT_ART.carrierHull[index] / 63 * ship.height)
+    }
+    renderer.setColor(SUPER_EVENT_ART.mothership, Math.floor(fade * (glow ? 34 : 225)))
+    renderer.setWidth((glow ? 5 : SUPPORT_ART.carrierStroke) * scale)
+    renderer.polyline(points, true)
+    if (!glow) {
+      for (let side = -1; side <= 1; side += 2) {
+        points.length = 0
+        for (let index = 0; index < SUPPORT_ART.carrierPanel.length; index += 2) {
+          points.push(ship.x + side * SUPPORT_ART.carrierPanel[index + 1] / 50 * ship.width, ship.y + SUPPORT_ART.carrierPanel[index] / 63 * ship.height)
+        }
+        renderer.setColor(SUPER_EVENT_ART.mothership, Math.floor(fade * 135))
+        renderer.polyline(points, true)
+      }
+      renderer.setColor(COLORS.white, Math.floor(fade * 225))
+      renderer.segment(ship.x, ship.y - ship.height * 0.32, ship.x, ship.y + ship.height * 0.42)
+      renderer.ring(ship.x, ship.y + ship.height * 0.09, 12 * scale, 8)
+      for (let lane = 0; lane < 10; lane += 1) {
+        const x = ship.x + (lane / 9 - 0.5) * ship.width * 0.82
+        const y = ship.y - ship.height * 0.26
+        renderer.setColor(COLORS.white, Math.floor(fade * 230))
+        renderer.segment(x, y + 7 * scale, x, y - 7 * scale)
+        renderer.setColor(SUPER_EVENT_ART.mothership, Math.floor(fade * 200))
+        renderer.ring(x, y, 4 * scale, 6)
+      }
+    }
+    for (const beam of ship.beams) {
+      if (beam.life <= 0) continue
+      const power = beam.life / 0.17
+      renderer.setColor(glow ? SUPER_EVENT_ART.mothership : COLORS.white, Math.floor(power * (glow ? 65 : 200)))
+      renderer.setWidth((glow ? 6 : 1.1) * scale)
+      renderer.segment(beam.x, beam.y, beam.targetX, beam.targetY)
+      if (!glow) renderer.disc(beam.x, beam.y, 2.5 * scale, 6)
+    }
+  }
+
+  private renderCharge(renderer: VectorRenderer): void {
+    if (this.world.state !== 'playing' && this.world.state !== 'paused') return
+    const scale = this.unitsPerCssPixel
+    const x = -this.world.width * 0.5 + this.safeLeft + 14 * scale
+    const height = Math.min(130 * scale, this.world.height * 0.3)
+    const bottom = -height * 0.5
+    const fraction = this.world.supportCharge / SUPPORT_CHARGE_REQUIRED
+    renderer.setBlendMode('alpha')
+    renderer.setColor('#050e17', 235)
+    renderer.rectFill(x - 5 * scale, bottom - 5 * scale, 10 * scale, height + 10 * scale)
+    renderer.setColor(GEOM_ART.core, 85)
+    renderer.setWidth(0.8 * scale)
+    renderer.rectStroke(x - 5 * scale, bottom - 5 * scale, 10 * scale, height + 10 * scale)
+    for (let index = 0; index < 24; index += 1) {
+      const filled = fraction * 24 - index
+      renderer.setColor(fraction === 1 ? COLORS.cyan : GEOM_ART.core, filled > 0 ? 230 : 30)
+      renderer.rectFill(x - 2 * scale, bottom + index * height / 24, 4 * scale, height / 24 - scale)
     }
   }
 
@@ -1048,10 +1355,11 @@ export class GameApp {
   }
 
   private drawEnemy(renderer: VectorRenderer, enemy: Enemy, glow: boolean, alpha: number): void {
-    const colorHex = this.world.enemyColor(enemy.kind)
-    const radius = ENEMY_ART_RADIUS[enemy.kind] * COMBAT_ART_SCALE * (enemy.kind === 'blackhole' ? enemy.mass : 1)
+    const flashing = !glow && enemy.hitFlash > 0.035
+    const colorHex = flashing ? COLORS.white : this.world.enemyColor(enemy.kind)
+    const radius = ENEMY_ART_RADIUS[enemy.kind] * COMBAT_ART_SCALE * enemy.childScale * (enemy.kind === 'blackhole' ? enemy.mass : 1)
     const alphaValue = Math.floor(alpha * (glow ? 70 : 245))
-    renderer.setWidth((glow ? STROKES.enemyGlow : STROKES.enemyMain) * COMBAT_ART_SCALE)
+    renderer.setWidth((glow ? STROKES.enemyGlow : STROKES.enemyMain + enemy.hitFlash * 6) * COMBAT_ART_SCALE)
     if (enemy.kind === 'wanderer') {
       renderer.setColor(colorHex, alphaValue)
       for (let arm = 0; arm < 4; arm += 1) {
@@ -1071,24 +1379,14 @@ export class GameApp {
         renderer.polyline(path)
       }
     } else if (enemy.kind === 'grunt') {
-      this.polygonPath(renderer, enemy.x, enemy.y, radius, 4, enemy.angle + Math.PI * 0.25, true, colorHex, alphaValue)
-      if (!glow) {
-        const forwardX = Math.cos(enemy.angle)
-        const forwardY = Math.sin(enemy.angle)
-        const sideX = -forwardY
-        const sideY = forwardX
-        renderer.setColor(colorHex, alphaValue)
-        renderer.segment(enemy.x - forwardX * radius * 0.7, enemy.y - forwardY * radius * 0.7, enemy.x + forwardX * radius * 0.7, enemy.y + forwardY * radius * 0.7)
-        renderer.segment(enemy.x - sideX * radius * 0.7, enemy.y - sideY * radius * 0.7, enemy.x + sideX * radius * 0.7, enemy.y + sideY * radius * 0.7)
-      }
+      this.polygonPath(renderer, enemy.x, enemy.y, radius, 4, 0, false, colorHex, alphaValue)
     } else if (enemy.kind === 'weaver') {
-      this.polygonPath(renderer, enemy.x, enemy.y, radius, 4, enemy.angle, true, colorHex, alphaValue)
-      if (!glow) this.polygonPath(renderer, enemy.x, enemy.y, radius * 0.72, 4, enemy.angle + Math.PI * 0.25, false, colorHex, alphaValue)
+      this.polygonPath(renderer, enemy.x, enemy.y, radius, 4, Math.PI * 0.25 + Math.sin(enemy.age * 2) * 0.12, false, colorHex, alphaValue)
     } else if (enemy.kind === 'spinner') {
-      this.polygonPath(renderer, enemy.x, enemy.y, radius, 4, enemy.angle, true, colorHex, alphaValue)
+      this.polygonPath(renderer, enemy.x, enemy.y, radius, 4, enemy.angle, false, colorHex, alphaValue)
       if (!glow) {
-        const diagonalX = Math.cos(enemy.angle + Math.PI * 0.25)
-        const diagonalY = Math.sin(enemy.angle + Math.PI * 0.25)
+        const diagonalX = Math.cos(enemy.angle)
+        const diagonalY = Math.sin(enemy.angle)
         const crossX = -diagonalY
         const crossY = diagonalX
         renderer.setColor(colorHex, alphaValue)
@@ -1096,16 +1394,16 @@ export class GameApp {
         renderer.segment(enemy.x - crossX * radius, enemy.y - crossY * radius, enemy.x + crossX * radius, enemy.y + crossY * radius)
       }
     } else if (enemy.kind === 'snake') {
-      this.polygonPath(renderer, enemy.x, enemy.y, radius, 3, enemy.angle, true, COLORS.cyan, alphaValue)
+      this.polygonPath(renderer, enemy.x, enemy.y, radius, 3, enemy.angle, false, flashing ? COLORS.white : COLORS.cyan, alphaValue)
       for (let index = enemy.segments.length - 1; index >= 0; index -= 1) {
         const segment = enemy.segments[index]
-        const segmentRadius = 7 + (enemy.segments.length - index) * 0.35
-        this.polygonPath(renderer, segment.x, segment.y, segmentRadius, 4, segment.angle + Math.PI * 0.25, index % 2 === 0, colorHex, alphaValue)
+        const segmentRadius = snakeSegmentRadius(enemy.segments.length, index)
+        this.polygonPath(renderer, segment.x, segment.y, segmentRadius, 4, segment.angle + Math.PI * 0.25, false, this.world.enemyColor(enemy.kind), alphaValue)
       }
     } else if (enemy.kind === 'repulsar') {
-      this.polygonLocal(renderer, REPULSAR_SHELL_FLAT, enemy.x, enemy.y, enemy.angle, colorHex, alphaValue, radius)
-      renderer.setColor(COLORS.cyan, alphaValue)
-      renderer.polyline(this.rotateFlat(REPULSAR_TAIL_FLAT, enemy.x, enemy.y, enemy.angle, radius), true)
+      renderer.setColor(colorHex, alphaValue)
+      renderer.polyline(this.rotateFlat(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, enemy.angle, radius), false)
+      if (!glow) renderer.polyline(this.rotateFlat(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, enemy.angle, radius * 0.66), false)
     } else {
       const pulse = Math.sin(this.time * 4 + enemy.phase) * 3
       renderer.setColor(colorHex, alphaValue)
@@ -1113,9 +1411,9 @@ export class GameApp {
       if (!glow) {
         renderer.setColor(COLORS.background, 235)
         renderer.disc(enemy.x, enemy.y, radius * 0.63)
-        renderer.setColor(COLORS.orange, 230)
+        renderer.setColor(COLORS.orange, 120)
         renderer.ring(enemy.x, enemy.y, radius * 1.22 + pulse)
-        renderer.setColor(COLORS.violet, 220)
+        renderer.setColor(colorHex, 130)
         renderer.arc(enemy.x, enemy.y, radius * 0.48, -this.time * 1.7, -this.time * 1.7 + Math.PI * 1.35)
       }
     }
@@ -1177,9 +1475,26 @@ export class GameApp {
     renderer.ring(knobX, knobY, TOUCH.knobRadius * scale, 14)
   }
 
+  private renderModeCards(renderer: VectorRenderer): void {
+    if (this.world.state !== 'title' && this.world.state !== 'gameover') return
+    const y = this.modeCardY()
+    if (this.world.state === 'gameover') {
+      renderer.setColor(COLORS.background, 172)
+      renderer.rectFill(-this.world.width * 0.5, -this.world.height * 0.5, this.world.width, this.world.height)
+    }
+    for (let index = 0; index < 2; index += 1) {
+      const x = index === 0 ? -MODE_CARD_X : MODE_CARD_X
+      renderer.setColor('#020c18', 238)
+      renderer.rectFill(x - MODE_CARD_WIDTH * 0.5, y - MODE_CARD_HEIGHT * 0.5, MODE_CARD_WIDTH, MODE_CARD_HEIGHT)
+      renderer.setColor(index === 0 ? COLORS.cyan : COLORS.magenta, 180)
+      renderer.setWidth(1.5)
+      renderer.segment(x - MODE_CARD_WIDTH * 0.5, y + MODE_CARD_HEIGHT * 0.5, x + MODE_CARD_WIDTH * 0.5, y + MODE_CARD_HEIGHT * 0.5)
+    }
+  }
+
   private updateInterface(dt: number): void {
     this.hudClock -= dt
-    const state = `${this.world.state}:${this.touchControls.singleHanded ? 1 : 0}:${this.world.width}x${this.world.height}`
+    const state = `${this.world.state}:${this.world.mode}:${this.touchControls.singleHanded ? 1 : 0}:${this.world.width}x${this.world.height}`
     if (this.hudClock > 0 && state === this.hudState) return
     this.hudClock = HUD_REFRESH_INTERVAL
     this.hudState = state
@@ -1195,6 +1510,12 @@ export class GameApp {
       labelHeight: LAYOUT.scoreHeight,
       obstructionTop: this.menuBottomWorld
     })
+    const charge = this.labelOf('charge')
+    charge.visible = this.world.state === 'playing' || this.world.state === 'paused'
+    charge.x = -this.world.width * 0.5 + this.safeLeft + 24 * this.unitsPerCssPixel
+    charge.y = -Math.min(130 * this.unitsPerCssPixel, this.world.height * 0.3) * 0.5 - 24 * this.unitsPerCssPixel
+    charge.setColor(this.world.supportCharge >= SUPPORT_CHARGE_REQUIRED ? COLORS.cyan : GEOM_ART.core)
+    charge.setText(this.world.supportCharge >= SUPPORT_CHARGE_REQUIRED ? `待命\n${Math.ceil(this.world.supportCooldown)}s` : `充能\n${this.world.supportCharge}/${SUPPORT_CHARGE_REQUIRED}`)
     const score = this.labelOf('score')
     score.x = hud.leftX + score.config.width * 0.5
     score.y = hud.y
@@ -1203,44 +1524,70 @@ export class GameApp {
     status.x = hud.rightX - status.config.width * 0.5
     status.y = hud.y
     const specialStatus: string[] = []
-    if (this.world.missileTimer > 0) specialStatus.push(`MISSILE ${this.world.missileTimer.toFixed(1)}`)
-    if (this.world.overloadTimer > 0) specialStatus.push(`OVERDRIVE ${this.world.overloadTimer.toFixed(1)}`)
-    if (this.world.allies.length > 0) specialStatus.push(`ALLY ×${this.world.allies.length}`)
+    if (this.world.missileTimer > 0) specialStatus.push(`导弹 ${Number.isFinite(this.world.missileTimer) ? Math.ceil(this.world.missileTimer) : '∞'}s`)
+    if (this.world.overloadTimer > 0) specialStatus.push(`过载 ${Math.ceil(this.world.overloadTimer)}s`)
+    if (this.world.allies.length > 0) specialStatus.push(`双僚机 ${Math.ceil(this.world.superTimer)}s`)
+    if (this.world.mothership) specialStatus.push(`母舰 ${Math.ceil(this.world.superTimer)}s`)
+    if (this.world.shieldCharges > 0) specialStatus.push(`护盾·1次 ${Math.ceil(this.world.superTimer)}s`)
+    if (this.world.activeSuper === 'detonation') specialStatus.push('连锁爆破')
     const specialLine = specialStatus.length > 0 ? `\n${specialStatus.join('  ')}` : ''
-    const supplyLine = this.world.supplies.some((supply) => !supply.dead) ? 'SUPER ACTIVE' : `SUPER ${Math.max(0, Math.ceil(this.world.supplyClock))}s`
-    status.setText(`×${this.world.multiplier}   ◇ ${this.world.lives}   W${weaponTier(this.world.score)}${specialLine}\n${supplyLine}`)
-    this.labelOf('title').y = LAYOUT.titleY
-    this.labelOf('subtitle').y = LAYOUT.subtitleY
+    const supply = this.world.supplies.find((supply) => !supply.dead)
+    const pressure = this.world.difficulty.phase === 'surge' ? '突袭' : this.world.difficulty.phase === 'breather' ? '喘息' : `威胁 ${this.world.wave}`
+    const supplyLine = supply ? `${SUPER_LABELS[supply.effect]} ${Math.ceil(supply.life)}s` : `${pressure} · 补给 ${Math.max(0, Math.ceil(this.world.supplyClock))}s`
+    status.setText(`×${this.world.multiplier}   ◇ ${this.world.mode === 'deadline' ? '∞' : this.world.lives}   W${weaponTier(this.world.score)}${specialLine}\n${supplyLine}`)
+    const compact = this.world.height < 600
+    this.labelOf('title').y = compact ? 48 + this.compactMenuOffset() : LAYOUT.titleY
+    this.labelOf('subtitle').y = compact ? -82 + this.compactMenuOffset() : LAYOUT.subtitleY
     this.labelOf('prompt').y = LAYOUT.promptY
     this.labelOf('message').y = LAYOUT.messageY
     const showTitle = this.world.state === 'title'
     const showGameOver = this.world.state === 'gameover'
+    score.visible = status.visible = !(compact && (showTitle || showGameOver))
+    if (showTitle || showGameOver) this.labelOf('message').visible = false
     this.labelOf('title').visible = showTitle || showGameOver
     this.labelOf('subtitle').visible = showTitle || showGameOver
-    this.labelOf('prompt').visible = showTitle || showGameOver || this.world.state === 'paused'
+    this.labelOf('prompt').visible = (!compact && (showTitle || showGameOver)) || this.world.state === 'paused'
+    const survival = this.labelOf('survival')
+    const deadline = this.labelOf('deadline')
+    survival.visible = deadline.visible = showTitle || showGameOver
+    survival.x = -MODE_CARD_X
+    deadline.x = MODE_CARD_X
+    survival.y = deadline.y = this.modeCardY()
+    survival.setText('经典生存\n3 条命 · 挑战极限')
+    deadline.setText('限时冲分\n3 分钟 · 无限复活')
+    survival.setColor(COLORS.cyan)
+    deadline.setColor(COLORS.magenta)
+    const timer = this.labelOf('timer')
+    timer.visible = this.world.mode === 'deadline' && (this.world.state === 'playing' || this.world.state === 'paused')
+    timer.x = 0
+    timer.y = hud.y - (compact ? 48 : 86)
+    const seconds = Math.ceil(this.world.remainingTime)
+    timer.setText(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`)
+    timer.setColor(seconds <= 15 ? COLORS.red : COLORS.cyan)
     if (showTitle) {
       const title = this.labelOf('title')
       title.setText('几何空战')
       title.setColor(COLORS.white)
-      this.labelOf('subtitle').setText('竖屏单手 · 拖动方向自动射击 · 保持倍率')
-      this.labelOf('prompt').setText('下半屏单指拖动  /  ONE THUMB TO ENGAGE')
+      this.labelOf('subtitle').setText(this.touchControls.singleHanded ? '单指拖动自动射击 · 收集能量充能召援' : '左侧移动 · 右侧瞄准射击 · 收集能量提高倍率')
+      this.labelOf('prompt').setText('选择模式开始  /  键盘 1 · 2')
     } else if (showGameOver) {
       const title = this.labelOf('title')
-      title.setText('网格崩塌')
-      title.setColor(COLORS.red)
-      this.labelOf('subtitle').setText(`FINAL SCORE  ${scoreText(this.world.score)}`)
-      this.labelOf('prompt').setText('触摸重新接入网格  /  TOUCH TO RESTART')
+      title.setText(this.world.mode === 'deadline' ? '挑战完成' : '网格崩塌')
+      title.setColor(this.world.mode === 'deadline' ? COLORS.cyan : COLORS.red)
+      this.labelOf('subtitle').setText(`${this.world.mode === 'deadline' ? '限时' : '生存'}成绩  ${scoreText(this.world.score)}`)
+      this.labelOf('prompt').setText('再来一局，刷新纪录  /  键盘 1 · 2')
     } else if (this.world.state === 'paused') {
-      this.labelOf('prompt').setText('PAUSED  /  触摸 P 继续')
+      this.labelOf('prompt').setText('已暂停 · 触摸继续  /  P TO RESUME')
     }
   }
 
-  private persistHighScore(dt: number): void {
+  private persistHighScore(dt: number, flush = false): void {
     this.highScoreClock -= dt
-    if (this.world.highScore <= this.storedHighScore) return
-    this.storedHighScore = this.world.highScore
-    if (this.highScoreClock > 0) return
-    this.platform.storageSet(HIGH_SCORE_KEY, String(this.storedHighScore))
+    this.storedHighScore = Math.max(this.storedHighScore, this.world.highScore)
+    if (this.storedHighScore <= this.savedHighScore) return
+    if (this.highScoreClock > 0 && !flush) return
+    this.platform.storageSet(this.world.mode === 'deadline' ? DEADLINE_HIGH_SCORE_KEY : HIGH_SCORE_KEY, String(this.storedHighScore))
+    this.savedHighScore = this.storedHighScore
     this.highScoreClock = HIGH_SCORE_WRITE_INTERVAL
   }
 }

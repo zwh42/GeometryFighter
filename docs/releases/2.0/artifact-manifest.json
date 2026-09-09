@@ -1,0 +1,13 @@
+{
+  "version": "2.0.0",
+  "sha256": {
+    "build/wechat-2-0-0/game.js": "21d0ba745f797c6dcea8e579bba2dd52c071ff5746ea6a3511d25ce8776eddef",
+    "build/wechat-2-0-0/game.json": "85e7153ad804c29b0605b0bb7b22708504251720b178b3a807f91c2c3248b5c6",
+    "build/wechat-2-0-0/project.config.json": "3df3c2083cb9a03c647a7127a9e5a0aab1a8ea1d9feb3c4d402407e5df6da4a7",
+    "docs/releases/2.0/screenshots/01-menu.jpg": "206c8478e39211621ed7b68ebbb7bcb12317e75ada63b3121bda3c80e15349a7",
+    "docs/releases/2.0/screenshots/02-survival.jpg": "4892ad6f7f411d7a8d3bb4ae1af6208f7d7bbb07857a8faed32e6df7c9c6fbb3",
+    "docs/releases/2.0/screenshots/03-deadline.jpg": "07fdc273c79012e3f0ce75010ff04bd95a34d3f5ade1360adec44c6954ee7f23",
+    "docs/releases/2.0/screenshots/04-results.jpg": "3837da6272617d1f66bc6ca000b68705d95f08613103f0c9c397f8f1644350a1",
+    "docs/releases/2.0/screenshots/05-combat.jpg": "a5fe8b84ad1b8e831ed246a98d88cef480ea72ffaa3f226116bd23a2f336630f"
+  }
+}

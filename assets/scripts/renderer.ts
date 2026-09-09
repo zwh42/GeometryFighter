@@ -14,6 +14,14 @@ export interface VertexStats {
 
 const FLOATS_PER_VERTEX = 6
 
+export type BlendMode = 'alpha' | 'additive'
+
+export interface DrawBatch {
+  blendMode: BlendMode
+  first: number
+  count: number
+}
+
 interface Rgb {
   readonly r: number
   readonly g: number
@@ -21,6 +29,21 @@ interface Rgb {
 }
 
 const rgbCache = new Map<string, Rgb>()
+const circleCache = new Map<number, Float64Array>()
+
+function circlePoints(quality: number): Float64Array {
+  const cached = circleCache.get(quality)
+  if (cached) return cached
+  const count = Math.ceil(quality)
+  const points = new Float64Array((count + 1) * 2)
+  for (let index = 0; index <= count; index += 1) {
+    const angle = index / quality * Math.PI * 2
+    points[index * 2] = Math.cos(angle)
+    points[index * 2 + 1] = Math.sin(angle)
+  }
+  circleCache.set(quality, points)
+  return points
+}
 
 function parseHex(hex: string): Rgb {
   const cached = rgbCache.get(hex)
@@ -42,6 +65,10 @@ export class VectorRenderer {
   private blue = 1
   private alpha = 1
   private lineWidth = 1
+  private blendMode: BlendMode = 'alpha'
+  private batchStart = 0
+  private readonly drawBatches: DrawBatch[] = []
+  private readonly batchPool: DrawBatch[] = []
   private readonly scratchPolyX: number[] = []
   private readonly scratchPolyY: number[] = []
 
@@ -53,12 +80,47 @@ export class VectorRenderer {
     return this.data.length / FLOATS_PER_VERTEX
   }
 
+  get batches(): readonly Readonly<DrawBatch>[] {
+    this.finishBatch()
+    return this.drawBatches
+  }
+
   begin(): void {
     this.vertexCount = 0
+    this.blendMode = 'alpha'
+    this.batchStart = 0
+    this.drawBatches.length = 0
     this.stats.vertices = 0
     this.stats.triangles = 0
     this.stats.segments = 0
     this.stats.fills = 0
+  }
+
+  setBlendMode(mode: BlendMode): void {
+    if (mode === this.blendMode) return
+    this.finishBatch()
+    this.blendMode = mode
+  }
+
+  private finishBatch(): void {
+    const count = this.vertexCount - this.batchStart
+    if (count === 0) return
+    let batch = this.drawBatches[this.drawBatches.length - 1]
+    if (!batch || batch.blendMode !== this.blendMode) {
+      const index = this.drawBatches.length
+      batch = this.batchPool[index]
+      if (!batch) {
+        batch = { blendMode: this.blendMode, first: this.batchStart, count: 0 }
+        this.batchPool.push(batch)
+      } else {
+        batch.blendMode = this.blendMode
+        batch.first = this.batchStart
+        batch.count = 0
+      }
+      this.drawBatches.push(batch)
+    }
+    batch.count += count
+    this.batchStart = this.vertexCount
   }
 
   setColor(hex: string, alpha = 255): void {
@@ -92,23 +154,24 @@ export class VectorRenderer {
 
   disc(x: number, y: number, radius: number, quality = 10): void {
     this.stats.fills += 1
+    if (!(quality > 0)) return
+    const points = circlePoints(quality)
     for (let index = 0; index < quality; index += 1) {
-      const a0 = index / quality * Math.PI * 2
-      const a1 = (index + 1) / quality * Math.PI * 2
+      const offset = index * 2
       this.triangle(
         x, y,
-        x + Math.cos(a0) * radius, y + Math.sin(a0) * radius,
-        x + Math.cos(a1) * radius, y + Math.sin(a1) * radius
+        x + points[offset] * radius, y + points[offset + 1] * radius,
+        x + points[offset + 2] * radius, y + points[offset + 3] * radius
       )
     }
   }
 
   ring(x: number, y: number, radius: number, quality = 0): void {
     const segments = quality > 0 ? quality : this.circleQuality(radius)
+    const points = circlePoints(segments)
     for (let index = 0; index < segments; index += 1) {
-      const a0 = index / segments * Math.PI * 2
-      const a1 = (index + 1) / segments * Math.PI * 2
-      this.segment(x + Math.cos(a0) * radius, y + Math.sin(a0) * radius, x + Math.cos(a1) * radius, y + Math.sin(a1) * radius)
+      const offset = index * 2
+      this.segment(x + points[offset] * radius, y + points[offset + 1] * radius, x + points[offset + 2] * radius, y + points[offset + 3] * radius)
     }
   }
 

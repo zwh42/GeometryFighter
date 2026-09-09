@@ -167,6 +167,7 @@ interface MiniGameApi {
     volume: number
     src: string
     play?(): void
+    pause?(): void
     readonly currentTime?: number
     readonly duration?: number
     onEnded?(callback: () => void): void
@@ -342,6 +343,7 @@ export interface DomCanvas {
   width: number
   height: number
   addEventListener(type: string, listener: (event: unknown) => void): void
+  setPointerCapture?(pointerId: number): void
   style: Record<string, string>
 }
 
@@ -437,6 +439,7 @@ export class WebPlatform implements PlatformHost {
     canvas.addEventListener('pointerdown', (raw) => {
       const event = raw as PointerEventLike
       event.preventDefault?.()
+      canvas.setPointerCapture?.(event.pointerId)
       handlers.start({ id: event.pointerId, x: event.clientX, y: event.clientY })
     })
     canvas.addEventListener('pointermove', (raw) => {

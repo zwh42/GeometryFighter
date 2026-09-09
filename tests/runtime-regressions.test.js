@@ -194,15 +194,15 @@ test('portrait controls keep firing through center hold and stop on release', fu
 
   // When: the single lower-screen touch moves to the right.
   controls.move({ id: 3, x: 184, y: -300 })
-  const dragged = controls.vectors()
+  const dragged = structuredClone(controls.vectors())
   world.update(0.016, { ...dragged, start: false, pause: false })
   controls.move({ id: 3, x: 160, y: -300 })
-  const centered = controls.vectors()
+  const centered = structuredClone(controls.vectors())
   world.fireClock = 0
   world.update(0.016, { ...centered, start: false, pause: false })
   const heldBulletCount = world.bullets.length
   controls.end(3)
-  const released = controls.vectors()
+  const released = structuredClone(controls.vectors())
   world.fireClock = 0
   world.update(0.016, { ...released, start: false, pause: false })
 
@@ -231,9 +231,7 @@ test('the fighter traces the original claw silhouette from the 1.6.6 review feed
     FIGHTER_INNER_STROKE,
     FIGHTER_OUTER_GLOW_STROKE,
     FIGHTER_OUTER_PATH,
-    FIGHTER_OUTER_STROKE,
-    FIGHTER_THRUSTER_COLOR,
-    FIGHTER_THRUSTER_PATH
+    FIGHTER_OUTER_STROKE
   } = require('../assets/scripts/fighter-shape.ts')
   const forwards = FIGHTER_OUTER_PATH.map(function (point) { return point.forward })
   const sides = FIGHTER_OUTER_PATH.map(function (point) { return point.side })
@@ -261,18 +259,14 @@ test('the fighter traces the original claw silhouette from the 1.6.6 review feed
   assert.deepEqual(FIGHTER_INNER_PATH, [
     { forward: 4, side: 0 }, { forward: 0, side: -3 }, { forward: -4, side: 0 }, { forward: 0, side: 3 }, { forward: 4, side: 0 }
   ])
-  assert.deepEqual(FIGHTER_THRUSTER_PATH, [
-    { forward: -8, side: 5 }, { forward: -19, side: 0 }, { forward: -8, side: -5 }
-  ])
   assert.deepEqual({
     hull: FIGHTER_HULL_COLOR,
     glow: FIGHTER_GLOW_COLOR,
     glowAlpha: FIGHTER_GLOW_ALPHA,
-    thruster: FIGHTER_THRUSTER_COLOR,
     strokes: [FIGHTER_OUTER_GLOW_STROKE, FIGHTER_OUTER_STROKE, FIGHTER_INNER_GLOW_STROKE, FIGHTER_INNER_STROKE]
   }, {
-    hull: '#e8ffff', glow: '#5cebff', glowAlpha: 66, thruster: '#5dffba',
-    strokes: [13, 2.6, 8, 1.4]
+    hull: '#ffffff', glow: '#5cebff', glowAlpha: 24,
+    strokes: [3.6, 1.8, 0, 1.4]
   })
 })
 
@@ -301,12 +295,12 @@ test('standalone projectiles, enemies, allies, and super supplies use the curren
   })
   assert.equal(COMBAT_ART_SCALE, 1.6)
   assert.deepEqual(ALLY_ART, {
-    glow: '#43f6ff', glowAlpha: 62, core: '#b0ffff', glowWidth: 10, coreWidth: 1.8,
+    glow: '#43f6ff', glowAlpha: 30, core: '#b0ffff', glowWidth: 4, coreWidth: 1.8,
     coreRadius: 5.5, nose: 12, wingForward: 3, wingSide: 7, tailForward: -7, tailSide: 4
   })
   assert.deepEqual(SUPER_WEAPON_ART, {
-    glow: '#bcff49', glowAlpha: 68, core: '#dbff95', icon: '#f5ffe0', iconGlowAlpha: 62,
-    radius: 22, glowWidth: 13, coreWidth: 2.2, shellPadding: 4, orbitInset: 3, orbitGap: 6,
+    glow: '#bcff49', glowAlpha: 38, core: '#dbff95', icon: '#f5ffe0', iconGlowAlpha: 62,
+    radius: 22, glowWidth: 5, coreWidth: 1.4, shellPadding: 4, orbitInset: 3, orbitGap: 6,
     rayStart: 8, rayEnd: 16, durabilityOrbit: 8, durabilityRadius: 2,
     detonationSpokes: 6, detonationInner: 3, detonationOuter: 11, alliesRadius: 9, iconRadius: 2.6
   })

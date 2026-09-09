@@ -30,7 +30,8 @@ export class TextLabel {
   // Per-frame neon bloom strength in [0, 1]; 0 draws only the crisp quad. The
   // shell drives it from titleGlowPulse, so it never touches rasterization.
   glow = 0
-  dirty = true
+  private needsRaster = true
+  private completedRasterRevision = 0
   readonly pixelWidth: number
   readonly pixelHeight: number
   readonly config: LabelConfig
@@ -41,6 +42,21 @@ export class TextLabel {
     this.pixelWidth = Math.ceil(config.width * TEXT_RASTER_SCALE)
     this.pixelHeight = Math.ceil(config.height * TEXT_RASTER_SCALE)
     this.raster = factory(this.pixelWidth, this.pixelHeight)
+  }
+
+  get dirty(): boolean {
+    return this.needsRaster
+  }
+
+  set dirty(value: boolean) {
+    // The platform clears dirty only after drawing the raster. Keep that
+    // completion separate from whether each GL surface has uploaded it.
+    if (this.needsRaster && !value) this.completedRasterRevision += 1
+    this.needsRaster = value
+  }
+
+  get rasterRevision(): number {
+    return this.completedRasterRevision
   }
 
   setText(value: string): void {

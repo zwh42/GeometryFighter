@@ -103,14 +103,14 @@ export const STROKES = {
   rippleMain: 2.4,
   bulletGlow: 12,
   bulletMain: 2.8,
-  enemyGlow: 12,
-  enemyMain: 2.4,
+  enemyGlow: 7,
+  enemyMain: 1.5,
   control: 1.4,
   controlRing: 2,
-  fighterGlowAlpha: 66,
-  fighterOuterGlow: 13,
-  fighterOuter: 2.6,
-  fighterInnerGlow: 8,
+  fighterGlowAlpha: 24,
+  fighterOuterGlow: 3.6,
+  fighterOuter: 1.8,
+  fighterInnerGlow: 0,
   fighterInner: 1.4
 } as const
 
@@ -122,13 +122,23 @@ export interface GridLineStyle {
 
 export const GRID_LINES = {
   glow: { lineWidth: STROKES.gridGlow, color: COLORS.gridDeep, alpha: 28 },
-  main: { lineWidth: STROKES.gridMain, color: COLORS.gridDeep, alpha: 88 }
+  main: { lineWidth: STROKES.gridMain, color: COLORS.gridDeep, alpha: 88 },
+  fine: { lineWidth: 0.8, color: COLORS.gridDeep, alpha: 70 }
 } as const satisfies Record<string, GridLineStyle>
 
 export const FIGHTER_ART = {
-  hull: '#e8ffff',
-  glow: '#5cebff',
-  thruster: '#5dffba'
+  hull: '#ffffff',
+  glow: '#5cebff'
+} as const
+
+export const EXHAUST_ART = {
+  capacity: 192,
+  rates: [65, 120, 190],
+  nozzleOffset: 13,
+  hot: '#fff8d4',
+  gold: '#ffc75c',
+  ember: '#ec7837',
+  glow: '#ffad42'
 } as const
 
 export const PROJECTILE_ART = {
@@ -192,9 +202,9 @@ export const MISSILE_ART = {
 
 export const ALLY_ART = {
   glow: '#43f6ff',
-  glowAlpha: 62,
+  glowAlpha: 30,
   core: '#b0ffff',
-  glowWidth: 10,
+  glowWidth: 4,
   coreWidth: 1.8,
   coreRadius: 5.5,
   nose: 12,
@@ -206,13 +216,13 @@ export const ALLY_ART = {
 
 export const SUPER_WEAPON_ART = {
   glow: '#bcff49',
-  glowAlpha: 68,
+  glowAlpha: 38,
   core: '#dbff95',
   icon: '#f5ffe0',
   iconGlowAlpha: 62,
   radius: 22,
-  glowWidth: 13,
-  coreWidth: 2.2,
+  glowWidth: 5,
+  coreWidth: 1.4,
   shellPadding: 4,
   orbitInset: 3,
   orbitGap: 6,
@@ -243,14 +253,30 @@ export const ENEMY_ART_COLOR = {
   weaver: '#73ff80',
   spinner: '#ff48ed',
   snake: '#ffe45c',
-  repulsar: '#ff9f2f',
+  repulsar: '#ff6658',
   blackhole: '#ff506d'
 } as const
 
 export const SUPER_EVENT_ART = {
   detonation: '#ff6d77',
   overload: '#fff36a',
-  allies: '#43f6ff'
+  allies: '#43f6ff',
+  missiles: '#ff9f2f',
+  mothership: '#ae97ff',
+  shield: '#73ff80'
+} as const
+
+export const SUPER_LABELS = {
+  detonation: '连锁爆破', overload: '定向过载', allies: '双僚机',
+  missiles: '追踪导弹', mothership: '压制母舰', shield: '能量护盾'
+} as const
+
+export const SUPPORT_ART = {
+  shieldRadius: 28,
+  shieldStroke: 1.4,
+  carrierStroke: 1.5,
+  carrierHull: [34, 0, 12, 12, 2, 25, -24, 25, -15, 9, -29, 0, -15, -9, -24, -25, 2, -25, 12, -12, 34, 0],
+  carrierPanel: [-19, 20, 0, 20, 13, 8, -10, 8, -19, 20]
 } as const
 
 export const GEOM_ART = {

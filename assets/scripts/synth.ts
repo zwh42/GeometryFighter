@@ -23,6 +23,11 @@ const MUSIC_END_POLL_SECONDS = 0.2
 const BEAT_SNAP_SECONDS = 0.12
 // Keeps beat indices positive so a simple % 4 still identifies downbeats.
 const BEAT_INDEX_BASE = 4096
+const MAX_VOICES = 20
+const EFFECT_VOICES = 16
+const IMPORTANT_VOLUME = 0.05
+const EFFECT_COOLDOWN_SECONDS = 0.012
+const IMPORTANT_COOLDOWN_SECONDS = 0.025
 
 export type AudioContextFactory = () => AudioContext | null
 export type RandomSource = () => number
@@ -40,9 +45,17 @@ interface InnerAudioContext {
   volume: number
   src: string
   play?(): void
+  pause?(): void
   readonly currentTime?: number
   readonly duration?: number
   onEnded?(callback: () => void): void
+}
+
+interface Voice {
+  readonly oscillator: OscillatorNode
+  readonly gain: GainNode
+  readonly end: number
+  readonly volume: number
 }
 
 function createAudioContext(): AudioContext | null {
@@ -65,6 +78,11 @@ export class Synth {
   private musicPosition = 0
   private lastRotateGuardAt = -Infinity
   private lastSynthTime: number | null = null
+  private timeline = 0
+  private paused = false
+  private contextTransitionPending = false
+  private readonly voices: Voice[] = []
+  private readonly lastTones = new Map<string, { time: number; volume: number }>()
   private beat: BeatState | null = null
   private nextBeat = 0
   private beatStep = 0
@@ -91,8 +109,8 @@ export class Synth {
 
   private rotateMusic(): void {
     const music = this.music
-    if (!music?.play) return
-    const now = this.lastSynthTime ?? 0
+    if (this.paused || !music?.play) return
+    const now = this.timeline
     if (now - this.lastRotateGuardAt < MUSIC_REROTATE_GUARD_SECONDS) return
     this.lastRotateGuardAt = now
     this.musicTrackIndex = this.nextTrackIndex()
@@ -103,7 +121,7 @@ export class Synth {
 
   private startMusic(): void {
     const platform = globalThis.wx
-    if (!this.musicUnlocked || !this.musicPackageReady || this.music || !platform?.createInnerAudioContext) return
+    if (this.paused || !this.musicUnlocked || !this.musicPackageReady || this.music || !platform?.createInnerAudioContext) return
     try {
       const music = platform.createInnerAudioContext()
       if (!music.play) return
@@ -127,6 +145,7 @@ export class Synth {
 
   unlock(): void {
     this.musicUnlocked = true
+    if (this.paused) return
     this.startMusic()
     if (!this.context) {
       try {
@@ -136,12 +155,58 @@ export class Synth {
         if (!(error instanceof Error)) throw error
       }
     }
-    if (this.context?.state === 'suspended') void this.context.resume()
+    this.syncContextState()
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return
+    this.paused = paused
+    // The first resumed frame establishes a new wall-clock anchor. Music and
+    // beat deadlines stay on the timeline that advances only while audible.
+    this.lastSynthTime = null
+    if (paused) {
+      this.beat = null
+      if (this.music) {
+        this.music.pause?.()
+        this.music.volume = 0
+      }
+      while (this.voices.length > 0) this.releaseVoice(this.voices[0], true)
+      this.lastTones.clear()
+      this.syncContextState()
+    } else if (this.musicUnlocked) {
+      const music = this.music
+      this.unlock()
+      if (music) {
+        music.volume = MUSIC_VOLUME
+        music.play?.()
+      }
+    }
+  }
+
+  private syncContextState(): void {
+    const context = this.context
+    if (!context || context.state === 'closed' || this.contextTransitionPending) return
+    const paused = this.paused
+    if (context.state === (paused ? 'suspended' : 'running')) return
+    const transition = paused ? context.suspend : context.resume
+    if (typeof transition !== 'function') return
+    this.contextTransitionPending = true
+    // Serialize rapid hide/show transitions so a late suspend cannot leave a
+    // foreground game silent. Autoplay rejection is retried on the next gesture.
+    void Promise.resolve(transition.call(context)).then(() => {
+      this.contextTransitionPending = false
+      if (this.paused !== paused) this.syncContextState()
+    }, () => {
+      this.contextTransitionPending = false
+    })
   }
 
   update(time: number, active: boolean): void {
+    if (this.paused) return
     const step = this.lastSynthTime === null ? 0 : Math.max(0, time - this.lastSynthTime)
     this.lastSynthTime = time
+    this.timeline += step
+    time = this.timeline
     if (this.music) {
       this.musicPosition += step
       const observed = this.music.currentTime
@@ -214,10 +279,30 @@ export class Synth {
 
   tone(frequency: number, duration: number, volume: number, type: OscillatorType, slide = 1): void {
     const context = this.context
-    if (!context) return
+    if (this.paused || !context || context.state !== 'running') return
     const start = context.currentTime
+    const eventTime = Math.max(start, this.timeline)
+    const important = volume >= IMPORTANT_VOLUME
+    const key = `${important ? 'important' : 'effect'}:${type}`
+    const previous = this.lastTones.get(key)
+    const cooldown = important ? IMPORTANT_COOLDOWN_SECONDS : EFFECT_COOLDOWN_SECONDS
+    if (previous && eventTime - previous.time < cooldown && volume <= previous.volume) return
+    for (let index = this.voices.length - 1; index >= 0; index -= 1) {
+      if (this.voices[index].end <= start) this.releaseVoice(this.voices[index], false)
+    }
+    if (!important && this.voices.length >= EFFECT_VOICES) return
+    if (this.voices.length >= MAX_VOICES) {
+      let quietest = this.voices[0]
+      for (const voice of this.voices) if (voice.volume < quietest.volume) quietest = voice
+      if (quietest.volume >= volume) return
+      this.releaseVoice(quietest, true)
+    }
     const oscillator = context.createOscillator()
     const gain = context.createGain()
+    const voice: Voice = { oscillator, gain, end: start + duration, volume }
+    this.voices.push(voice)
+    this.lastTones.set(key, { time: eventTime, volume })
+    oscillator.onended = () => this.releaseVoice(voice, false)
     oscillator.type = type
     oscillator.frequency.setValueAtTime(frequency, start)
     oscillator.frequency.exponentialRampToValueAtTime(Math.max(25, frequency * slide), start + duration)
@@ -227,5 +312,15 @@ export class Synth {
     gain.connect(context.destination)
     oscillator.start(start)
     oscillator.stop(start + duration)
+  }
+
+  private releaseVoice(voice: Voice, stop: boolean): void {
+    const index = this.voices.indexOf(voice)
+    if (index < 0) return
+    this.voices.splice(index, 1)
+    voice.oscillator.onended = null
+    if (stop) voice.oscillator.stop()
+    voice.oscillator.disconnect?.()
+    voice.gain.disconnect?.()
   }
 }
