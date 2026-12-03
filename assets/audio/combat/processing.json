@@ -1,0 +1,69 @@
+{
+  "sourceUrl": "https://kenney.nl/assets/sci-fi-sounds",
+  "license": "CC0-1.0; see License.txt",
+  "regenerate": "node scripts/prepare-combat-audio.js",
+  "verify": "node scripts/prepare-combat-audio.js --check",
+  "moduleBytes": 38961,
+  "records": [
+    {
+      "source": "laserSmall_002.ogg",
+      "sourceSha256": "e70139466c3e801358c9041ee17db7ff82c0e9a9cdf44647ad0ea6b9f8458f63",
+      "ffmpegArgs": [
+        "-v",
+        "error",
+        "-i",
+        "assets/audio/combat/laserSmall_002.ogg",
+        "-ac",
+        "1",
+        "-af",
+        "aresample=22050,atempo=1.8,apad,atrim=end_sample=3969,afade=t=in:ss=0:ns=44,afade=t=out:ss=3416:ns=552",
+        "-ar",
+        "22050",
+        "-acodec",
+        "pcm_s16le",
+        "-f",
+        "s16le",
+        "pipe:1"
+      ],
+      "sampleRate": 22050,
+      "channels": 1,
+      "encoding": "PCM16 little-endian",
+      "samples": 3969,
+      "durationSeconds": 0.18,
+      "pcmBytes": 7938,
+      "pcmSha256": "de38bbe49d37075a71c1b8e2ea49441271a9f0ef075b25437d5fbcb0c38f0a81",
+      "peak": 0.407867431640625,
+      "rms": 0.07064766334059654
+    },
+    {
+      "source": "explosionCrunch_000.ogg",
+      "sourceSha256": "4b597d658d0ae101f0a030fbeea5fc3a4292ab85f017470a8254a8e7959cbd69",
+      "ffmpegArgs": [
+        "-v",
+        "error",
+        "-i",
+        "assets/audio/combat/explosionCrunch_000.ogg",
+        "-ac",
+        "1",
+        "-af",
+        "aresample=22050,atempo=1.6,apad,atrim=end_sample=9702,afade=t=in:ss=0:ns=44,afade=t=out:ss=8378:ns=1323",
+        "-ar",
+        "22050",
+        "-acodec",
+        "pcm_s16le",
+        "-f",
+        "s16le",
+        "pipe:1"
+      ],
+      "sampleRate": 22050,
+      "channels": 1,
+      "encoding": "PCM16 little-endian",
+      "samples": 9702,
+      "durationSeconds": 0.44,
+      "pcmBytes": 19404,
+      "pcmSha256": "be201e1617d5931ea0789b3a5d0d071aff312adbc990da87590630983508d105",
+      "peak": 0.73486328125,
+      "rms": 0.20404033505596156
+    }
+  ]
+}

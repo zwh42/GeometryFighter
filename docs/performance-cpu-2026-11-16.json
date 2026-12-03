@@ -1,0 +1,242 @@
+[
+  {
+    "version": "before",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/temp/perf-before/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.14120795222222235,
+      "p95Ms": 0.26549999999997453,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.19952312472222222,
+      "p95Ms": 0.2245420000001559,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "after",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/assets/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.11037514805555575,
+      "p95Ms": 0.21716700000001765,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.13483865138888856,
+      "p95Ms": 0.14850000000001273,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "after",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/assets/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.1104678811111112,
+      "p95Ms": 0.21691700000002356,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.135644983888889,
+      "p95Ms": 0.15133300000002237,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "before",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/temp/perf-before/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.14108066222222226,
+      "p95Ms": 0.26504099999999653,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.20427146944444527,
+      "p95Ms": 0.23883299999999963,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "before",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/temp/perf-before/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.13941748416666663,
+      "p95Ms": 0.26083399999998846,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.20092432694444318,
+      "p95Ms": 0.23108300000012605,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "after",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/assets/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.11033163777777767,
+      "p95Ms": 0.21674999999999045,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.135856705000001,
+      "p95Ms": 0.14949999999998909,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "after",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/assets/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.11004185333333343,
+      "p95Ms": 0.21316699999999855,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.13717556277777776,
+      "p95Ms": 0.1514999999999418,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "before",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/temp/perf-before/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.13929900250000016,
+      "p95Ms": 0.2597499999999968,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.20156683388888885,
+      "p95Ms": 0.2287090000002081,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "before",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/temp/perf-before/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.1412641083333337,
+      "p95Ms": 0.2675830000000019,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.19957993166666757,
+      "p95Ms": 0.2232920000001286,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  },
+  {
+    "version": "after",
+    "source": "/Users/zhaowenhao/Projects/GeometryFighter/assets/scripts",
+    "combat": {
+      "name": "60s deterministic combat",
+      "frames": 3600,
+      "meanMs": 0.11101301499999988,
+      "p95Ms": 0.21945800000003146,
+      "meanVertices": 21184.853333333333,
+      "finalEnemies": 37,
+      "score": 222175,
+      "seed": 36740292
+    },
+    "rendering": {
+      "name": "72 enemies + 120 bullets + 400 particles",
+      "frames": 3600,
+      "meanMs": 0.13520055055555494,
+      "p95Ms": 0.14854200000002038,
+      "meanVertices": 30825.228333333333,
+      "finalEnemies": 72,
+      "score": 0,
+      "seed": 2333711102
+    }
+  }
+]

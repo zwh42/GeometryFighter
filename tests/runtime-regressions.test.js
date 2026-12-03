@@ -4,6 +4,13 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
+const PACKAGED_MUSIC_TRACKS = [
+  'music/bgm.mp3', 'music/grid-pressure.mp3', 'music/grid-runner-pulse.mp3',
+  'music/gravity-coin.mp3', 'music/gravity-coin-alt.mp3', 'music/violet-orbit.mp3',
+  'music/phosphor-pulse.mp3', 'music/amber-vector.mp3', 'music/emerald-current.mp3',
+  'music/magenta-reactor.mp3', 'music/cyan-phase-shift.mp3', 'music/pixel-surge.mp3',
+  'music/nebula-pursuit.mp3'
+]
 
 test('presentation uses a portrait design resolution', function () {
   // Given: the presentation constants consumed by the Cocos scene.
@@ -58,7 +65,7 @@ test('top HUD clears both safe-area edges and the WeChat menu capsule', function
   assert.equal(layout.y + 40, viewport.height * 0.5 - layout.topInset)
 })
 
-test('world entity radii preserve the early-August logical-pixel sizes', function () {
+test('world entity radii scale collision radii in logical pixels', function () {
   // Given: a 720-unit world displayed on the 390-pixel reference viewport.
   const { GeometryWorld } = require('../assets/scripts/simulation.ts')
   const world = new GeometryWorld()
@@ -71,8 +78,8 @@ test('world entity radii preserve the early-August logical-pixel sizes', functio
     return [kind, Math.round(world.spawnEnemy(kind, 0, 0).radius / unitsPerPixel * 100) / 100]
   }))
 
-  // Then: player and enemy collision geometry matches the mature early-August build.
-  assert.equal(Math.round(world.player.radius / unitsPerPixel * 100) / 100, 10)
+  // Then: player and enemy collision geometry uses the same logical unit as input.
+  assert.equal(Math.round(world.player.radius / unitsPerPixel * 100) / 100, 9.5)
   assert.deepEqual(radii, {
     wanderer: 11,
     grunt: 12,
@@ -88,23 +95,23 @@ test('visual primitives consume the documented design tokens', function () {
   // Given: the shared palette, type scale, and one-thumb control metrics.
   const { COLORS, LAYOUT, TYPOGRAPHY, TOUCH } = require('../assets/scripts/design-tokens.ts')
 
-  // Then: Cocos uses the documented semantic values.
+  // Then: the standalone runtime keeps its production drawing and input values.
   assert.deepEqual(COLORS, {
-    background: '#000006', grid: '#2a7190', gridDeep: '#1e1e8b', gridHot: '#15d8ff', white: '#ffffff',
+    background: '#000006', grid: '#2a7190', gridDeep: '#1e28a8', gridHot: '#15d8ff', white: '#ffffff',
     hud: '#b9ff36', cyan: '#42efff', green: '#4dff67', magenta: '#ff48ed',
-    violet: '#9d61ff', yellow: '#ffe45c', orange: '#ff9f2f', red: '#ff554d'
+    violet: '#9d61ff', yellow: '#ffe45c', orange: '#ff9f2f', red: '#ff554d', gold: '#ffd34e'
   })
   assert.deepEqual(TYPOGRAPHY, {
     display: 92, displayLineHeight: 160, hudPrimary: 23, hudSecondary: 18,
     subtitle: 22, prompt: 20, message: 32, lineHeightExtra: 4, outlineWidth: 2
   })
   assert.deepEqual(TOUCH, {
-    travel: 48, ringRadius: 48, knobRadius: 17, deadZone: 7, responseSpan: 35,
-    sectorRadius: 66, headingRay: 58, defaultBottom: 78, defaultSide: 90
+    travel: 34, ringRadius: 42, knobRadius: 15, deadZone: 2.5, responseSpan: 22,
+    sectorRadius: 62, headingRay: 54, defaultBottom: 78, defaultSide: 90
   })
   assert.deepEqual(LAYOUT, {
     arenaInset: 8, scoreEdge: 28, hudMinimumTop: 24, hudSafePadding: 12,
-    hudColumnGap: 16, titleY: 82, subtitleY: -42, promptY: -116, messageY: 142,
+    hudColumnGap: 16, titleY: 112, subtitleY: -22, promptY: -82, messageY: 152,
     scoreWidth: 260, scoreHeight: 80, labelWidth: 900, labelHeight: 160
   })
 })
@@ -178,13 +185,14 @@ test('presentation budgets bound high-load particle and grid distortion work', f
   const budget = { particles: MAX_PARTICLES, gridRipples: MAX_GRID_WARP_RIPPLES, stars: STAR_COUNT, gridPoints: points }
 
   // Then: mobile rendering remains bounded without disabling either effect.
-  assert.deepEqual(budget, { particles: 640, gridRipples: 6, stars: 48, gridPoints: 260 })
+  assert.deepEqual(budget, { particles: 2048, gridRipples: 8, stars: 84, gridPoints: 345 })
 })
 
 test('portrait controls keep firing through center hold and stop on release', function () {
-  // Given: a portrait Cocos viewport whose design units are half a physical pixel.
+  // Given: a portrait viewport whose design units are half a physical pixel.
   const { TouchControls } = require('../assets/scripts/touch-controls.ts')
   const { AIM_ASSIST_HALF_ANGLE, GeometryWorld } = require('../assets/scripts/simulation.ts')
+  const { TOUCH } = require('../assets/scripts/design-tokens.ts')
   const controls = new TouchControls()
   const world = new GeometryWorld()
   controls.resize(720, 1280, 0.5)
@@ -193,7 +201,7 @@ test('portrait controls keep firing through center hold and stop on release', fu
   controls.start({ id: 3, x: 160, y: -300 })
 
   // When: the single lower-screen touch moves to the right.
-  controls.move({ id: 3, x: 184, y: -300 })
+  controls.move({ id: 3, x: 160 + (TOUCH.deadZone + TOUCH.responseSpan) * 0.5, y: -300 })
   const dragged = structuredClone(controls.vectors())
   world.update(0.016, { ...dragged, start: false, pause: false })
   controls.move({ id: 3, x: 160, y: -300 })
@@ -212,7 +220,7 @@ test('portrait controls keep firing through center hold and stop on release', fu
   assert.equal(dragged.engaged, true)
   assert.deepEqual(centered.move, { x: 0, y: 0 })
   assert.equal(centered.engaged, true)
-  assert.equal(heldBulletCount, 2)
+  assert.equal(heldBulletCount, 4)
   assert.equal(world.bullets.length, heldBulletCount)
   assert.equal(released.engaged, false)
   assert.equal(world.hasFireHeading, false)
@@ -265,8 +273,8 @@ test('the fighter traces the original claw silhouette from the 1.6.6 review feed
     glowAlpha: FIGHTER_GLOW_ALPHA,
     strokes: [FIGHTER_OUTER_GLOW_STROKE, FIGHTER_OUTER_STROKE, FIGHTER_INNER_GLOW_STROKE, FIGHTER_INNER_STROKE]
   }, {
-    hull: '#ffffff', glow: '#5cebff', glowAlpha: 24,
-    strokes: [3.6, 1.8, 0, 1.4]
+    hull: '#ffffff', glow: '#5cebff', glowAlpha: 42,
+    strokes: [5.5, 3.6, 0, 2.6]
   })
 })
 
@@ -274,38 +282,39 @@ test('standalone projectiles, enemies, allies, and super supplies use the curren
   // Given: the reviewed combat primitives separated from simulation behavior.
   const { ALLY_ART, COMBAT_ART_SCALE, ENEMY_ART_RADIUS, MISSILE_ART, PROJECTILE_ART, SUPER_WEAPON_ART } = require('../assets/scripts/design-tokens.ts')
 
-  // Then: each visible weapon form retains its historical silhouette and palette.
+  // Then: each visible weapon form retains its current silhouette and palette.
   assert.deepEqual(PROJECTILE_ART, {
-    bulletTail: 20, glowWidth: 12, coreWidth: 2.8,
-    overloadTail: 16, overloadGlowWidth: 18, overloadRailWidth: 2.2, overloadCoreRadius: 4.8,
-    overloadRingRadius: 7.2, overloadRailOffset: 3.8, overloadRailLength: 12,
-    bulletGlow: '#ffef49', missileGlow: '#ff892a', overloadGlow: '#42efff',
-    overloadCore: '#ffffff', overloadAccent: '#ff48ed', core: '#fffdd7'
+    bulletTail: 28, glowWidth: 10, coreWidth: 5.6,
+    overloadTail: 26, overloadGlowWidth: 16, overloadRailWidth: 3.2, overloadCoreRadius: 5.2,
+    overloadRingRadius: 8.5, overloadRailOffset: 4.2, overloadRailLength: 14,
+    bulletGlow: '#ffe24a', missileGlow: '#ff892a', overloadGlow: '#42efff',
+    overloadCore: '#ffffff', overloadAccent: '#ff48ed', core: '#fff8c2'
   })
   assert.deepEqual(MISSILE_ART, {
     hull: '#fff3df', glow: '#ff892a', flame: '#ff7a1f', flameCore: '#ffe9a8',
-    hullStroke: 1.8, glowStroke: 11,
+    hullStroke: 2.6, glowStroke: 11,
     noseForward: 11, noseShoulderForward: 8.4, noseShoulderSide: 1.5,
     bodyForward: 5.2, bodySide: 2.4, tailForward: -8.2, tailSide: 2.4, capForward: -9.4, capSide: 1.3,
     finRootForward: -4.6, finRootSide: 2.3, finTipForward: -10.2, finTipSide: 5.4, finTrailForward: -8.4, finTrailSide: 2.1,
     nozzleForward: -8.6, nozzleSide: 1.9,
     flameBaseForward: -9.8, flameBaseSide: 1.8, flameCoreSide: 0.9,
-    flameLength: 7.5, flameFlicker: 3.2, flameCoreLength: 4.4,
-    contrailStart: 14, contrailSpan: 22, contrailSegments: 4, contrailWidth: 2.4, contrailSway: 1.6
+    flameLength: 8.5, flameFlicker: 3.6, flameCoreLength: 4.8,
+    contrailStart: 14, contrailSpan: 26, contrailSegments: 4, contrailWidth: 3.2, contrailSway: 1.8
   })
   assert.equal(COMBAT_ART_SCALE, 1.6)
   assert.deepEqual(ALLY_ART, {
-    glow: '#43f6ff', glowAlpha: 30, core: '#b0ffff', glowWidth: 4, coreWidth: 1.8,
-    coreRadius: 5.5, nose: 12, wingForward: 3, wingSide: 7, tailForward: -7, tailSide: 4
+    glow: '#43f6ff', glowAlpha: 45, core: '#b0ffff', collectorGlow: '#7cff4d', collectorCore: '#e2ffad',
+    glowWidth: 5.5, coreWidth: 3.2,
+    coreRadius: 6, nose: 12, wingForward: 3, wingSide: 7, tailForward: -7, tailSide: 4
   })
   assert.deepEqual(SUPER_WEAPON_ART, {
-    glow: '#bcff49', glowAlpha: 38, core: '#dbff95', icon: '#f5ffe0', iconGlowAlpha: 62,
-    radius: 22, glowWidth: 5, coreWidth: 1.4, shellPadding: 4, orbitInset: 3, orbitGap: 6,
-    rayStart: 8, rayEnd: 16, durabilityOrbit: 8, durabilityRadius: 2,
-    detonationSpokes: 6, detonationInner: 3, detonationOuter: 11, alliesRadius: 9, iconRadius: 2.6
+    glow: '#bcff49', glowAlpha: 55, core: '#dbff95', icon: '#f5ffe0', iconGlowAlpha: 72,
+    radius: 22, glowWidth: 6.5, coreWidth: 2.8, shellPadding: 4, orbitInset: 3, orbitGap: 6,
+    rayStart: 8, rayEnd: 16, durabilityOrbit: 8, durabilityRadius: 2.4,
+    detonationSpokes: 6, detonationInner: 3, detonationOuter: 11, alliesRadius: 9, iconRadius: 2.8
   })
   assert.deepEqual(ENEMY_ART_RADIUS, {
-    wanderer: 9, grunt: 13, weaver: 14, spinner: 15, snake: 15, repulsar: 18, blackhole: 26
+    wanderer: 11, grunt: 13, weaver: 14, spinner: 14.5, snake: 15, rocket: 15.5, repulsar: 17.5, blackhole: 25, mutator: 15, proton: 7.5
   })
 })
 
@@ -322,10 +331,10 @@ test('background music schedules recurring tones after audio unlock', function (
   synth.update(0.4, true)
 
   // Then: tones recur, but no duplicate tone is scheduled inside one beat.
-  assert.equal(context.oscillators.length, 2)
-  assert.ok(context.oscillators.every(function (oscillator) { return oscillator.started }))
-  assert.ok(context.oscillators.every(function (oscillator) { return oscillator.stopped }))
-  assert.ok(context.gains.every(function (gain) { return gain.gain.values[0] >= 0.04 }))
+  assert.equal(context.sources.length, 2)
+  assert.ok(context.sources.every(function (source) { return source.started }))
+  assert.ok(context.sources.every(function (source) { return source.stopped }))
+  assert.ok(context.gains.every(function (gain) { return gain.gain.value >= 0.04 }))
 })
 
 test('first gesture starts the packaged background track', function () {
@@ -414,27 +423,29 @@ test('packaged music survives an unavailable effects audio context', function ()
   assert.equal(music.playCount, 1)
 })
 
-test('each launch can randomly select every restored background track', function () {
-  // Given: deterministic launch rolls spanning the complete early-August soundtrack.
-  const tracks = [
-    'music/bgm.mp3',
-    'music/grid-pressure.mp3',
-    'music/grid-runner-pulse.mp3',
-    'music/gravity-coin.mp3',
-    'music/gravity-coin-alt.mp3'
-  ]
-  const values = [0, 0.2, 0.4, 0.6, 0.999]
+test('all thirteen background tracks are reachable and avoid adjacent repeats', function () {
+  // Given: deterministic launch rolls spanning all thirteen packaged tracks.
+  const tracks = PACKAGED_MUSIC_TRACKS
+  const values = tracks.map((track, index) => (index + 0.5) / tracks.length)
   const originalPlatform = globalThis.wx
   const selected = []
   const { Synth } = require('../assets/scripts/synth.ts')
 
-  // When: five fresh audio adapters unlock with those launch rolls.
+  // When: fresh adapters launch and cross three timed rotation boundaries per track.
   try {
     for (const value of values) {
       const music = new FakeInnerAudioContext()
       globalThis.wx = { createInnerAudioContext: function () { return music } }
-      new Synth(function () { return null }, function () { return value }).unlock()
+      const synth = new Synth(function () { return null }, function () { return value })
+      synth.unlock()
       selected.push(music.src)
+      synth.update(0, false)
+      for (let boundary = 1; boundary <= 3; boundary += 1) {
+        const previousTrack = music.src
+        synth.update(boundary * 60, false)
+        assert.notEqual(music.src, previousTrack)
+        assert.ok(tracks.includes(music.src))
+      }
     }
   } finally {
     globalThis.wx = originalPlatform
@@ -485,11 +496,18 @@ test('tracks play through in full and rotate once at the natural end', function 
   const { Synth } = require('../assets/scripts/synth.ts')
   const synth = new Synth(function () { return null }, function () { return 0 })
 
-  // When: the opening track reaches its natural end, twice in a row.
+  // When: the playhead enters the final 0.2 seconds and reaches the full duration before onEnded arrives.
   try {
     synth.unlock()
     assert.equal(music.playCount, 1)
     const openingTrack = music.src
+    synth.update(0, false)
+    for (const position of [29.8, 29.95, 30]) {
+      music.currentTime = position
+      synth.update(position, false)
+      assert.equal(music.playCount, 1)
+      assert.equal(music.src, openingTrack)
+    }
     music.end()
     const secondTrack = music.src
 
@@ -512,15 +530,23 @@ test('duration polling rotates tracks when end callbacks are unavailable', funct
   const { Synth } = require('../assets/scripts/synth.ts')
   const synth = new Synth(function () { return null }, function () { return 0 })
 
-  // When: the integrated music clock is re-anchored onto a nearly finished playhead.
+  // When: the observed playhead stays before the end even as the integrated clock crosses it.
   try {
     synth.unlock()
     const openingTrack = music.src
     synth.update(0, false)
-    music.currentTime = 29.95
+    music.currentTime = 29.8
     synth.update(1, false)
+    music.currentTime = 29.95
+    synth.update(1.1, false)
+    music.currentTime = 29.999
+    synth.update(1.21, false)
+    assert.equal(music.playCount, 1)
+    assert.equal(music.src, openingTrack)
+    music.currentTime = 30
+    synth.update(1.211, false)
 
-    // Then: the backup poll rotates before the track can fall silent.
+    // Then: the backup poll rotates only after the full observed duration.
     assert.equal(music.playCount, 2)
     assert.notEqual(music.src, openingTrack)
     assert.equal(music.currentTime, 0)
@@ -583,7 +609,7 @@ test('fallback metronome exposes the beat clock for rhythm spawning', function (
 test('beat maps stay consistent with the packaged soundtrack', function () {
   // Given: the beat maps generated by scripts/analyze-beats.js.
   const { BEATMAPS } = require('../assets/scripts/beatmaps.ts')
-  const shipped = ['bgm.mp3', 'grid-pressure.mp3', 'grid-runner-pulse.mp3', 'gravity-coin.mp3', 'gravity-coin-alt.mp3']
+  const shipped = PACKAGED_MUSIC_TRACKS.map(track => track.replace(/^music\//, ''))
 
   // Then: at least one shipped track carries a map and every map is well formed.
   const mapped = Object.keys(BEATMAPS)
@@ -757,24 +783,8 @@ class FakeRasterContext {
   }
 }
 
-class FakeAudioParam {
+class FakeBufferSource {
   constructor() {
-    this.values = []
-  }
-
-  setValueAtTime(value) {
-    this.values.push(value)
-  }
-
-  exponentialRampToValueAtTime(value) {
-    this.values.push(value)
-  }
-}
-
-class FakeOscillator {
-  constructor() {
-    this.frequency = new FakeAudioParam()
-    this.type = 'sine'
     this.started = false
     this.stopped = false
   }
@@ -792,7 +802,7 @@ class FakeOscillator {
 
 class FakeGain {
   constructor() {
-    this.gain = new FakeAudioParam()
+    this.gain = { value: 0 }
   }
 
   connect() {}
@@ -803,7 +813,7 @@ class FakeAudioContext {
     this.currentTime = 0
     this.destination = {}
     this.state = 'running'
-    this.oscillators = []
+    this.sources = []
     this.gains = []
     this.resumeCount = 0
   }
@@ -813,10 +823,15 @@ class FakeAudioContext {
     return Promise.resolve()
   }
 
-  createOscillator() {
-    const oscillator = new FakeOscillator()
-    this.oscillators.push(oscillator)
-    return oscillator
+  createBuffer(channels, length, sampleRate) {
+    const data = new Float32Array(length)
+    return { duration: length / sampleRate, getChannelData: () => data }
+  }
+
+  createBufferSource() {
+    const source = new FakeBufferSource()
+    this.sources.push(source)
+    return source
   }
 
   createGain() {

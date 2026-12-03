@@ -9,9 +9,17 @@ export interface Beatmap {
 }
 
 export const BEATMAPS: Record<string, Beatmap> = {
+  'amber-vector.mp3': { bpm: 129, offset: 0.232 },
+  'emerald-current.mp3': { bpm: 133, offset: 0.213 },
   'grid-pressure.mp3': { bpm: 140, offset: 0.399 },
   'grid-runner-pulse.mp3': { bpm: 150.34, offset: 0.284 },
+  'magenta-reactor.mp3': { bpm: 139.5, offset: 0.411 },
+  'phosphor-pulse.mp3': { bpm: 122.5, offset: 0.375 },
+  'violet-orbit.mp3': { bpm: 113, offset: 0.268 },
   // 'bgm.mp3' excluded: grid ratio 1.49 < 1.5; kick strength on grid 37% < 45%
+  // 'cyan-phase-shift.mp3' excluded: kick strength on grid 36% < 45%
   // 'gravity-coin-alt.mp3' excluded: grid ratio 1.20 < 1.5; kick strength on grid 39% < 45%
   // 'gravity-coin.mp3' excluded: grid ratio 1.37 < 1.5; kick strength on grid 38% < 45%; segment phase drift 199ms > 55ms
+  // 'nebula-pursuit.mp3' excluded: kick strength on grid 34% < 45%
+  // 'pixel-surge.mp3' excluded: kick strength on grid 33% < 45%
 }

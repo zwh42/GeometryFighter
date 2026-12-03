@@ -2,7 +2,7 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { VectorRenderer } = require('../assets/scripts/renderer.ts')
+const { VectorRenderer, VERTEX_WORDS, VERTEX_STRIDE_BYTES, INSTANCE_WORDS, INSTANCE_STRIDE_BYTES } = require('../assets/scripts/renderer.ts')
 const { GlSurface } = require('../assets/scripts/gl-surface.ts')
 const { TextLabel } = require('../assets/scripts/text-surface.ts')
 const { rasterizeLabelWith } = require('../assets/scripts/platform.ts')
@@ -25,10 +25,10 @@ class MockGl {
     this.draws = []
     this.statusChecks = 0
     this.options = options
-    const constants = ['VERTEX_SHADER', 'FRAGMENT_SHADER', 'COMPILE_STATUS', 'LINK_STATUS', 'ARRAY_BUFFER', 'DYNAMIC_DRAW', 'UNPACK_PREMULTIPLY_ALPHA_WEBGL', 'UNPACK_FLIP_Y_WEBGL', 'BLEND', 'COLOR_BUFFER_BIT', 'FLOAT', 'SRC_ALPHA', 'ONE_MINUS_SRC_ALPHA', 'ONE', 'TRIANGLES', 'TEXTURE0', 'TEXTURE_2D', 'RGBA', 'UNSIGNED_BYTE', 'TEXTURE_MIN_FILTER', 'TEXTURE_MAG_FILTER', 'LINEAR', 'TEXTURE_WRAP_S', 'TEXTURE_WRAP_T', 'CLAMP_TO_EDGE', 'FRAMEBUFFER', 'COLOR_ATTACHMENT0', 'FRAMEBUFFER_COMPLETE', 'STATIC_DRAW', 'OUT_OF_MEMORY']
+    const constants = ['VERTEX_SHADER', 'FRAGMENT_SHADER', 'COMPILE_STATUS', 'LINK_STATUS', 'ARRAY_BUFFER', 'DYNAMIC_DRAW', 'UNPACK_PREMULTIPLY_ALPHA_WEBGL', 'UNPACK_FLIP_Y_WEBGL', 'BLEND', 'COLOR_BUFFER_BIT', 'FLOAT', 'SRC_ALPHA', 'ONE_MINUS_SRC_ALPHA', 'ONE', 'TRIANGLES', 'TEXTURE0', 'TEXTURE_2D', 'RGBA', 'UNSIGNED_BYTE', 'TEXTURE_MIN_FILTER', 'TEXTURE_MAG_FILTER', 'LINEAR', 'TEXTURE_WRAP_S', 'TEXTURE_WRAP_T', 'CLAMP_TO_EDGE', 'FRAMEBUFFER', 'COLOR_ATTACHMENT0', 'FRAMEBUFFER_COMPLETE', 'STATIC_DRAW', 'OUT_OF_MEMORY', 'ELEMENT_ARRAY_BUFFER', 'UNSIGNED_SHORT', 'TRIANGLE_STRIP']
     constants.forEach((name, index) => { this[name] = index + 1 })
     this.NO_ERROR = 0
-    const operations = ['shaderSource', 'compileShader', 'deleteShader', 'attachShader', 'linkProgram', 'deleteProgram', 'bindBuffer', 'bufferData', 'pixelStorei', 'enable', 'disable', 'deleteBuffer', 'deleteTexture', 'viewport', 'clearColor', 'clear', 'useProgram', 'uniform2f', 'uniform1i', 'uniform1f', 'uniform4f', 'bufferSubData', 'enableVertexAttribArray', 'disableVertexAttribArray', 'vertexAttribPointer', 'blendFunc', 'drawArrays', 'activeTexture', 'bindTexture', 'texImage2D', 'texParameteri', 'bindFramebuffer', 'framebufferTexture2D', 'deleteFramebuffer']
+    const operations = ['shaderSource', 'compileShader', 'deleteShader', 'attachShader', 'linkProgram', 'deleteProgram', 'bindBuffer', 'bufferData', 'pixelStorei', 'enable', 'disable', 'deleteBuffer', 'deleteTexture', 'viewport', 'clearColor', 'clear', 'useProgram', 'uniform2f', 'uniform1i', 'uniform1f', 'uniform4f', 'bufferSubData', 'enableVertexAttribArray', 'disableVertexAttribArray', 'vertexAttribPointer', 'blendFunc', 'drawArrays', 'activeTexture', 'bindTexture', 'texImage2D', 'texParameteri', 'bindFramebuffer', 'framebufferTexture2D', 'deleteFramebuffer', 'vertexAttribDivisorANGLE', 'drawElementsInstancedANGLE', 'drawArraysInstancedANGLE']
     for (const name of operations) this[name] = (...args) => {
       this.calls.push({ name, args })
       this.track(name, args)
@@ -52,6 +52,11 @@ class MockGl {
       const role = this.role(this.program)
       if (role !== 'world' && this.framebuffer && this.attachments.get(this.framebuffer) === this.texture) throw new Error('framebuffer texture feedback')
       this.draws.push({ role, framebuffer: this.framebuffer, texture: this.texture, blending: this.blending, blendFactors: this.blendFactors, viewport: this.viewportValue, first: args[1], count: args[2], pointers: new Map(this.pointers) })
+    } else if (name === 'drawElementsInstancedANGLE' || name === 'drawArraysInstancedANGLE') {
+      const role = this.role(this.program)
+      if (role !== 'world' && this.framebuffer && this.attachments.get(this.framebuffer) === this.texture) throw new Error('framebuffer texture feedback')
+      const count = name === 'drawElementsInstancedANGLE' ? args[1] * args[4] : args[2] * args[3]
+      this.draws.push({ role, framebuffer: this.framebuffer, texture: this.texture, blending: this.blending, blendFactors: this.blendFactors, viewport: this.viewportValue, first: 0, count, instanced: true, pointers: new Map(this.pointers) })
     }
   }
 
@@ -103,16 +108,26 @@ class MockGl {
   getProgramInfoLog() { return 'mock link error' }
   getAttribLocation(program, name) {
     if (this.options.variedAttributes) {
-      const locations = { world: { aPosition: 3, aColor: 0 }, text: { aPosition: 2, aUv: 3 }, blur: { aPosition: 0 }, composite: { aPosition: 2 } }
+      const locations = { world: { aPosition: 3, aColor: 0, aAlpha: 1 }, text: { aPosition: 2, aUv: 3 }, blur: { aPosition: 0 }, composite: { aPosition: 2 } }
       return locations[this.role(program)][name]
     }
-    return name === 'aPosition' ? 0 : 1
+    const instanced = { aCorner: 3, aGeom: 4, aExtra: 5 }
+    if (name in instanced) return instanced[name]
+    return name === 'aPosition' ? 0 : name === 'aAlpha' ? 2 : 1
   }
   getUniformLocation(program, name) { return { program, name } }
   isContextLost() { return this.lost }
   isProgram(program) {
     this.calls.push({ name: 'isProgram', args: [program] })
     return !this.lost && program.contextGeneration === this.contextGeneration
+  }
+
+  getExtension(name) {
+    this.calls.push({ name: 'getExtension', args: [name] })
+    if (name !== 'ANGLE_instanced_arrays' || (!this.options.instancing && !this.options.extensionWithoutDraw)) return null
+    const extension = this.instancing ??= { vertexAttribDivisorANGLE: (index, divisor) => this.vertexAttribDivisorANGLE(index, divisor) }
+    if (!this.options.extensionWithoutDraw) extension.drawElementsInstancedANGLE = (mode, count, type, offset, instances) => this.drawElementsInstancedANGLE(mode, count, type, offset, instances)
+    return extension
   }
 
   named(name) { return this.calls.filter((call) => call.name === name) }
@@ -226,7 +241,7 @@ test('blend batches preserve primitive order, merge adjacent modes, and reset ea
   ])
   const uploads = gl.named('bufferSubData')
   assert.equal(uploads.length, 1)
-  assert.equal(uploads[0].args[2].length, renderer.vertexCount * 6)
+  assert.equal(uploads[0].args[2].length, renderer.vertexCount * VERTEX_WORDS)
 
   renderer.setBlendMode('additive')
   renderer.begin()
@@ -258,7 +273,7 @@ test('cached circle coordinates preserve exact tessellation across sizes and det
           14 + Math.cos(a1) * radius, -12 + Math.sin(a1) * radius)
       }
       assert.equal(renderer.vertexCount, reference.vertexCount)
-      assert.deepEqual(renderer.data.subarray(0, renderer.vertexCount * 6), reference.data.subarray(0, reference.vertexCount * 6))
+      assert.deepEqual(renderer.data.subarray(0, renderer.vertexCount * VERTEX_WORDS), reference.data.subarray(0, reference.vertexCount * VERTEX_WORDS))
     }
   }
 })
@@ -456,10 +471,10 @@ test('bloom captures only additive ranges with one world upload, two blur passes
     assert.deepEqual(draw.blendFactors, [gl.SRC_ALPHA, gl.ONE])
     assert.equal(draw.pointers.get(3).buffer, buffers[0])
     assert.equal(draw.pointers.get(0).buffer, buffers[0])
-    assert.equal(draw.pointers.get(3).stride, 24)
+    assert.equal(draw.pointers.get(3).stride, VERTEX_STRIDE_BYTES)
   }
   const blur = gl.draws.filter(draw => draw.role === 'blur')
-  assert.equal(blur.length, 2)
+  assert.equal(blur.length, 4)
   assert.equal(blur[0].framebuffer, framebuffers[1])
   assert.equal(blur[0].texture, gl.attachments.get(framebuffers[0]))
   assert.equal(blur[1].framebuffer, framebuffers[0])
@@ -468,8 +483,13 @@ test('bloom captures only additive ranges with one world upload, two blur passes
     assert.equal(draw.blending, false)
     assert.equal(draw.pointers.get(0).buffer, buffers[2])
   }
-  assert.deepEqual(gl.named('uniform2f').filter(call => call.args[0].name === 'uStep').map(call => call.args.slice(1)), [[1 / 97, 0], [0, 1 / 211]])
-  const composite = gl.draws.find(draw => draw.role === 'composite')
+  assert.deepEqual(gl.named('uniform2f').filter(call => call.args[0].name === 'uStep').map(call => call.args.slice(1)), [
+    [1.15 / 97, 0], [0, 1.15 / 211],
+    [1.65 / 48, 0], [0, 1.65 / 105]
+  ])
+  const composites = gl.draws.filter(draw => draw.role === 'composite')
+  assert.equal(composites.length, 2)
+  const composite = composites[0]
   assert.equal(composite.framebuffer, null)
   assert.deepEqual(composite.viewport, [0, 0, 390, 844])
   assert.deepEqual(composite.blendFactors, [gl.ONE, gl.ONE])
@@ -480,13 +500,13 @@ test('bloom captures only additive ranges with one world upload, two blur passes
   assert.equal(hud.pointers.get(2).buffer, buffers[1])
   assert.equal(hud.pointers.get(3).buffer, buffers[1])
   assert.deepEqual(hud.blendFactors, [gl.ONE, gl.ONE_MINUS_SRC_ALPHA])
-  assert.equal(gl.named('bufferSubData').length, 2)
+  assert.equal(gl.named('bufferSubData').length, 1)
 
   const allocationCounts = ['createBuffer', 'createProgram', 'createTexture', 'createFramebuffer', 'texImage2D', 'checkFramebufferStatus', 'bufferData'].map(name => [name, gl.named(name).length])
   const firstFrameDraws = gl.draws.length
   surface.drawFrame(renderer, [label], options)
   for (const [name, count] of allocationCounts) assert.equal(gl.named(name).length, count, name)
-  assert.equal(gl.named('bufferSubData').length, 4)
+  assert.equal(gl.named('bufferSubData').length, 2)
   assert.equal(gl.draws[firstFrameDraws].pointers.get(3).buffer, buffers[0])
   assert.equal(gl.draws[firstFrameDraws].pointers.get(0).buffer, buffers[0])
 })
@@ -510,7 +530,7 @@ test('disabled bloom and scenes without additive geometry allocate and draw no p
   const postDraws = gl.draws.filter(draw => draw.framebuffer || draw.role !== 'world').length
   surface.drawFrame(renderer, [], FRAME_OPTIONS)
   assert.equal(gl.draws.filter(draw => draw.framebuffer || draw.role !== 'world').length, postDraws)
-  assert.equal(gl.named('createFramebuffer').length, 2)
+  assert.equal(gl.named('createFramebuffer').length, 4)
 })
 
 test('bloom resizes both reusable textures within bounds and releases every resource once', () => {
@@ -523,18 +543,18 @@ test('bloom resizes both reusable textures within bounds and releases every reso
   canvas.width = 10000
   canvas.height = 4000
   surface.drawFrame(renderer, [], options)
-  assert.deepEqual(gl.named('texImage2D').slice(-2).map(call => call.args.slice(3, 5)), [[512, 204], [512, 204]])
+  assert.deepEqual(gl.named('texImage2D').slice(-4).map(call => call.args.slice(3, 5)), [[384, 153], [384, 153], [192, 76], [192, 76]])
   canvas.width = 1
   canvas.height = 1
   surface.drawFrame(renderer, [], options)
-  assert.deepEqual(gl.named('texImage2D').slice(-2).map(call => call.args.slice(3, 5)), [[1, 1], [1, 1]])
-  assert.equal(gl.named('createTexture').length, 2)
-  assert.equal(gl.named('createFramebuffer').length, 2)
+  assert.deepEqual(gl.named('texImage2D').slice(-4).map(call => call.args.slice(3, 5)), [[1, 1], [1, 1], [1, 1], [1, 1]])
+  assert.equal(gl.named('createTexture').length, 4)
+  assert.equal(gl.named('createFramebuffer').length, 4)
   assert.equal(gl.named('createProgram').length, 4)
   surface.dispose()
   surface.dispose()
-  assert.equal(gl.named('deleteTexture').length, 2)
-  assert.equal(gl.named('deleteFramebuffer').length, 2)
+  assert.equal(gl.named('deleteTexture').length, 4)
+  assert.equal(gl.named('deleteFramebuffer').length, 4)
   assert.equal(gl.named('deleteProgram').length, 4)
   assert.equal(gl.named('deleteBuffer').length, 3)
 })
@@ -565,7 +585,7 @@ test('incomplete bloom targets degrade to normal rendering until the context is 
     gl.lost = false
     canvas.dispatch('webglcontextrestored')
     surface.drawFrame(renderer, [label], options)
-    assert.equal(gl.draws.filter(draw => draw.role === 'composite').length, 1)
+    assert.equal(gl.draws.filter(draw => draw.role === 'composite').length, 2)
   }
 })
 
@@ -586,10 +606,10 @@ test('bloom resources rebuild after event and missed background context losses',
     surface.drawFrame(renderer, [], options)
     assert.equal(gl.named('createProgram').length, 8)
     assert.equal(gl.named('createBuffer').length, 6)
-    assert.equal(gl.named('createFramebuffer').length, 4)
-    assert.equal(gl.named('texImage2D').length, 4)
+    assert.equal(gl.named('createFramebuffer').length, 8)
+    assert.equal(gl.named('texImage2D').length, 8)
     surface.dispose()
-    assert.equal(gl.named('deleteFramebuffer').length, 2)
+    assert.equal(gl.named('deleteFramebuffer').length, 4)
     assert.equal(gl.named('deleteProgram').length, 4)
   }
 })
@@ -641,4 +661,358 @@ test('context loss during bloom creation or resize skips stale HUD resources and
       surface.dispose()
     }
   }
+})
+
+test('compact vertices preserve RGB bytes and full float alpha across buffer growth', () => {
+  const renderer = new VectorRenderer(3)
+  const colors = ['#000000', '#0102ff', '#ffffff', '#7f80a3']
+  for (let i = 0; i < colors.length; i++) {
+    renderer.setColor(colors[i])
+    renderer.setAlpha(0.1234567 + i * 0.1)
+    renderer.rectFill(i, -i, 2, 3)
+  }
+  assert.equal(VERTEX_STRIDE_BYTES, 16)
+  const bytes = new Uint8Array(renderer.data.buffer)
+  for (let i = 0; i < renderer.vertexCount; i++) {
+    const group = Math.floor(i / 6), value = parseInt(colors[group].slice(1), 16)
+    assert.deepEqual(Array.from(bytes.subarray(i * 16 + 8, i * 16 + 11)), [value >> 16 & 255, value >> 8 & 255, value & 255])
+    assert.equal(renderer.data[i * 4 + 3], Math.fround(0.1234567 + group * 0.1))
+  }
+  const gl = new MockGl(), surface = new GlSurface(new MockCanvas(gl))
+  surface.drawFrame(renderer, [], FRAME_OPTIONS)
+  const pointers = gl.named('vertexAttribPointer').map(call => call.args)
+  assert.ok(pointers.some(args => args[1] === 3 && args[2] === gl.UNSIGNED_BYTE && args[3] === true && args[4] === 16 && args[5] === 8))
+  assert.ok(pointers.some(args => args[1] === 1 && args[2] === gl.FLOAT && args[4] === 16 && args[5] === 12))
+  assert.equal(gl.named('bufferSubData')[0].args[2].byteLength, renderer.vertexCount * 16)
+})
+
+test('HUD movement and neon copies use a static quad without dynamic vertex uploads', () => {
+  const { TITLE_GLOW } = require('../assets/scripts/design-tokens.ts')
+  const gl = new MockGl(), surface = new GlSurface(new MockCanvas(gl))
+  const renderer = new VectorRenderer(), label = createLabel()
+  label.setText('NEON'); label.x = 13; label.y = -22; label.glow = 0.8; rasterize(label)
+  surface.drawFrame(renderer, [label], FRAME_OPTIONS)
+  const rectangles = gl.named('uniform4f').filter(call => call.args[0].name === 'uRect').map(call => call.args.slice(1))
+  assert.deepEqual(rectangles, [
+    [13 + TITLE_GLOW.cyanOffsetX, -22, 100 * TITLE_GLOW.cyanSpread, 20 * TITLE_GLOW.cyanSpread],
+    [13 + TITLE_GLOW.magentaOffsetX, -22, 100 * TITLE_GLOW.magentaSpread, 20 * TITLE_GLOW.magentaSpread],
+    [13, -22, 100, 20]
+  ])
+  label.x = -40; label.glow = 0
+  surface.drawFrame(renderer, [label], FRAME_OPTIONS)
+  assert.equal(gl.named('bufferSubData').length, 2, 'only world geometry uploads, no label geometry uploads')
+  assert.equal(gl.named('texImage2D').length, 1, 'moving a label must not rerasterize or reupload it')
+  assert.deepEqual(gl.named('uniform4f').filter(call => call.args[0].name === 'uRect').at(-1).args.slice(1), [-40, -22, 100, 20])
+})
+
+// ---- Instanced backend ---------------------------------------------------
+
+function drawPrimitiveMix(renderer) {
+  renderer.begin()
+  renderer.setColor('#42efff', 200)
+  renderer.setWidth(3)
+  renderer.segment(10, -4, 80, 30)
+  renderer.segment(5, 5, 5, 5)
+  renderer.segment(-7.25, 3.5, -7.25005, 3.5)
+  renderer.setBlendMode('additive')
+  renderer.rectFill(-20, -10, 40, 20)
+  renderer.disc(3, 7, 11, 10)
+  renderer.disc(-5, 2, 6, 30)
+  renderer.setBlendMode('alpha')
+  renderer.setColor('#ff48ed', 128)
+  renderer.polygon([1, 0, 0, 1, -1, 0, 0, -1, 0.5, 0.5], 4, -2, 3, 0.7, true, true)
+  renderer.rectStroke(0, 0, 10, 10)
+  renderer.ring(2, 2, 9, 12)
+  renderer.arc(0, 0, 5, 0.2, 1.3)
+  renderer.polyline([0, 0, 3, 4, -2, 5], true)
+}
+
+function decodeTriangles(renderer) {
+  const triangles = []
+  for (let first = 0; first < renderer.vertexCount; first += 3) {
+    const vertex = (index) => [renderer.data[index * VERTEX_WORDS], renderer.data[index * VERTEX_WORDS + 1], new Uint8Array(renderer.data.buffer)[index * 16 + 8], new Uint8Array(renderer.data.buffer)[index * 16 + 9], new Uint8Array(renderer.data.buffer)[index * 16 + 10], renderer.data[index * VERTEX_WORDS + 3]]
+    triangles.push([vertex(first), vertex(first + 1), vertex(first + 2)])
+  }
+  return triangles
+}
+
+test('instanced records expand into the direct triangles, colours and alpha in order', () => {
+  const direct = new VectorRenderer(4096)
+  drawPrimitiveMix(direct)
+  const instanced = new VectorRenderer(4096, true)
+  drawPrimitiveMix(instanced)
+  assert.equal(instanced.isInstanced, true)
+  assert.equal(instanced.vertexCount, direct.vertexCount)
+  assert.deepEqual(instanced.stats, direct.stats)
+  assert.ok(instanced.instanceCount > 0)
+  assert.ok(instanced.instanceCount * INSTANCE_STRIDE_BYTES < direct.vertexCount * VERTEX_STRIDE_BYTES)
+
+  const expanded = instanced.expand()
+  assert.equal(instanced.isInstanced, false)
+  assert.equal(expanded, instanced.instanceCount * 6)
+  const real = decodeTriangles(instanced).filter((triangle) => {
+    const [[ax, ay], [bx, by], [cx, cy]] = triangle
+    return Math.abs((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)) > 1e-9
+  })
+  const expected = decodeTriangles(direct)
+  assert.equal(real.length, expected.length)
+  for (let index = 0; index < expected.length; index += 1) {
+    for (let corner = 0; corner < 3; corner += 1) {
+      assert.ok(Math.abs(real[index][corner][0] - expected[index][corner][0]) < 1e-3, `triangle ${index} corner ${corner} x`)
+      assert.ok(Math.abs(real[index][corner][1] - expected[index][corner][1]) < 1e-3, `triangle ${index} corner ${corner} y`)
+      assert.deepEqual(real[index][corner].slice(2), expected[index][corner].slice(2))
+    }
+  }
+})
+
+test('instanced single triangles and odd fans pad with degenerate triangles only', () => {
+  const instanced = new VectorRenderer(64, true)
+  instanced.begin()
+  instanced.triangle(0, 0, 4, 0, 0, 3)
+  assert.equal(instanced.vertexCount, 3)
+  assert.equal(instanced.stats.triangles, 1)
+  assert.equal(instanced.instanceCount, 1)
+  instanced.disc(0, 0, 5, 7)
+  assert.equal(instanced.vertexCount, 3 + 21)
+  assert.equal(instanced.stats.triangles, 8)
+  assert.equal(instanced.instanceCount, 1 + 4)
+  const vertices = instanced.expand()
+  assert.equal(vertices, 5 * 6)
+  let degenerate = 0
+  for (let index = 0; index < vertices; index += 3) {
+    const [ax, ay] = [instanced.data[index * 4], instanced.data[index * 4 + 1]]
+    const [bx, by] = [instanced.data[index * 4 + 4], instanced.data[index * 4 + 5]]
+    const [cx, cy] = [instanced.data[index * 4 + 8], instanced.data[index * 4 + 9]]
+    if ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay) === 0) degenerate += 1
+  }
+  assert.equal(degenerate, 2)
+})
+
+test('instanced batches count records and expand() rescales them to vertices', () => {
+  const instanced = new VectorRenderer(64, true)
+  drawPrimitiveMix(instanced)
+  const batches = instanced.batches.map((batch) => ({ ...batch }))
+  assert.deepEqual(batches.map((batch) => batch.blendMode), ['alpha', 'additive', 'alpha'])
+  assert.equal(batches[0].count, 1)
+  assert.equal(batches[0].first, 0)
+  const total = instanced.instanceCount
+  assert.equal(batches.reduce((sum, batch) => sum + batch.count, 0), total)
+  instanced.expand()
+  assert.deepEqual(instanced.batches, batches.map((batch) => ({ blendMode: batch.blendMode, first: batch.first * 6, count: batch.count * 6 })))
+})
+
+test('contexts with ANGLE_instanced_arrays draw each blend batch as one instanced call', () => {
+  const gl = new MockGl({ instancing: true })
+  const surface = new GlSurface(new MockCanvas(gl))
+  assert.equal(surface.instanced, true)
+  const renderer = new VectorRenderer(64, true)
+  drawPrimitiveMix(renderer)
+  const batches = renderer.batches.map((batch) => ({ ...batch }))
+  surface.drawFrame(renderer, [], FRAME_OPTIONS)
+  assert.equal(gl.named('drawArrays').length, 0)
+  assert.deepEqual(gl.named('drawElementsInstancedANGLE').map((call) => call.args.slice(1)), batches.map((batch) => [6, gl.UNSIGNED_SHORT, 0, batch.count]))
+  const uploads = gl.named('bufferSubData')
+  assert.equal(uploads.length, 1)
+  assert.equal(uploads[0].args[2].length, renderer.instanceCount * INSTANCE_WORDS)
+  const pointers = gl.named('vertexAttribPointer').map((call) => call.args)
+  for (const batch of batches) {
+    const offset = batch.first * INSTANCE_STRIDE_BYTES
+    assert.ok(pointers.some((args) => args[0] === 4 && args[1] === 4 && args[4] === INSTANCE_STRIDE_BYTES && args[5] === offset))
+    assert.ok(pointers.some((args) => args[0] === 5 && args[1] === 4 && args[4] === INSTANCE_STRIDE_BYTES && args[5] === offset + 16))
+    assert.ok(pointers.some((args) => args[0] === 1 && args[1] === 4 && args[2] === gl.UNSIGNED_BYTE && args[3] === true && args[4] === INSTANCE_STRIDE_BYTES && args[5] === offset + 32))
+    assert.ok(pointers.some((args) => args[0] === 2 && args[1] === 1 && args[4] === INSTANCE_STRIDE_BYTES && args[5] === offset + 36))
+  }
+  assert.ok(pointers.some((args) => args[0] === 3 && args[1] === 2 && args[4] === 8 && args[5] === 0))
+  // Per-record attributes advance once per record and are plain again afterwards.
+  const divisors = gl.named('vertexAttribDivisorANGLE').map((call) => call.args)
+  for (const location of [4, 5, 1, 2]) {
+    assert.deepEqual(divisors.filter((args) => args[0] === location).at(-1), [location, 0])
+  }
+  assert.equal(gl.named('bufferData').filter((call) => call.args[1] === renderer.instanceCount * INSTANCE_STRIDE_BYTES).length, 1)
+  surface.dispose()
+})
+
+test('the bloom pass redraws additive records through the same instanced path', () => {
+  const gl = new MockGl({ instancing: true })
+  const surface = new GlSurface(new MockCanvas(gl))
+  const renderer = new VectorRenderer(64, true)
+  drawPrimitiveMix(renderer)
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, bloomIntensity: 0.8 })
+  const world = gl.draws.filter((draw) => draw.role === 'world')
+  const additive = renderer.batches.filter((batch) => batch.blendMode === 'additive').reduce((sum, batch) => sum + batch.count, 0)
+  assert.equal(world.length, 4)
+  // Main pass: alpha, additive, alpha. Bloom: only the additive records again.
+  assert.deepEqual(world.slice(0, 3).map((draw) => draw.framebuffer), [null, null, null])
+  assert.equal(world[1].count, additive * 6)
+  assert.equal(world[3].count, additive * 6)
+  assert.equal(world[3].framebuffer !== null, true)
+  assert.deepEqual(world[3].blendFactors, [gl.SRC_ALPHA, gl.ONE])
+  assert.deepEqual(world[0].blendFactors, [gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA])
+  assert.equal(world.filter((draw) => draw.instanced).length, 4)
+  assert.equal(gl.named('bufferSubData').length, 1, 'the bloom pass reuses the uploaded records')
+  surface.dispose()
+})
+
+test('an instanced renderer on a context without instanced arrays expands once and stays direct', () => {
+  for (const options of [{}, { extensionWithoutDraw: true }]) {
+    const gl = new MockGl(options)
+    const surface = new GlSurface(new MockCanvas(gl))
+    assert.equal(surface.instanced, false)
+    const direct = new VectorRenderer(64)
+    drawPrimitiveMix(direct)
+    const renderer = new VectorRenderer(64, true)
+    drawPrimitiveMix(renderer)
+    const instancedRanges = renderer.batches.map((batch) => ({ ...batch }))
+    surface.drawFrame(renderer, [], FRAME_OPTIONS)
+    assert.equal(renderer.isInstanced, false)
+    assert.equal(gl.named('drawElementsInstancedANGLE').length, 0)
+    assert.equal(gl.named('vertexAttribDivisorANGLE').length, 0)
+    const records = renderer.instanceCount
+    const instancedBatches = instancedRanges
+    assert.deepEqual(gl.named('drawArrays').map((call) => call.args.slice(1)), instancedBatches.map((batch) => [batch.first * 6, batch.count * 6]))
+    // Same real triangles as the direct renderer; only degenerate padding differs.
+    assert.ok(records * 6 >= direct.vertexCount)
+    // Growth counts depend on each backend's allocation steps.
+    assert.deepEqual({ ...renderer.stats, grows: 0 }, { ...direct.stats, grows: 0 })
+    const uploads = gl.named('bufferSubData')
+    assert.equal(uploads.length, 1)
+    assert.equal(uploads[0].args[2].length, records * 6 * VERTEX_WORDS)
+    surface.dispose()
+  }
+})
+
+test('a context restored without instanced arrays keeps drawing records that were already emitted', () => {
+  const gl = new MockGl({ instancing: true })
+  const canvas = new MockCanvas(gl)
+  const surface = new GlSurface(canvas)
+  const renderer = new VectorRenderer(64, true)
+  drawPrimitiveMix(renderer)
+  surface.drawFrame(renderer, [], FRAME_OPTIONS)
+  assert.equal(renderer.isInstanced, true)
+  assert.equal(gl.named('drawElementsInstancedANGLE').length, 3)
+  assert.equal(gl.named('drawArrays').length, 0)
+
+  gl.lost = true
+  canvas.dispatch('webglcontextlost')
+  gl.lost = false
+  gl.options.instancing = false
+  canvas.dispatch('webglcontextrestored')
+  drawPrimitiveMix(renderer)
+  surface.drawFrame(renderer, [], FRAME_OPTIONS)
+  assert.equal(renderer.isInstanced, false)
+  assert.equal(gl.named('drawElementsInstancedANGLE').length, 3)
+  assert.equal(gl.named('drawArrays').length, 3)
+  assert.equal(surface.instanced, false)
+  surface.dispose()
+})
+
+test('a context restored with instanced arrays rebuilds the record buffers', () => {
+  const gl = new MockGl({ instancing: true })
+  const canvas = new MockCanvas(gl)
+  const surface = new GlSurface(canvas)
+  const renderer = new VectorRenderer(64, true)
+  drawPrimitiveMix(renderer)
+  surface.drawFrame(renderer, [], FRAME_OPTIONS)
+  const programsBeforeLoss = gl.named('createProgram').length
+  const buffersBeforeLoss = gl.named('createBuffer').length
+
+  gl.lost = true
+  canvas.dispatch('webglcontextlost')
+  gl.lost = false
+  canvas.dispatch('webglcontextrestored')
+  drawPrimitiveMix(renderer)
+  surface.drawFrame(renderer, [], FRAME_OPTIONS)
+  assert.equal(gl.named('createProgram').length, programsBeforeLoss + 3)
+  assert.equal(gl.named('createBuffer').length, buffersBeforeLoss + 5)
+  assert.equal(gl.named('drawElementsInstancedANGLE').length, 6)
+  assert.equal(gl.named('bufferData').filter((call) => call.args[1] === renderer.instanceCount * INSTANCE_STRIDE_BYTES).length, 2)
+  surface.dispose()
+})
+
+// ---- Image overlays (open data domain canvases) ---------------------------
+
+function overlaySource() {
+  return { width: 648, height: 360 }
+}
+
+test('an overlay canvas uploads once per revision and is placed by its rectangle', () => {
+  const gl = new MockGl()
+  const surface = new GlSurface(new MockCanvas(gl))
+  const source = overlaySource()
+  const overlay = { source, revision: 0, x: 10, y: -20, width: 540, height: 300 }
+
+  surface.drawFrame(new VectorRenderer(64), [], { ...FRAME_OPTIONS, overlays: [overlay] })
+  assert.equal(gl.named('texImage2D').length, 0, 'revision 0 presents nothing yet')
+  assert.equal(gl.named('drawArrays').length, 0)
+
+  overlay.revision = 1
+  surface.drawFrame(new VectorRenderer(64), [], { ...FRAME_OPTIONS, overlays: [overlay] })
+  surface.drawFrame(new VectorRenderer(64), [], { ...FRAME_OPTIONS, overlays: [overlay] })
+  const uploads = gl.named('texImage2D')
+  assert.equal(uploads.length, 1, 'an unchanged revision is not uploaded again')
+  assert.equal(uploads[0].args[5], source)
+  assert.equal(gl.named('createTexture').length, 1)
+  const draws = gl.draws.filter((draw) => draw.role === 'text')
+  assert.equal(draws.length, 2)
+  assert.deepEqual(draws[0].blendFactors, [gl.ONE, gl.ONE_MINUS_SRC_ALPHA], 'a canvas composited premultiplied over the scene')
+  const rectangles = gl.named('uniform4f').filter((call) => call.args[0].name === 'uRect').map((call) => call.args.slice(1))
+  assert.deepEqual(rectangles, [[10, -20, 270, 150], [10, -20, 270, 150]])
+  const pointers = gl.named('vertexAttribPointer').map((call) => call.args)
+  assert.ok(pointers.some((args) => args[1] === 2 && args[4] === 16), 'the text program unit quad draws it')
+
+  overlay.revision = 2
+  overlay.x = -40
+  surface.drawFrame(new VectorRenderer(64), [], { ...FRAME_OPTIONS, overlays: [overlay] })
+  assert.equal(gl.named('texImage2D').length, 2, 'a new revision uploads again')
+  assert.deepEqual(gl.named('uniform4f').filter((call) => call.args[0].name === 'uRect').at(-1).args.slice(1), [-40, -20, 270, 150])
+})
+
+test('an overlay that stops being presented is released, and a bloom composite does not make the next one additive', () => {
+  const gl = new MockGl()
+  const surface = new GlSurface(new MockCanvas(gl))
+  const renderer = new VectorRenderer(64)
+  renderer.begin()
+  renderer.setBlendMode('additive')
+  renderer.segment(0, 0, 5, 5)
+  const overlay = { source: overlaySource(), revision: 1, x: 0, y: 0, width: 540, height: 300 }
+  // With bloom on, the additive composite is the last blend set before HUD.
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, bloomIntensity: 0.8, overlays: [overlay] })
+  const text = gl.draws.filter((draw) => draw.role === 'text')
+  assert.equal(text.length, 1)
+  assert.deepEqual(text[0].blendFactors, [gl.ONE, gl.ONE_MINUS_SRC_ALPHA])
+  // The text draw records the texture it sampled: that is the canvas texture.
+  const firstTexture = text[0].texture
+
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, bloomIntensity: 0.8 })
+  assert.deepEqual(gl.named('deleteTexture').map((call) => call.args[0]), [firstTexture], 'the canvas texture is freed once it is off screen')
+  assert.equal(gl.draws.filter((draw) => draw.role === 'text').length, 1)
+
+  // Presented again, it is uploaded afresh into a new texture.
+  // Bloom's own storage allocations are not uploads of this canvas.
+  const uploadsOf = (canvas) => gl.named('texImage2D').filter((call) => call.args[5] === canvas).length
+  assert.equal(uploadsOf(overlay.source), 1, 'not uploaded while it was off screen')
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, overlays: [overlay] })
+  assert.equal(uploadsOf(overlay.source), 2, 'uploaded afresh when presented again')
+  const secondTexture = gl.draws.filter((draw) => draw.role === 'text').at(-1).texture
+  assert.notEqual(secondTexture, firstTexture)
+  surface.dispose()
+  assert.ok(gl.named('deleteTexture').some((call) => call.args[0] === secondTexture), 'dispose releases it as well')
+})
+
+test('overlay textures are dropped with a lost context so a restored one uploads them again', () => {
+  const gl = new MockGl()
+  const canvas = new MockCanvas(gl)
+  const surface = new GlSurface(canvas)
+  const renderer = new VectorRenderer(64)
+  const overlay = { source: overlaySource(), revision: 3, x: 0, y: 0, width: 540, height: 300 }
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, overlays: [overlay] })
+  assert.equal(gl.named('texImage2D').length, 1)
+
+  gl.lost = true
+  canvas.dispatch('webglcontextlost')
+  gl.lost = false
+  canvas.dispatch('webglcontextrestored')
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, overlays: [overlay] })
+  assert.equal(gl.named('texImage2D').length, 2, 'the same revision is uploaded into the new context')
+  surface.dispose()
 })

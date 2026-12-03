@@ -3,6 +3,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { Synth } = require('../assets/scripts/synth.ts')
+const { EFFECT_SAMPLE_RATE, shotSamples, explosionSamples } = require('../assets/scripts/combat-audio.ts')
+const { SHOT_PCM16_BASE64, EXPLOSION_PCM16_BASE64 } = require('../assets/scripts/combat-audio-data.ts')
 
 test('paused packaged music resumes the same playhead and beat without processing late end callbacks', function () {
   const originalPlatform = globalThis.wx
@@ -100,19 +102,19 @@ test('WebAudio pause stops and disconnects active effects and preserves the rema
   synth.tone(760, 0.18, 0.05, 'sine')
   synth.unlock()
   assert.equal(context.state, 'suspended')
-  assert.equal(context.oscillators.length, 1)
+  assert.equal(context.sources.length, 1)
   assert.equal(context.connectedVoices(), 0)
-  assert.equal(context.oscillators[0].stops.at(-1), 0)
-  assert.equal(context.oscillators[0].onended, null)
+  assert.equal(context.sources[0].stops.at(-1), 0)
+  assert.equal(context.sources[0].onended, null)
   synth.setPaused(false)
   await settleTransitions()
   assert.equal(context.state, 'running')
   synth.update(1000, true)
   assert.deepEqual(synth.beatSnapshot(), beforePause)
-  assert.equal(context.oscillators.length, 1)
+  assert.equal(context.sources.length, 1)
   context.currentTime = 0.27
   synth.update(1000.27, true)
-  assert.equal(context.oscillators.length, 2)
+  assert.equal(context.sources.length, 2)
   assert.equal(synth.beatSnapshot().nextBeatIndex, 2)
 })
 
@@ -146,7 +148,7 @@ test('dense effect bursts stay within the voice budget and still admit rewards a
     }
     assert.ok(context.connectedVoices() <= 16)
   }
-  assert.equal(context.oscillators.length, 16)
+  assert.equal(context.sources.length, 16)
   for (let index = 0; index < 4; index += 1) {
     context.currentTime += 0.03
     synth.tone(760, 10, 0.05, 'sine')
@@ -154,10 +156,10 @@ test('dense effect bursts stay within the voice budget and still admit rewards a
   assert.equal(context.connectedVoices(), 20)
   synth.tone(210, 0.42, 0.1, 'sawtooth')
   assert.equal(context.connectedVoices(), 20)
-  assert.equal(context.oscillators.at(-1).frequency.value, 210)
+  assert.ok(context.sources.at(-1).buffer.duration >= 0.42)
   assert.equal(context.gains.at(-1).gain.value, 0.1)
   assert.equal(context.connectedNodes(), 40)
-  for (const oscillator of context.oscillators) oscillator.end()
+  for (const source of context.sources) source.end()
   assert.equal(context.connectedNodes(), 0)
   context.currentTime += 0.1
   synth.tone(760, 0.18, 0.05, 'sine')
@@ -173,8 +175,141 @@ test('expired voices release their graph even if ended callbacks are delayed', f
     synth.tone(440, 0.035, 0.018, 'square')
     assert.equal(context.connectedVoices(), 1)
   }
-  assert.ok(context.oscillators.slice(0, -1).every(oscillator => oscillator.onended === null))
+  assert.ok(context.sources.slice(0, -1).every(source => source.onended === null))
   assert.equal(context.connectedNodes(), 2)
+})
+
+test('combat sounds use cached non-silent PCM buffers without oscillators or parameter automation', function () {
+  const context = new AudioContextFake()
+  delete context.state
+  const synth = new Synth(() => context)
+  synth.shoot()
+  assert.equal(context.sources.length, 0)
+  synth.unlock()
+  synth.shoot(1)
+  synth.explosion(12)
+  assert.equal(context.sources.length, 2)
+  const shot = context.sources[0].buffer
+  const explosion = context.sources[1].buffer
+  assert.ok(shot.duration >= 0.16 && shot.duration <= 0.2)
+  assert.ok(explosion.duration >= 0.4 && explosion.duration <= 0.5)
+  for (const buffer of [shot, explosion]) {
+    const samples = buffer.getChannelData(0)
+    const energy = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length
+    assert.ok(energy > 0.002, `expected audible recorded signal energy, got ${energy}`)
+    assert.equal(Math.abs(samples[0]), 0)
+    assert.ok(Math.abs(samples.at(-1)) < 0.001)
+    assert.ok(samples.every(sample => Number.isFinite(sample) && Math.abs(sample) < 1))
+  }
+  context.currentTime = 0.1
+  synth.shoot(1)
+  synth.explosion(12)
+  assert.equal(context.sources[2].buffer, shot)
+  assert.equal(context.sources[3].buffer, explosion)
+  synth.setPaused(true)
+  synth.shoot(1)
+  synth.explosion(12)
+  assert.equal(context.sources.length, 4)
+  assert.equal(context.connectedNodes(), 0)
+})
+
+test('embedded combat PCM decodes exactly and all strength variants stay at reduced volume', function () {
+  for (const [encoded, samples] of [[SHOT_PCM16_BASE64, shotSamples(0)], [EXPLOSION_PCM16_BASE64, explosionSamples(0)]]) {
+    const pcm = Buffer.from(encoded, 'base64')
+    assert.equal(samples.length, pcm.length / 2)
+    for (let index = 0; index < samples.length; index += 1) {
+      assert.equal(samples[index], pcm.readInt16LE(index * 2) / 32768)
+    }
+  }
+  assert.equal(EFFECT_SAMPLE_RATE, 22050)
+  const context = new AudioContextFake()
+  const synth = new Synth(() => context)
+  synth.unlock()
+  const cases = [
+    ...[0, 1, 2, 3].map(power => ({ play: () => synth.shoot(power), volume: 0.055, minimum: 0.16, maximum: 0.2 })),
+    ...[12, 36, 65].map((count, size) => ({ play: () => synth.explosion(count), volume: 0.085 + size * 0.01, minimum: 0.4, maximum: 0.5 }))
+  ]
+  for (const effect of cases) {
+    context.currentTime += 1
+    effect.play()
+    const buffer = context.sources.at(-1).buffer
+    const gain = context.gains.at(-1).gain.value
+    const samples = buffer.getChannelData(0)
+    assert.equal(gain, effect.volume)
+    assert.ok(buffer.duration >= effect.minimum && buffer.duration <= effect.maximum)
+    assert.ok(samples.every(sample => Number.isFinite(sample) && Math.abs(sample) < 1))
+    assert.equal(samples[0], 0)
+    assert.equal(samples.at(-1), 0)
+    const peak = Math.max(...samples.map(Math.abs))
+    const energy = samples.reduce((sum, sample) => sum + sample * sample, 0) / samples.length
+    assert.ok(energy > 0.002)
+    assert.ok(peak * gain < 0.08, `combat output peak exceeded quiet mix: ${peak * gain}`)
+  }
+})
+
+test('combat event storms are throttled before source creation', function () {
+  const context = new AudioContextFake()
+  const synth = new Synth(() => context)
+  synth.unlock()
+  for (let event = 0; event < 1000; event += 1) {
+    synth.shoot(1)
+    synth.explosion(12)
+  }
+  assert.equal(context.sources.length, 2)
+  context.currentTime = 0.041
+  synth.shoot(1)
+  synth.explosion(12)
+  assert.equal(context.sources.length, 4)
+})
+
+test('an unavailable effects context retries on the next gesture without throwing platform errors', function () {
+  const context = new AudioContextFake()
+  let attempts = 0
+  const synth = new Synth(() => {
+    attempts += 1
+    if (attempts === 1) throw { errMsg: 'audio unavailable' }
+    return context
+  })
+  assert.doesNotThrow(() => synth.unlock())
+  synth.shoot()
+  assert.equal(context.sources.length, 0)
+  synth.unlock()
+  synth.shoot()
+  assert.equal(attempts, 2)
+  assert.equal(context.connectedVoices(), 1)
+})
+
+test('failed effect starts clean up the graph and allow the next event to play', function () {
+  const context = new AudioContextFake()
+  const createSource = context.createBufferSource.bind(context)
+  let failStart = true
+  context.createBufferSource = () => {
+    const source = createSource()
+    source.start = () => { if (failStart) throw new Error('audio interrupted') }
+    return source
+  }
+  const synth = new Synth(() => context)
+  synth.unlock()
+  assert.doesNotThrow(() => synth.shoot())
+  assert.equal(context.connectedNodes(), 0)
+  failStart = false
+  synth.shoot()
+  assert.equal(context.connectedVoices(), 1)
+})
+
+test('a synchronous resume failure can recover on the next user gesture', async function () {
+  const context = new AudioContextFake()
+  context.state = 'suspended'
+  context.resume = () => { throw new Error('gesture required') }
+  const synth = new Synth(() => context)
+  assert.doesNotThrow(() => synth.unlock())
+  synth.shoot()
+  assert.equal(context.connectedVoices(), 0)
+  context.resume = () => { context.state = 'running'; return Promise.resolve() }
+  synth.unlock()
+  await settleTransitions()
+  synth.shoot()
+  assert.equal(context.connectedVoices(), 1)
 })
 
 function settleTransitions() {
@@ -199,7 +334,7 @@ class AudioContextFake {
     this.currentTime = 0
     this.state = 'running'
     this.destination = {}
-    this.oscillators = []
+    this.sources = []
     this.gains = []
     this.resumeCount = 0
   }
@@ -215,35 +350,34 @@ class AudioContextFake {
     return Promise.resolve()
   }
 
-  createOscillator() {
-    const oscillator = new AudioNodeFake()
-    oscillator.frequency = new AudioParamFake()
-    oscillator.stops = []
-    oscillator.start = () => {}
-    oscillator.stop = time => { oscillator.stops.push(time ?? this.currentTime) }
-    oscillator.end = () => { if (oscillator.onended) oscillator.onended() }
-    this.oscillators.push(oscillator)
-    return oscillator
+  createBuffer(channels, length, sampleRate) {
+    const data = new Float32Array(length)
+    return { duration: length / sampleRate, getChannelData: () => data }
+  }
+
+  createBufferSource() {
+    const source = new AudioNodeFake()
+    source.stops = []
+    source.start = () => {}
+    source.stop = time => { source.stops.push(time ?? this.currentTime) }
+    source.end = () => { if (source.onended) source.onended() }
+    this.sources.push(source)
+    return source
   }
 
   createGain() {
     const gain = new AudioNodeFake()
-    gain.gain = new AudioParamFake()
+    gain.gain = { value: 0 }
     this.gains.push(gain)
     return gain
   }
 
-  connectedVoices() { return this.oscillators.filter(node => node.connected).length }
-  connectedNodes() { return [...this.oscillators, ...this.gains].filter(node => node.connected).length }
+  connectedVoices() { return this.sources.filter(node => node.connected).length }
+  connectedNodes() { return [...this.sources, ...this.gains].filter(node => node.connected).length }
 }
 
 class AudioNodeFake {
   constructor() { this.connected = false }
   connect() { this.connected = true }
   disconnect() { this.connected = false }
-}
-
-class AudioParamFake {
-  setValueAtTime(value) { this.value = value }
-  exponentialRampToValueAtTime() {}
 }

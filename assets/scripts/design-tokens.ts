@@ -1,10 +1,7 @@
 export const COLORS = {
   background: '#000006',
   grid: '#2a7190',
-  // Classic warping-grid blue (RGB 30, 30, 139) from the original-school
-  // vector shooters: interior lattice lines sit deep and quiet so the cyan
-  // boundary and combat feedback stay the loudest layer.
-  gridDeep: '#1e1e8b',
+  gridDeep: '#1e28a8',
   gridHot: '#15d8ff',
   white: '#ffffff',
   hud: '#b9ff36',
@@ -14,13 +11,28 @@ export const COLORS = {
   violet: '#9d61ff',
   yellow: '#ffe45c',
   orange: '#ff9f2f',
-  red: '#ff554d'
+  red: '#ff554d',
+  gold: '#ffd34e'
 } as const
 
+export interface BackgroundTheme {
+  readonly name: string
+  readonly background: readonly [number, number, number]
+  readonly grid: string
+  readonly stars: string
+  readonly edge: string
+}
+
+export const BACKGROUND_THEMES = [
+  { name: 'ion-blue', background: [0, 0, 8 / 255], grid: '#1e2aa8', stars: '#3888b8', edge: '#15d8ff' },
+  { name: 'ultraviolet', background: [5 / 255, 0, 10 / 255], grid: '#582094', stars: '#9872b8', edge: '#c484ff' },
+  { name: 'lagoon', background: [0, 6 / 255, 7 / 255], grid: '#115a5c', stars: '#42a89c', edge: '#52f0d8' },
+  { name: 'amber', background: [7 / 255, 3 / 255, 0], grid: '#6e4515', stars: '#a68452', edge: '#ffc46b' },
+  { name: 'rose', background: [7 / 255, 0, 4 / 255], grid: '#782254', stars: '#b05c8c', edge: '#ff7ec4' },
+  { name: 'glacier', background: [0, 4 / 255, 9 / 255], grid: '#225272', stars: '#62a0b8', edge: '#8ce0ff' }
+] as const satisfies readonly BackgroundTheme[]
+
 export const TYPOGRAPHY = {
-  // displayLineHeight must equal LAYOUT.labelHeight: the title is one line and
-  // the rasterizer centers line k at (k + 0.5) * lineHeight, so only a full
-  // height lineHeight puts that line at the label quad's center.
   display: 92,
   displayLineHeight: 160,
   hudPrimary: 23,
@@ -32,9 +44,6 @@ export const TYPOGRAPHY = {
   outlineWidth: 2
 } as const
 
-// Neon signage for the title screen: two additive bloom copies of the title
-// raster spread past the glyphs (cyan tighter, magenta wider and offset for a
-// chromatic edge), all scaled every frame by the titleGlowPulse flicker.
 export const TITLE_GLOW = {
   cyan: COLORS.cyan,
   magenta: COLORS.magenta,
@@ -42,35 +51,32 @@ export const TITLE_GLOW = {
   magentaSpread: 1.22,
   cyanOffsetX: -5,
   magentaOffsetX: 5,
-  cyanAlpha: 52,
-  magentaAlpha: 34
+  cyanAlpha: 64,
+  magentaAlpha: 42
 } as const
 
-// The fluorescent backdrop behind the title: stacked flat discs fake a radial
-// falloff in the world pass, and one ring keeps blooming outward in cycles so
-// the sign reads as powered, breathing light.
 export const TITLE_HALO = {
   discs: [
-    { radius: 238, alpha: 7 },
-    { radius: 188, alpha: 10 },
-    { radius: 143, alpha: 13 },
-    { radius: 104, alpha: 15 }
+    { radius: 238, alpha: 9 },
+    { radius: 188, alpha: 12 },
+    { radius: 143, alpha: 16 },
+    { radius: 104, alpha: 18 }
   ],
   ringStart: 70,
   ringEnd: 336,
   ringSeconds: 2.4,
-  ringWidth: 2.4,
-  ringAlpha: 30
+  ringWidth: 2.8,
+  ringAlpha: 38
 } as const
 
 export const TOUCH = {
-  travel: 48,
-  ringRadius: 48,
-  knobRadius: 17,
-  deadZone: 7,
-  responseSpan: 35,
-  sectorRadius: 66,
-  headingRay: 58,
+  travel: 34,
+  ringRadius: 42,
+  knobRadius: 15,
+  deadZone: 2.5,
+  responseSpan: 22,
+  sectorRadius: 62,
+  headingRay: 54,
   defaultBottom: 78,
   defaultSide: 90
 } as const
@@ -81,10 +87,10 @@ export const LAYOUT = {
   hudMinimumTop: 24,
   hudSafePadding: 12,
   hudColumnGap: 16,
-  titleY: 82,
-  subtitleY: -42,
-  promptY: -116,
-  messageY: 142,
+  titleY: 112,
+  subtitleY: -22,
+  promptY: -82,
+  messageY: 152,
   scoreWidth: 260,
   scoreHeight: 80,
   labelWidth: 900,
@@ -93,25 +99,35 @@ export const LAYOUT = {
 
 export const COMBAT_ART_SCALE = 1.6
 
+export const ENEMY_ARMOR_ART = {
+  color: '#ffd96b',
+  radiusScale: 1.55,
+  glowWidth: 7,
+  ringWidth: 2.2,
+  healthWidth: 3.4,
+  pulseSpeed: 3,
+  pulseDepth: 0.04
+} as const
+
 export const STROKES = {
   gridGlow: 7,
   gridBoundaryGlow: 14,
-  gridMain: 1.15,
-  gridBoundary: 2.2,
+  gridMain: 2.4,
+  gridBoundary: 5.2,
   particleGlow: 3.2,
   rippleGlow: 16,
-  rippleMain: 2.4,
+  rippleMain: 2.8,
   bulletGlow: 12,
-  bulletMain: 2.8,
+  bulletMain: 3.2,
   enemyGlow: 7,
-  enemyMain: 1.5,
-  control: 1.4,
-  controlRing: 2,
-  fighterGlowAlpha: 24,
-  fighterOuterGlow: 3.6,
-  fighterOuter: 1.8,
+  enemyMain: 3.4,
+  control: 1.8,
+  controlRing: 2.4,
+  fighterGlowAlpha: 42,
+  fighterOuterGlow: 5.5,
+  fighterOuter: 3.6,
   fighterInnerGlow: 0,
-  fighterInner: 1.4
+  fighterInner: 2.6
 } as const
 
 export interface GridLineStyle {
@@ -121,9 +137,9 @@ export interface GridLineStyle {
 }
 
 export const GRID_LINES = {
-  glow: { lineWidth: STROKES.gridGlow, color: COLORS.gridDeep, alpha: 28 },
-  main: { lineWidth: STROKES.gridMain, color: COLORS.gridDeep, alpha: 88 },
-  fine: { lineWidth: 0.8, color: COLORS.gridDeep, alpha: 70 }
+  glow: { lineWidth: STROKES.gridGlow, color: COLORS.gridDeep, alpha: 34 },
+  main: { lineWidth: STROKES.gridMain, color: COLORS.gridDeep, alpha: 118 },
+  fine: { lineWidth: 1.4, color: COLORS.gridDeep, alpha: 76 }
 } as const satisfies Record<string, GridLineStyle>
 
 export const FIGHTER_ART = {
@@ -132,43 +148,40 @@ export const FIGHTER_ART = {
 } as const
 
 export const EXHAUST_ART = {
-  capacity: 192,
-  rates: [65, 120, 190],
+  capacity: 256,
+  rates: [85, 160, 240],
   nozzleOffset: 13,
-  hot: '#fff8d4',
-  gold: '#ffc75c',
-  ember: '#ec7837',
+  hot: '#fffce0',
+  gold: '#ffc954',
+  ember: '#ff6e2b',
   glow: '#ffad42'
 } as const
 
 export const PROJECTILE_ART = {
-  bulletTail: 20,
-  glowWidth: 12,
-  coreWidth: 2.8,
-  overloadTail: 16,
-  overloadGlowWidth: 18,
-  overloadRailWidth: 2.2,
-  overloadCoreRadius: 4.8,
-  overloadRingRadius: 7.2,
-  overloadRailOffset: 3.8,
-  overloadRailLength: 12,
-  bulletGlow: '#ffef49',
+  bulletTail: 28,
+  glowWidth: 10,
+  coreWidth: 5.6,
+  overloadTail: 26,
+  overloadGlowWidth: 16,
+  overloadRailWidth: 3.2,
+  overloadCoreRadius: 5.2,
+  overloadRingRadius: 8.5,
+  overloadRailOffset: 4.2,
+  overloadRailLength: 14,
+  bulletGlow: '#ffe24a',
   missileGlow: '#ff892a',
   overloadGlow: COLORS.cyan,
   overloadCore: COLORS.white,
   overloadAccent: COLORS.magenta,
-  core: '#fffdd7'
+  core: '#fff8c2'
 } as const
 
-// The homing missile reads as a real missile: slender fuselage with a rounded
-// nose cone, swept tail fins, a flickering exhaust flame, and a fading smoke
-// contrail — never as an arrow shaft with a head.
 export const MISSILE_ART = {
   hull: '#fff3df',
   glow: PROJECTILE_ART.missileGlow,
   flame: '#ff7a1f',
   flameCore: '#ffe9a8',
-  hullStroke: 1.8,
+  hullStroke: 2.6,
   glowStroke: 11,
   noseForward: 11,
   noseShoulderForward: 8.4,
@@ -190,23 +203,25 @@ export const MISSILE_ART = {
   flameBaseForward: -9.8,
   flameBaseSide: 1.8,
   flameCoreSide: 0.9,
-  flameLength: 7.5,
-  flameFlicker: 3.2,
-  flameCoreLength: 4.4,
+  flameLength: 8.5,
+  flameFlicker: 3.6,
+  flameCoreLength: 4.8,
   contrailStart: 14,
-  contrailSpan: 22,
+  contrailSpan: 26,
   contrailSegments: 4,
-  contrailWidth: 2.4,
-  contrailSway: 1.6
+  contrailWidth: 3.2,
+  contrailSway: 1.8
 } as const
 
 export const ALLY_ART = {
   glow: '#43f6ff',
-  glowAlpha: 30,
+  glowAlpha: 45,
   core: '#b0ffff',
-  glowWidth: 4,
-  coreWidth: 1.8,
-  coreRadius: 5.5,
+  collectorGlow: '#7cff4d',
+  collectorCore: '#e2ffad',
+  glowWidth: 5.5,
+  coreWidth: 3.2,
+  coreRadius: 6,
   nose: 12,
   wingForward: 3,
   wingSide: 7,
@@ -216,74 +231,153 @@ export const ALLY_ART = {
 
 export const SUPER_WEAPON_ART = {
   glow: '#bcff49',
-  glowAlpha: 38,
+  glowAlpha: 55,
   core: '#dbff95',
   icon: '#f5ffe0',
-  iconGlowAlpha: 62,
+  iconGlowAlpha: 72,
   radius: 22,
-  glowWidth: 5,
-  coreWidth: 1.4,
+  glowWidth: 6.5,
+  coreWidth: 2.8,
   shellPadding: 4,
   orbitInset: 3,
   orbitGap: 6,
   rayStart: 8,
   rayEnd: 16,
   durabilityOrbit: 8,
-  durabilityRadius: 2,
+  durabilityRadius: 2.4,
   detonationSpokes: 6,
   detonationInner: 3,
   detonationOuter: 11,
   alliesRadius: 9,
-  iconRadius: 2.6
+  iconRadius: 2.8
 } as const
 
 export const ENEMY_ART_RADIUS = {
-  wanderer: 9,
+  wanderer: 11,
   grunt: 13,
   weaver: 14,
-  spinner: 15,
+  spinner: 14.5,
   snake: 15,
-  repulsar: 18,
-  blackhole: 26
+  rocket: 15.5,
+  repulsar: 17.5,
+  blackhole: 25,
+  mutator: 15,
+  proton: 7.5
 } as const
 
 export const ENEMY_ART_COLOR = {
-  wanderer: '#9d61ff',
-  grunt: '#43f6ff',
-  weaver: '#73ff80',
-  spinner: '#ff48ed',
-  snake: '#ffe45c',
-  repulsar: '#ff6658',
-  blackhole: '#ff506d'
+  wanderer: '#b25cff',
+  grunt: '#3df6ff',
+  weaver: '#4dff67',
+  spinner: '#ff44ec',
+  snake: '#ffd84d',
+  rocket: '#ff8e2b',
+  repulsar: '#ff3b4e',
+  blackhole: '#ff3666',
+  mutator: '#4a8cff',
+  proton: '#ff6e1f'
+} as const
+
+export const MUTATED_ART = {
+  color: '#ff2b4a',
+  accent: '#ff962e',
+  ringScale: 1.38
+} as const
+
+export const REPULSAR_SHIELD_ART = {
+  color: '#7ef8ff',
+  core: '#ffffff',
+  arcHalfAngle: 1.15
+} as const
+
+export const GATE_ART = {
+  beam: '#ffba42',
+  beamHot: '#fff3b8',
+  post: '#ff4a3d',
+  postCore: '#ffd285',
+  blast: '#ff962e'
+} as const
+
+export const WEAPON_PICKUP_ART = {
+  wingman: '#42efff',
+  lightning: '#a87dff',
+  homing: '#ff962a',
+  split: '#ff48ed',
+  ricochet: '#4dff67',
+  overload: '#ffe45c'
+} as const
+
+export const WEAPON_PICKUP_LABELS = {
+  wingman: '双翼僚机',
+  lightning: '闪电死光',
+  homing: '追踪导弹',
+  split: '末端分裂弹',
+  ricochet: '折射棱弹',
+  overload: '超频散射'
+} as const
+
+export const WEAPON_PICKUP_ENGLISH = {
+  wingman: 'WINGMAN SQUAD',
+  lightning: 'ARC DEATH RAY',
+  homing: 'HOMING SALVO',
+  split: 'CLUSTER SPLIT',
+  ricochet: 'PRISM RICOCHET',
+  overload: 'OVERDRIVE FAN'
 } as const
 
 export const SUPER_EVENT_ART = {
-  detonation: '#ff6d77',
-  overload: '#fff36a',
-  allies: '#43f6ff',
-  missiles: '#ff9f2f',
-  mothership: '#ae97ff',
-  shield: '#73ff80'
+  turret: '#3ff5ff',
+  homing: '#ff962a',
+  mines: '#ff48ed',
+  singularity: '#a85cff',
+  drone: '#6cff5e',
+  overload: '#ffe84d',
+  shield: '#5effa8'
 } as const
 
 export const SUPER_LABELS = {
-  detonation: '连锁爆破', overload: '定向过载', allies: '双僚机',
-  missiles: '追踪导弹', mothership: '压制母舰', shield: '能量护盾'
+  turret: '自动炮塔',
+  homing: '蜂群导弹',
+  mines: '感应雷阵',
+  singularity: '友方奇点',
+  drone: '双无人机',
+  overload: '超频弹幕',
+  shield: '电弧护盾'
+} as const
+
+export const DEATH_COPY = {
+  respawn: ['SHIP LOST', 'REBUILDING'],
+  final: ['GAME OVER', 'SIGNAL LOST']
 } as const
 
 export const SUPPORT_ART = {
   shieldRadius: 28,
-  shieldStroke: 1.4,
-  carrierStroke: 1.5,
-  carrierHull: [34, 0, 12, 12, 2, 25, -24, 25, -15, 9, -29, 0, -15, -9, -24, -25, 2, -25, 12, -12, 34, 0],
-  carrierPanel: [-19, 20, 0, 20, 13, 8, -10, 8, -19, 20]
+  shieldStroke: 2.6,
+  turretRadius: 19,
+  mineRadius: 12,
+  singularityRadius: 28
 } as const
 
 export const GEOM_ART = {
   core: '#d8ff7a',
-  glow: '#a6ff4d',
-  radius: 5.4,
+  glow: '#7eff3d',
+  radius: 6.2,
   glowWidth: 9,
-  coreWidth: 1.6,
-  glowAlpha: 55
+  coreWidth: 3.2,
+  glowAlpha: 72
+} as const
+
+export type ModeName = 'expedition' | 'survival'
+
+export const MODE_COPY: Readonly<Record<ModeName, { readonly name: string; readonly color: string; readonly english: string }>> = {
+  expedition: { name: '首领远征', color: COLORS.violet, english: 'BOSS EXPEDITION' },
+  survival: { name: '经典进化', color: COLORS.cyan, english: 'EVOLVED' }
+} as const
+
+export const BOMB_ART = {
+  core: COLORS.cyan,
+  spent: '#33586a',
+  flash: COLORS.white,
+  radius: 27,
+  ringGap: 4.5
 } as const

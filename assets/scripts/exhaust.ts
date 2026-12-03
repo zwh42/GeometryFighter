@@ -15,6 +15,7 @@ export class ExhaustEmitter {
   readonly sparks: ExhaustSpark[] = Array.from({ length: EXHAUST_ART.capacity }, () => ({ x: 0, y: 0, vx: 0, vy: 0, life: 0, duration: 1, width: 1 }))
   count = 0
   strength = 0
+  boost = 0
   x = 0
   y = 0
   directionX = 1
@@ -28,6 +29,7 @@ export class ExhaustEmitter {
   reset(): void {
     this.count = 0
     this.strength = 0
+    this.boost = 0
     this.emission = 0
     this.attached = false
   }
@@ -37,7 +39,7 @@ export class ExhaustEmitter {
     return this.seed / 0x100000000
   }
 
-  update(dt: number, player: Player, emitting: boolean, quality: number, pixelScale: number): void {
+  update(dt: number, player: Player, emitting: boolean, quality: number, pixelScale: number, boosting = false): void {
     const step = Math.max(0, Math.min(dt, 0.05))
     if (step === 0) return
     for (let index = 0; index < this.count;) {
@@ -58,7 +60,10 @@ export class ExhaustEmitter {
     }
     const speed = Math.hypot(player.vx, player.vy)
     this.strength = emitting && player.alive ? Math.min(1, Math.max(0, (speed - 12) / 130)) : 0
+    const boostTarget = boosting && this.strength > 0 ? 1 : 0
+    this.boost += (boostTarget - this.boost) * -Math.expm1(-step * 18)
     if (this.strength === 0) {
+      this.boost = 0
       this.attached = false
       this.emission = 0
       return
@@ -71,23 +76,23 @@ export class ExhaustEmitter {
       this.previousX = this.x
       this.previousY = this.y
     }
-    const rate = EXHAUST_ART.rates[quality] * (0.4 + this.strength * 0.6)
+    const rate = EXHAUST_ART.rates[quality] * (0.4 + this.strength * 0.6) * (1 + this.boost * 0.15)
     this.emission += rate * step
     const born = Math.floor(this.emission)
     this.emission -= born
     for (let index = 0; index < born && this.count < this.sparks.length; index += 1) {
       const spark = this.sparks[this.count++]
       const fraction = (index + 1) / Math.max(1, born)
-      const spread = (this.random() - 0.5) * 5 * pixelScale
+      const spread = (this.random() - 0.5) * 5 * pixelScale * (1 + this.boost * 0.4)
       const side = (this.random() - 0.5) * 60 * pixelScale
-      const backward = (40 + this.random() * 100) * pixelScale
+      const backward = (40 + this.random() * 100) * pixelScale * (1 + this.boost * 0.65)
       spark.x = this.previousX + (this.x - this.previousX) * fraction - this.directionY * spread
       spark.y = this.previousY + (this.y - this.previousY) * fraction + this.directionX * spread
       spark.vx = -this.directionX * backward - this.directionY * side
       spark.vy = -this.directionY * backward + this.directionX * side
-      spark.duration = 0.5 + this.random() * 0.42
+      spark.duration = (0.5 + this.random() * 0.42) * (1 + this.boost * 0.15)
       spark.life = spark.duration
-      spark.width = (0.5 + this.random() * 0.75) * pixelScale
+      spark.width = (0.5 + this.random() * 0.75) * pixelScale * (1 + this.boost * 0.5)
     }
     this.previousX = this.x
     this.previousY = this.y

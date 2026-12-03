@@ -1,4 +1,5 @@
 import { BEATMAPS } from './beatmaps.ts'
+import { EFFECT_SAMPLE_RATE, explosionSamples, shotSamples, toneSamples } from './combat-audio.ts'
 
 const MUSIC_NOTES = [110, 110, 164.81, 130.81, 110, 220, 146.83, 164.81] as const
 const MUSIC_STEP_SECONDS = 0.36
@@ -7,22 +8,28 @@ const MUSIC_TRACKS = [
   'music/grid-pressure.mp3',
   'music/grid-runner-pulse.mp3',
   'music/gravity-coin.mp3',
-  'music/gravity-coin-alt.mp3'
+  'music/gravity-coin-alt.mp3',
+  'music/violet-orbit.mp3',
+  'music/phosphor-pulse.mp3',
+  'music/amber-vector.mp3',
+  'music/emerald-current.mp3',
+  'music/magenta-reactor.mp3',
+  'music/cyan-phase-shift.mp3',
+  'music/pixel-surge.mp3',
+  'music/nebula-pursuit.mp3'
 ] as const
 const MUSIC_VOLUME = 0.24
 // Fallback rotation for environments that expose neither onEnded nor duration;
 // every observable InnerAudioContext rotates at the natural track end instead.
 const MUSIC_FALLBACK_ROTATION_SECONDS = 60
-// A track switch is accepted at most once per guard window so the onEnded
-// callback and the duration poll cannot both fire for the same ending.
 const MUSIC_REROTATE_GUARD_SECONDS = 1
-const MUSIC_END_POLL_SECONDS = 0.2
 // Re-anchor the integrated music clock onto currentTime readings once they
 // drift apart by more than this; absorbs play() buffering delay, coarse
 // update granularity, and slow clock drift.
 const BEAT_SNAP_SECONDS = 0.12
 // Keeps beat indices positive so a simple % 4 still identifies downbeats.
 const BEAT_INDEX_BASE = 4096
+const MAX_CACHED_BUFFERS = 48
 const MAX_VOICES = 20
 const EFFECT_VOICES = 16
 const IMPORTANT_VOLUME = 0.05
@@ -52,7 +59,7 @@ interface InnerAudioContext {
 }
 
 interface Voice {
-  readonly oscillator: OscillatorNode
+  readonly source: AudioBufferSourceNode
   readonly gain: GainNode
   readonly end: number
   readonly volume: number
@@ -82,6 +89,7 @@ export class Synth {
   private paused = false
   private contextTransitionPending = false
   private readonly voices: Voice[] = []
+  private readonly buffers = new Map<string, AudioBuffer>()
   private readonly lastTones = new Map<string, { time: number; volume: number }>()
   private beat: BeatState | null = null
   private nextBeat = 0
@@ -147,12 +155,13 @@ export class Synth {
     this.musicUnlocked = true
     if (this.paused) return
     this.startMusic()
-    if (!this.context) {
+    if (!this.context || this.context.state === 'closed') {
+      while (this.voices.length > 0) this.releaseVoice(this.voices[0], false)
+      this.buffers.clear()
       try {
         this.context = this.contextFactory()
-      } catch (error) {
+      } catch {
         this.context = null
-        if (!(error instanceof Error)) throw error
       }
     }
     this.syncContextState()
@@ -193,12 +202,16 @@ export class Synth {
     this.contextTransitionPending = true
     // Serialize rapid hide/show transitions so a late suspend cannot leave a
     // foreground game silent. Autoplay rejection is retried on the next gesture.
-    void Promise.resolve(transition.call(context)).then(() => {
+    try {
+      void Promise.resolve(transition.call(context)).then(() => {
+        this.contextTransitionPending = false
+        if (this.paused !== paused) this.syncContextState()
+      }, () => {
+        this.contextTransitionPending = false
+      })
+    } catch {
       this.contextTransitionPending = false
-      if (this.paused !== paused) this.syncContextState()
-    }, () => {
-      this.contextTransitionPending = false
-    })
+    }
   }
 
   update(time: number, active: boolean): void {
@@ -220,7 +233,8 @@ export class Synth {
       }
       if (this.trackEndObservable) {
         const duration = this.music.duration
-        if (typeof duration === 'number' && duration > 0 && this.musicPosition >= duration - MUSIC_END_POLL_SECONDS) {
+        const endPosition = typeof observed === 'number' && Number.isFinite(observed) && observed >= 0 ? observed : this.musicPosition
+        if (typeof this.music.onEnded !== 'function' && typeof duration === 'number' && duration > 0 && endPosition >= duration) {
           this.rotateMusic()
         }
       } else {
@@ -277,15 +291,48 @@ export class Synth {
     }
   }
 
+  shoot(power = 1): void {
+    const variant = Math.max(0, Math.min(3, Math.floor(power)))
+    this.playEffect(`shot:${variant}`, () => shotSamples(variant), 0.055, false, 'shot', 0.04)
+  }
+
+  explosion(count = 1): void {
+    const size = count >= 65 ? 2 : count >= 36 ? 1 : 0
+    this.playEffect(`explosion:${size}`, () => explosionSamples(size), 0.085 + size * 0.01, false, 'explosion', 0.032)
+  }
+
+  // Geometry Wars 2 signature ascending pentatonic chime on rapid geom streaks.
+  geomPickup(streak = 1): void {
+    const scale = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.5, 1567.98, 1760, 2093]
+    const note = scale[Math.min(scale.length - 1, Math.max(0, Math.floor(streak) - 1))]
+    this.tone(note, 0.075, 0.036, 'sine', 1.12)
+  }
+
+  gateBlast(kills = 1): void {
+    this.explosion(80)
+    this.tone(180 + Math.min(18, kills) * 22, 0.28, 0.085, 'sawtooth', 0.42)
+    this.tone(520 + Math.min(12, kills) * 45, 0.22, 0.06, 'triangle', 1.65)
+  }
+
+  supernova(): void {
+    this.explosion(120)
+    this.tone(110, 0.55, 0.12, 'sawtooth', 0.3)
+    this.tone(740, 0.34, 0.07, 'sine', 1.8)
+  }
+
   tone(frequency: number, duration: number, volume: number, type: OscillatorType, slide = 1): void {
+    const important = volume >= IMPORTANT_VOLUME
+    const key = `tone:${frequency}:${duration}:${type}:${slide}`
+    this.playEffect(key, () => toneSamples(frequency, duration, type, slide), volume, important,
+      `${important ? 'important' : 'effect'}:${type}`, important ? IMPORTANT_COOLDOWN_SECONDS : EFFECT_COOLDOWN_SECONDS)
+  }
+
+  private playEffect(key: string, render: () => Float32Array, volume: number, important: boolean, group: string, cooldown: number): void {
     const context = this.context
-    if (this.paused || !context || context.state !== 'running') return
+    if (this.paused || !this.musicUnlocked || !context || (context.state && context.state !== 'running')) return
     const start = context.currentTime
     const eventTime = Math.max(start, this.timeline)
-    const important = volume >= IMPORTANT_VOLUME
-    const key = `${important ? 'important' : 'effect'}:${type}`
-    const previous = this.lastTones.get(key)
-    const cooldown = important ? IMPORTANT_COOLDOWN_SECONDS : EFFECT_COOLDOWN_SECONDS
+    const previous = this.lastTones.get(group)
     if (previous && eventTime - previous.time < cooldown && volume <= previous.volume) return
     for (let index = this.voices.length - 1; index >= 0; index -= 1) {
       if (this.voices[index].end <= start) this.releaseVoice(this.voices[index], false)
@@ -297,30 +344,52 @@ export class Synth {
       if (quietest.volume >= volume) return
       this.releaseVoice(quietest, true)
     }
-    const oscillator = context.createOscillator()
-    const gain = context.createGain()
-    const voice: Voice = { oscillator, gain, end: start + duration, volume }
-    this.voices.push(voice)
-    this.lastTones.set(key, { time: eventTime, volume })
-    oscillator.onended = () => this.releaseVoice(voice, false)
-    oscillator.type = type
-    oscillator.frequency.setValueAtTime(frequency, start)
-    oscillator.frequency.exponentialRampToValueAtTime(Math.max(25, frequency * slide), start + duration)
-    gain.gain.setValueAtTime(Math.max(0.0001, volume), start)
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
-    oscillator.connect(gain)
-    gain.connect(context.destination)
-    oscillator.start(start)
-    oscillator.stop(start + duration)
+    let source: AudioBufferSourceNode | null = null
+    let gain: GainNode | null = null
+    let voice: Voice | null = null
+    try {
+      let buffer = this.buffers.get(key)
+      if (!buffer) {
+        const samples = render()
+        buffer = context.createBuffer(1, samples.length, EFFECT_SAMPLE_RATE)
+        buffer.getChannelData(0).set(samples)
+        if (this.buffers.size >= MAX_CACHED_BUFFERS) {
+          const oldest = this.buffers.keys().next().value
+          if (oldest !== undefined) this.buffers.delete(oldest)
+        }
+        this.buffers.set(key, buffer)
+      }
+      source = context.createBufferSource()
+      gain = context.createGain()
+      voice = { source, gain, end: start + buffer.duration, volume }
+      this.voices.push(voice)
+      const activeVoice = voice
+      source.onended = () => this.releaseVoice(activeVoice, false)
+      source.buffer = buffer
+      gain.gain.value = volume
+      source.connect(gain)
+      gain.connect(context.destination)
+      source.start(start)
+      source.stop(start + buffer.duration)
+      this.lastTones.set(group, { time: eventTime, volume })
+    } catch {
+      if (voice) this.releaseVoice(voice, true)
+      else {
+        source?.disconnect?.()
+        gain?.disconnect?.()
+      }
+    }
   }
 
   private releaseVoice(voice: Voice, stop: boolean): void {
     const index = this.voices.indexOf(voice)
     if (index < 0) return
     this.voices.splice(index, 1)
-    voice.oscillator.onended = null
-    if (stop) voice.oscillator.stop()
-    voice.oscillator.disconnect?.()
+    voice.source.onended = null
+    if (stop) {
+      try { voice.source.stop() } catch { /* A failed or already ended source has nothing left to stop. */ }
+    }
+    voice.source.disconnect?.()
     voice.gain.disconnect?.()
   }
 }

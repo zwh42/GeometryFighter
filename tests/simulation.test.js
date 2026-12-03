@@ -2,8 +2,9 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { GeometryWorld, normalizeInto, snakeSegmentRadius, SPAWN_MIN_DISTANCE, MAX_SUPPLIES, MAX_GEOMS, MAX_MULTIPLIER, DEADLINE_SECONDS } = require('../assets/scripts/simulation.ts')
-const { ENEMY_ART_COLOR, SUPER_EVENT_ART, SUPER_WEAPON_ART } = require('../assets/scripts/design-tokens.ts')
+const { BLACKHOLE_ERUPT_PROTONS, BOMB_AWARD_MILESTONES, EXTRA_LIFE_MILESTONES, GeometryWorld, PLAYER_CRUISE_SPEED, PLAYER_DRAG, START_BOMBS, MAX_BULLETS, MAX_LIVE_ENEMIES, ONSCREEN_SPAWN_GRACE, ONSCREEN_SPAWN_MARGIN, SPAWN_MIN_DISTANCE_ONSCREEN, SPINNER_CHILD_COUNT, SUPER_DURATIONS, SUPPORT_GAP, SUPPLY_HITS, normalizeInto, snakeSegmentRadius, SPAWN_MIN_DISTANCE, MAX_SUPPLIES, MAX_GEOMS, MAX_MULTIPLIER, MAX_SCORE } = require('../assets/scripts/simulation.ts')
+const { ENEMY_ART_COLOR, SUPER_EVENT_ART } = require('../assets/scripts/design-tokens.ts')
+const { sampleDifficulty } = require('../assets/scripts/progression.ts')
 
 test('normalizeInto reuses caller storage for hot-loop vectors', function () {
   // Given: caller-owned storage used repeatedly by the simulation hot path.
@@ -17,83 +18,106 @@ test('normalizeInto reuses caller storage for hot-loop vectors', function () {
   assert.deepEqual(output, { x: 0.6, y: 0.8 })
 })
 
-test('smart bomb has no remaining simulation inventory or action surface', function () {
-  // Given: a freshly reset world after the secondary action was removed.
+test('bombs clear the visible arena without score, geoms or splits', function () {
+  // Given: a survival run with its starting bombs, with enemies inside and beyond the arena.
   const world = new GeometryWorld()
   world.reset()
+  assert.equal(world.bombs, START_BOMBS)
+  const inside = [world.spawnEnemy('grunt', 100, 0), world.spawnEnemy('spinner', -200, 100), world.spawnEnemy('snake', 0, 300)]
+  const outside = world.spawnEnemy('grunt', world.width * 0.5 + 200, 0)
+  for (const enemy of inside.concat([outside])) enemy.spawnTimer = 0
 
-  // When: the public gameplay surface is inspected.
-  const hasInventory = 'bombs' in world
-  const hasAction = 'useBomb' in world
+  // When: one bomb is spent.
+  const used = world.useBomb()
 
-  // Then: neither a finite bomb inventory nor an activation action remains.
-  assert.equal(hasInventory, false)
-  assert.equal(hasAction, false)
+  // Then: everything visible disappears, untouched by score, geoms or splits.
+  assert.equal(used, true)
+  assert.equal(world.bombs, START_BOMBS - 1)
+  assert.ok(inside.every(function (enemy) { return enemy.dead }))
+  assert.equal(outside.dead, false)
+  assert.equal(world.score, 0)
+  assert.equal(world.geoms.length, 0)
+  assert.equal(world.enemies.length, 4)
+  assert.ok(world.events.some(function (event) { return event.kind === 'bomb' }))
+  assert.ok(world.player.invulnerable > 0)
+
+  // And: an empty inventory, the other mode's empty rack and a finished run refuse another.
+  world.bombs = 0
+  assert.equal(world.useBomb(), false)
+  world.reset('survival')
+  assert.equal(world.bombs, START_BOMBS)
+  world.bombs = 0
+  assert.equal(world.useBomb(), false)
+  world.bombs = START_BOMBS
+  world.state = 'gameover'
+  assert.equal(world.useBomb(), false)
 })
 
-test('timed super supplies require eight hits and activate their stored effect', () => {
+test('timed super supplies require four hits and activate their stored effect', () => {
   const world = new GeometryWorld()
-  world.reset()
+  world.reset('survival')
   world.supplyClock = 0
   world.update(0.016, idleControls())
   assert.equal(world.supplies.length, 1)
   const supply = world.supplies[0]
   supply.effect = 'overload'
   supply.spawnTimer = 0
-  for (let hit = 0; hit < 8; hit += 1) {
+  for (let hit = 0; hit < SUPPLY_HITS; hit += 1) {
     world.bullets.push(movingBullet(supply.x, supply.y, 0, 0))
     world.resolveCollisions()
-    assert.equal(world.overloadTimer, hit < 7 ? 0 : 6)
+    assert.equal(world.overloadTimer, hit < SUPPLY_HITS - 1 ? 0 : SUPER_DURATIONS.overload)
   }
   assert.equal(supply.dead, true)
   assert.equal(supply.health, 0)
-  assert.equal(world.overloadTimer, 6)
+  assert.equal(world.overloadTimer, SUPER_DURATIONS.overload)
 })
 
 test('score milestones preserve points and cannot bypass the supply clock', () => {
   const world = new GeometryWorld()
   world.reset()
-  world.score = 99900
+  world.score = BOMB_AWARD_MILESTONES[0] - 50
   const clock = world.supplyClock
   world.killEnemy(world.spawnEnemy('grunt',120,0))
-  assert.equal(world.score,100000)
+  assert.equal(world.score,BOMB_AWARD_MILESTONES[0])
   assert.equal(world.supplies.length,0)
   assert.equal(world.supplyClock,clock)
-  assert.equal('bombs' in world,false)
+  // Crossing the first bomb threshold restocks one bomb and nothing else.
+  assert.equal(world.bombs, START_BOMBS + 1)
+  assert.ok(world.events.some(function (event) { return event.text === 'BOMB +1' }))
 })
 
-test('an occupied supply slot cannot refresh its life or overwrite its eighth-hit reward', () => {
+test('an occupied supply slot cannot refresh its life or overwrite its last-hit reward', () => {
   const world = new GeometryWorld()
   world.reset()
   const supply = world.spawnSupply(100,0,'overload')
   world.updateSupplies(2)
   supply.spawnTimer = 0
-  for (let hit = 0; hit < 7; hit += 1) {
+  for (let hit = 0; hit < SUPPLY_HITS - 1; hit += 1) {
     world.bullets.push(movingBullet(100,0,0,0))
     world.resolveCollisions()
   }
   const before = {...supply}
-  assert.strictEqual(world.spawnSupply(-100,0,'allies'),supply)
-  world.score = 99900
+  assert.strictEqual(world.spawnSupply(-100,0,'drone'),supply)
+  world.score = BOMB_AWARD_MILESTONES[0] - 50
   world.killEnemy(world.spawnEnemy('grunt',240,0))
   assert.equal(world.supplies.length,MAX_SUPPLIES)
   assert.equal(MAX_SUPPLIES,1)
   assert.deepEqual(supply,before)
   world.bullets.push(movingBullet(100,0,0,0))
   world.resolveCollisions()
-  assert.equal(world.overloadTimer,6)
+  assert.equal(world.overloadTimer,SUPER_DURATIONS.overload)
   assert.equal(world.events.filter(e => e.kind === 'super').length,1)
 })
 
 test('expired supplies release the slot but start a new waiting period', () => {
   const world = new GeometryWorld()
-  world.reset()
+  world.reset('survival')
   const expired = world.spawnSupply(0,100,'overload')
   expired.life = 0
   world.updateSupplies(0)
   assert.equal(expired.dead,true)
-  assert.ok(world.supplyClock >= 30 && world.supplyClock <= 42)
-  assert.ok(world.supportCooldown >= 24)
+  assert.ok(world.supplyClock >= 26 && world.supplyClock < 36)
+  assert.equal(world.supportCooldown, SUPPORT_GAP)
   world.cleanup()
   world.update(0.034,idleControls())
   assert.equal(world.supplies.length,0)
@@ -101,14 +125,14 @@ test('expired supplies release the slot but start a new waiting period', () => {
   world.update(0.034,idleControls())
   assert.equal(world.supplies.length,1)
   assert.notStrictEqual(world.supplies[0],expired)
-  assert.equal(world.supplies[0].health,8)
+  assert.equal(world.supplies[0].health,SUPPLY_HITS)
   assert.ok(world.supplies[0].spawnTimer > 0)
 })
 
 test('collecting a supply and crossing a score milestone in one volley cannot chain rewards', () => {
   const world = new GeometryWorld()
   world.reset()
-  world.score = 99900
+  world.score = BOMB_AWARD_MILESTONES[0] - 50
   const supply = world.spawnSupply(100,0,'overload')
   supply.spawnTimer = 0
   supply.health = 1
@@ -120,19 +144,22 @@ test('collecting a supply and crossing a score milestone in one volley cannot ch
   assert.strictEqual(world.supplies[0],supply)
   assert.equal(world.supplies.filter(s => !s.dead).length,0)
   assert.equal(world.bullets[2].life,1)
-  assert.equal(world.overloadTimer,6)
-  assert.equal(world.score,100000)
-  assert.ok(world.supportCooldown >= 30)
+  assert.equal(world.overloadTimer,SUPER_DURATIONS.overload)
+  assert.equal(world.score,BOMB_AWARD_MILESTONES[0])
+  assert.equal(world.supportCooldown, SUPER_DURATIONS.overload + SUPPORT_GAP)
 })
 
 test('large score catch-up awards extra lives without generating a stockpile of supers', () => {
   const world = new GeometryWorld()
-  world.reset()
+  world.reset('survival')
   world.score = 17000000
   world.killEnemy(world.spawnEnemy('grunt',100,0))
-  assert.equal(world.score,17000100)
-  assert.equal(world.lives,3 + Math.floor(world.score / 75000))
+  assert.equal(world.score,17000050)
+  // Lives and bombs stop at their caps instead of stacking without bound.
+  assert.equal(world.lives,5)
+  assert.equal(world.bombs,5)
   assert.equal(world.supplies.length,0)
+  assert.ok(world.events.filter(function (event) { return event.text === 'EXTRA LIFE' }).length <= 2)
   assert.equal(world.events.filter(e => e.kind === 'supply').length,0)
 })
 
@@ -152,33 +179,12 @@ test('a long reward loop keeps crystals bounded and never generates kill-based s
     assert.equal(world.supplies.length,0)
     assert.ok(world.geoms.length <= MAX_GEOMS)
     assert.ok(world.multiplier <= MAX_MULTIPLIER)
+    assert.ok(world.score <= MAX_SCORE)
     assert.equal(world.enemies.length,0)
   }
-  assert.equal(world.score,expectedScore)
-  assert.equal(world.geomTotal,4000)
+  assert.equal(world.score,Math.min(MAX_SCORE,expectedScore))
+  assert.equal(world.geomTotal,5000)
   assert.equal(world.multiplier,MAX_MULTIPLIER)
-})
-
-test('historical supers retain distinct effects but reject overlapping activations', () => {
-  const world = new GeometryWorld()
-  world.reset()
-  const first = world.spawnEnemy('grunt',100,0)
-  const second = world.spawnEnemy('weaver',140,0)
-  assert.equal(world.activateSuperWeapon('detonation'),true)
-  assert.ok(first.selfDestruct > 0)
-  assert.ok(second.selfDestruct > first.selfDestruct)
-  assert.equal(world.activateSuperWeapon('allies'),false)
-  assert.equal(world.allies.length,0)
-  world.reset()
-  assert.equal(world.activateSuperWeapon('allies'),true)
-  assert.equal(world.allies.length,2)
-  assert.ok(world.allies.every(ally => ally.life === 8))
-  assert.equal(world.activateSuperWeapon('overload'),false)
-  assert.equal(world.overloadTimer,0)
-  world.reset()
-  assert.equal(world.activateSuperWeapon('overload'),true)
-  assert.equal(world.overloadTimer,6)
-  assert.equal('bombs' in world,false)
 })
 
 test('overdrive fires a nine-lane barrage of dedicated energy pulses', function () {
@@ -274,38 +280,36 @@ test('cleanup compacts entity arrays without replacing their backing storage', f
   assert.deepEqual(world.enemies, [liveEnemy])
 })
 
-test('spawnWave admits a 100th live enemy without exceeding the measured budget', function () {
-  // Given: a maximum-difficulty world with 99 live enemies.
+test('ordinary waves with rocket packs cannot exceed the current enemy cap', () => {
   const world = new GeometryWorld()
   world.reset()
   world.elapsed = 1000
-  world.events.length = 0
-  for (let index = 0; index < 99; index += 1) world.spawnEnemy('grunt', -300 + index * 5, 240)
-
-  // When: the next wave batch is requested.
+  for (let i = 0; i < MAX_LIVE_ENEMIES - 6; i += 1) world.spawnEnemy('grunt', 220, 240)
+  let picks = 0
+  world.pickEnemy = () => picks++ === 0 ? 'rocket' : 'grunt'
   world.spawnWave()
-
-  // Then: the higher density limit admits exactly one more enemy.
-  assert.equal(world.enemies.length, 100)
+  assert.equal(world.enemies.filter(enemy => enemy.kind === 'rocket').length, 5)
+  assert.equal(world.enemies.length, MAX_LIVE_ENEMIES)
 })
 
-test('fire bends a volley toward a live target inside the assistance cone', function () {
-  // Given: a target close to, but not centered on, the player's firing direction.
-  const world = new GeometryWorld()
-  world.reset()
-  world.events.length = 0
-  const target = world.spawnEnemy('grunt', 200, 30)
-  target.spawnTimer = 0
-
-  // When: the player fires straight to the right.
-  world.fire(0)
-
-  // Then: the launch direction is corrected to the selected target once.
-  assert.ok(Math.abs(world.bullets[0].angle - Math.atan2(30, 200)) < 1e-9)
+test('set pieces and Pacifism corner rushes respect the current wave cap', () => {
+  for (const [mode, elapsed, piece] of [['pacifism', 0, 0], ['survival', 18, 0], ['survival', 35, 1], ['survival', 45, 2], ['survival', 70, 4]]) {
+    const world = new GeometryWorld()
+    world.reset(mode)
+    world.elapsed = elapsed
+    world.spawnSequence = 4
+    world.setPieceCursor = piece
+    sampleDifficulty(elapsed, world.difficulty)
+    const cap = world.difficulty.cap
+    const slots = mode === 'pacifism' ? 1 : 4
+    for (let i = 0; i < cap - slots; i += 1) world.spawnEnemy('grunt', 210, 240)
+    world.spawnWave()
+    assert.equal(world.enemies.length, cap, `${mode} set piece ${piece}`)
+  }
 })
 
-test('fire preserves player direction when every target is outside the assistance cone', function () {
-  // Given: a target beyond the visible 52-degree forward assistance sector.
+test('direct fire centers its two lanes on the selected angle', function () {
+  // Given: a live target away from the manual shot.
   const world = new GeometryWorld()
   world.reset()
   world.events.length = 0
@@ -315,8 +319,9 @@ test('fire preserves player direction when every target is outside the assistanc
   // When: the player fires straight to the right.
   world.fire(0)
 
-  // Then: aim assistance does not take over the player's chosen direction.
-  assert.equal(world.bullets[0].angle, 0)
+  // Then: the lanes bracket the manual direction.
+  assert.equal(world.bullets.length, 2)
+  assert.equal((world.bullets[0].angle + world.bullets[1].angle) / 2, 0)
 })
 
 test('resolveCollisions forgives a four-pixel near miss', function () {
@@ -338,96 +343,78 @@ test('resolveCollisions forgives a four-pixel near miss', function () {
 test('continuous automatic fire remains inside the mobile projectile budget', function () {
   // Given: a long burst at the highest weapon tier.
   const world = new GeometryWorld()
-  world.reset()
-  world.score = 60000
+  world.reset('survival')
+  world.score = 350000
   world.events.length = 0
 
   // When: enough volleys are requested to exceed any legitimate on-screen lifetime.
   for (let volley = 0; volley < 100; volley += 1) world.fire(0)
 
   // Then: collision and rendering work stay within the production mobile ceiling.
-  assert.equal(world.bullets.length, 180)
+  assert.equal(world.bullets.length, MAX_BULLETS)
 })
 
-test('enemy colors match the video reference palette and retain super-event colors', function () {
-  // Given: the production world and the updated red repulsar palette.
+test('each enemy and super activation uses its assigned combat color', () => {
   const world = new GeometryWorld()
-  const expected = {
-    wanderer: '#9d61ff',
-    grunt: '#43f6ff',
-    weaver: '#73ff80',
-    spinner: '#ff48ed',
-    snake: '#ffe45c',
-    repulsar: '#ff6658',
-    blackhole: '#ff506d'
-  }
-
-  // Then: live enemy and super-effect colors retain the reviewed palette.
-  assert.deepEqual(ENEMY_ART_COLOR, expected)
-  assert.deepEqual(SUPER_EVENT_ART, {
-    detonation: '#ff6d77', overload: '#fff36a', allies: '#43f6ff', missiles: '#ff9f2f', mothership: '#ae97ff', shield: '#73ff80'
-  })
-  assert.equal(SUPER_WEAPON_ART.glow, '#bcff49')
-  for (const [kind, color] of Object.entries(expected)) {
+  for (const [kind, color] of Object.entries(ENEMY_ART_COLOR)) {
     assert.equal(world.enemyColor(kind), color)
   }
-
-  const colors = []
-  for (const effect of ['detonation','overload','allies','missiles','mothership','shield']) {
+  for (const effect of Object.keys(SUPER_DURATIONS)) {
     world.reset()
     world.consumeEvents()
-    world.activateSuperWeapon(effect)
-    colors.push(world.consumeEvents()[0].color)
+    assert.equal(world.activateSuperWeapon(effect), true)
+    const event = world.consumeEvents().find(entry => entry.kind === 'super')
+    assert.equal(event.color, SUPER_EVENT_ART[effect])
+    assert.match(event.color, /^#[0-9a-f]{6}$/i)
   }
-  assert.deepEqual(colors,Object.values(SUPER_EVENT_ART))
 })
 
-test('kills drop magnetized geoms that raise the multiplier and reset on death', function () {
-  // Given: six grunts destroyed near the player.
+test('kills drop geoms that wait where they fell until the ship comes for them, and death keeps the multiplier', function () {
+  // Given: five grunts destroyed well away from the ship.
   const world = new GeometryWorld()
   world.reset()
   world.events.length = 0
-  for (let index = 0; index < 6; index += 1) {
-    const enemy = world.spawnEnemy('grunt', 60 + index * 4, 0)
+  for (let index = 0; index < 5; index += 1) {
+    const enemy = world.spawnEnemy('grunt', 300 + index * 40, 200)
     enemy.spawnTimer = 0
     world.killEnemy(enemy)
   }
-  assert.equal(world.geoms.length, 6)
+  assert.equal(world.geoms.length, 5)
 
-  // When: the dropped crystals magnetize to the stationary player over time.
+  // When: the ship stays away, the crystals settle instead of flying to it.
+  for (let frame = 0; frame < 240; frame += 1) world.updateGeoms(1 / 60)
+  assert.equal(world.geomTotal, 0)
+  assert.equal(world.multiplier, 1)
+
+  // When: the ship flies close, each one snaps in.
+  world.geoms.forEach(function (geom) {
+    geom.life = 10
+    geom.x = world.player.x + 50
+    geom.y = world.player.y
+    geom.vx = 0
+    geom.vy = 0
+  })
   let guard = 0
-  while (world.geoms.some(function (geom) { return !geom.dead }) && guard < 2000) {
-    world.updateGeoms(0.033)
+  while (world.geoms.some(function (geom) { return !geom.dead }) && guard < 300) {
+    world.updateGeoms(1 / 60)
     guard += 1
   }
 
-  // Then: every geom is collected, the multiplier climbs, and death resets it.
-  assert.equal(world.geomTotal, 6)
-  assert.equal(world.multiplier, 2)
+  // Then: every collected crystal adds one to the multiplier.
+  assert.equal(world.geomTotal, 5)
+  assert.equal(world.multiplier, 6)
   assert.ok(world.events.some(function (event) { return event.kind === 'geom' }))
+
+  // And: losing a life costs the life, not the multiplier built from them.
+  const lives = world.lives
   world.player.invulnerable = 0
   world.loseLife()
-  assert.equal(world.multiplier, 1)
-  assert.equal(world.geomTotal, 0)
+  assert.equal(world.lives, lives - 1)
+  assert.equal(world.multiplier, 6)
+  assert.equal(world.geomTotal, 5)
 })
 
-test('chain detonation clears enemies without dropping multiplier geoms', function () {
-  // Given: three live grunts and the detonation super weapon.
-  const world = new GeometryWorld()
-  world.reset()
-  world.events.length = 0
-  for (let index = 0; index < 3; index += 1) world.spawnEnemy('grunt', -120 + index * 90, 200)
-  world.activateSuperWeapon('detonation')
-
-  // When: the staggered self-destruct chain resolves.
-  for (let step = 0; step < 40; step += 1) world.updateEnemies(0.05)
-
-  // Then: every enemy is gone and no geoms entered the field.
-  assert.ok(world.enemies.every(function (enemy) { return enemy.dead }))
-  assert.equal(world.geoms.length, 0)
-})
-
-test('a fed black hole devours enemies and erupts into a grunt ring', function () {
+test('a fed black hole devours enemies and erupts into a Proton ring', function () {
   // Given: an active black hole with a wanderer drifting beside it.
   const world = new GeometryWorld()
   world.reset()
@@ -435,6 +422,7 @@ test('a fed black hole devours enemies and erupts into a grunt ring', function (
   world.enemies.length = 0
   const blackhole = world.spawnEnemy('blackhole', 220, 0)
   blackhole.spawnTimer = 0
+  blackhole.awake = true
   const snack = world.spawnEnemy('wanderer', 258, 0)
   snack.spawnTimer = 0
 
@@ -447,13 +435,13 @@ test('a fed black hole devours enemies and erupts into a grunt ring', function (
     guard += 1
   }
 
-  // Then: the snack is consumed for no score and the eruption spawns six grunts.
+  // Then: only the well scores and the eruption spawns eight Protons.
   assert.equal(blackhole.dead, true)
   assert.equal(snack.dead, true)
   assert.equal(world.score, blackhole.value * world.multiplier)
-  const grunts = world.enemies.filter(function (enemy) { return enemy.kind === 'grunt' })
-  assert.equal(grunts.length, 6)
-  assert.ok(world.events.some(function (event) { return event.kind === 'super' && event.text === 'BLACK HOLE ERUPTED' }))
+  const protons = world.enemies.filter(enemy => enemy.kind === 'proton')
+  assert.equal(protons.length, BLACKHOLE_ERUPT_PROTONS)
+  assert.ok(world.events.some(function (event) { return event.kind === 'eruption' }))
 })
 
 test('weavers sidestep approaching fire', function () {
@@ -479,7 +467,7 @@ test('geom collection caps the multiplier at the documented ceiling', function (
   world.reset()
 
   // When: far more geoms than the ceiling are collected.
-  for (let index = 0; index < 300; index += 1) {
+  for (let index = 0; index < 5000; index += 1) {
     world.spawnGeoms(0, 0, 1)
     world.geoms[world.geoms.length - 1].x = world.player.x
     world.geoms[world.geoms.length - 1].y = world.player.y
@@ -488,7 +476,7 @@ test('geom collection caps the multiplier at the documented ceiling', function (
   }
 
   // Then: the multiplier stops at the design ceiling.
-  assert.equal(world.multiplier, 25)
+  assert.equal(world.multiplier, MAX_MULTIPLIER)
 })
 
 test('a three-minute soak run keeps every interacting subsystem inside its budget', function () {
@@ -505,22 +493,22 @@ test('a three-minute soak run keeps every interacting subsystem inside its budge
     controls.move.y = Math.sin(heading)
     world.update(1 / 60, controls)
     if (world.state !== 'playing') world.reset()
-    assert.ok(world.enemies.length <= 100, `enemy budget exceeded at frame ${frame}`)
-    assert.ok(world.geoms.length <= 91, `geom budget exceeded at frame ${frame}`)
-    assert.ok(world.multiplier <= 25, `multiplier ceiling exceeded at frame ${frame}`)
+    assert.ok(world.enemies.length <= MAX_LIVE_ENEMIES, `enemy budget exceeded at frame ${frame}`)
+    assert.ok(world.geoms.length <= MAX_GEOMS, `geom budget exceeded at frame ${frame}`)
+    assert.ok(world.multiplier <= MAX_MULTIPLIER, `multiplier ceiling exceeded at frame ${frame}`)
     assert.ok(Number.isFinite(world.score) && world.score >= 0, `score corrupted at frame ${frame}`)
     world.consumeEvents()
   }
 
   // Then: the run survived, scored, and exercised the drop economy without drifting out of budget.
   assert.ok(world.score > 0 || world.kills > 0)
-  assert.ok(world.geoms.length <= 90)
+  assert.ok(world.geoms.length <= MAX_GEOMS)
 })
 
 test('beat snapshots quantize spawn waves onto the eighth-note grid', function () {
   // Given: a playing world paced at two beats per second with the next boundary a quarter second away.
   const world = new GeometryWorld()
-  world.reset()
+  world.reset('survival')
   world.enemies.length = 0
   const beat = { secondsPerBeat: 0.5, nextBeatIn: 0.25, nextBeatIndex: 4100 }
 
@@ -530,14 +518,14 @@ test('beat snapshots quantize spawn waves onto the eighth-note grid', function (
   }
 
   // Then: the opening wave fired exactly once and the next wave lands on the grid.
-  assert.equal(world.enemies.length, 1)
+  assert.equal(world.enemies.length, 2)
   assert.equal(world.spawnClock, 1)
 })
 
 test('downbeat landings spawn one extra enemy per opening batch', function () {
   const batches = [4100, 4101].map(function (nextBeatIndex) {
     const world = new GeometryWorld()
-    world.reset()
+    world.reset('survival')
     world.elapsed = 250
     world.enemies.length = 0
     world.beat = { secondsPerBeat: 0.5, nextBeatIn: 0.1, nextBeatIndex }
@@ -578,14 +566,14 @@ test('on-screen manifest spawns stay inside the arena and clear of the player', 
     const distance = Math.sqrt(dx * dx + dy * dy)
     const halfWidth = world.width * 0.5
     const halfHeight = world.height * 0.5
-    const insideArena = Math.abs(enemy.x) <= halfWidth - 120 && Math.abs(enemy.y) <= halfHeight - 120
+    const insideArena = Math.abs(enemy.x) <= halfWidth - ONSCREEN_SPAWN_MARGIN && Math.abs(enemy.y) <= halfHeight - ONSCREEN_SPAWN_MARGIN
 
     // Then: in-arena manifests keep the documented berth and long telegraph,
     // and any fallback still comes from outside the arena.
     if (insideArena) {
-      assert.ok(distance >= 380, `manifest at (${enemy.x.toFixed(0)}, ${enemy.y.toFixed(0)}) only ${distance.toFixed(0)} from player`)
-      assert.equal(enemy.spawnTimer, 1)
-      assert.equal(enemy.spawnGrace, 1)
+      assert.ok(distance >= SPAWN_MIN_DISTANCE_ONSCREEN, `manifest at (${enemy.x.toFixed(0)}, ${enemy.y.toFixed(0)}) only ${distance.toFixed(0)} from player`)
+      assert.equal(enemy.spawnTimer, ONSCREEN_SPAWN_GRACE)
+      assert.equal(enemy.spawnGrace, ONSCREEN_SPAWN_GRACE)
     } else {
       assert.ok(
         Math.abs(enemy.x) >= halfWidth + 34 || Math.abs(enemy.y) >= halfHeight + 34,
@@ -599,7 +587,7 @@ test('manifest spawns ramp in only after the early game', function () {
   // Given: an early world far below the manifest threshold.
   const early = new GeometryWorld()
   early.reset()
-  early.elapsed = 20
+  early.elapsed = 12
   for (let wave = 0; wave < 10; wave += 1) {
     early.enemies.length = 0
     early.spawnWave()
@@ -620,7 +608,7 @@ test('manifest spawns ramp in only after the early game', function () {
     late.enemies.length = 0
     late.spawnWave()
     for (const enemy of late.enemies) {
-      if (enemy.spawnGrace === 1) manifests += 1
+      if (enemy.spawnGrace === ONSCREEN_SPAWN_GRACE) manifests += 1
     }
   }
 
@@ -635,8 +623,8 @@ test('edge spawns carry the standard short materializing grace', function () {
   const enemy = world.spawnEnemy('grunt')
 
   // Then: the materializing window is recorded alongside its countdown.
-  assert.equal(enemy.spawnTimer, 0.45)
-  assert.equal(enemy.spawnGrace, 0.45)
+  assert.equal(enemy.spawnTimer, 0.72)
+  assert.equal(enemy.spawnGrace, 0.72)
 })
 
 test('fast bullets hit the first enemy along their sweep regardless of insertion order', function () {
@@ -655,7 +643,7 @@ test('fast bullets hit the first enemy along their sweep regardless of insertion
   assert.equal(near.dead, true)
   assert.equal(far.dead, false)
   assert.equal(bullet.life, 0)
-  assert.ok(Math.abs(bullet.x + 19) < 1e-9, 'impact stops at the first circle entry')
+  assert.ok(Math.abs(bullet.x + 19.5) < 1e-9, 'impact stops at the first circle entry')
 })
 
 test('supply and enemy impacts compete by surface entry rather than iteration or center order', function () {
@@ -674,7 +662,7 @@ test('supply and enemy impacts compete by surface entry rather than iteration or
 
     const supplyFirst = supplyRadius === 40
     assert.equal(enemy.dead, !supplyFirst)
-    assert.equal(supply.health, supplyFirst ? 7 : 8)
+    assert.equal(supply.health, SUPPLY_HITS - Number(supplyFirst))
   }
 })
 
@@ -682,7 +670,7 @@ test('bullets finish their valid sweep on the frame they expire or leave the are
   for (const expires of [true, false]) {
     const world = new GeometryWorld()
     world.reset()
-    const enemy = world.spawnEnemy('grunt', expires ? 60 : 380, 0)
+    const enemy = world.spawnEnemy('grunt', expires ? 60 : world.width * 0.5 - 4, 0)
     enemy.spawnTimer = 0
     const bullet = movingBullet(expires ? 0 : 300, 0, 12000, 0)
     if (expires) bullet.life = 0.01
@@ -725,13 +713,13 @@ test('a bullet leaving the arena cannot hit a target beyond its retirement bound
 
   assert.equal(enemy.dead, false)
   assert.equal(bullet.life, 0)
-  assert.equal(bullet.x, world.width * 0.56)
+  assert.equal(bullet.x, world.width * 0.5 - 8)
 })
 
 test('swept collision rejects near misses and does not replay an already resolved path', function () {
   const world = new GeometryWorld()
   world.reset()
-  const enemy = world.spawnEnemy('grunt', 0, 19.01)
+  const enemy = world.spawnEnemy('grunt', 0, 19.51)
   enemy.spawnTimer = 0
   const bullet = movingBullet(-100, 0, 6000, 0)
   world.bullets.push(bullet)
@@ -784,7 +772,7 @@ test('snake head damage remains available when the body is outside the shot path
 
   assert.equal(snake.health, 1)
   assert.equal(snake.dead, false)
-  assert.equal(snake.hitFlash, 0.09)
+  assert.equal(snake.hitFlash, 0.095)
   assert.equal(world.events.find(event => event.kind === 'hit').amount, 1)
 })
 
@@ -794,7 +782,8 @@ test('surviving swept impacts report the contact point and fatal shots emit only
   world.player.x = -250
   const enemy = world.spawnEnemy('repulsar', 50, 0)
   enemy.spawnTimer = 0
-  for (let hit = 0; hit < 3; hit += 1) {
+  enemy.angle = 0
+  for (let hit = 0; hit < 2; hit += 1) {
     world.consumeEvents()
     const bullet = movingBullet(-100, 0, 6000, 0)
     world.bullets.push(bullet)
@@ -802,9 +791,9 @@ test('surviving swept impacts report the contact point and fatal shots emit only
     world.resolveCollisions()
     const events = world.consumeEvents().filter(event => event.kind === 'hit' || event.kind === 'kill')
     assert.equal(events.length, 1)
-    assert.equal(events[0].kind, hit === 2 ? 'kill' : 'hit')
+    assert.equal(events[0].kind, hit === 1 ? 'kill' : 'hit')
     assert.equal(events[0].angle, 0)
-    if (hit < 2) {
+    if (hit === 0) {
       assert.equal(events[0].x, bullet.x)
       assert.ok(events[0].x < enemy.x)
     }
@@ -825,7 +814,7 @@ test('hit highlights freeze while paused and expire without changing enemy healt
   world.state = 'playing'
   for (let frame = 0; frame < 8; frame += 1) world.update(1 / 60, idleControls())
   assert.equal(enemy.hitFlash, 0)
-  assert.equal(enemy.health, 3)
+  assert.equal(enemy.health, 2)
 })
 
 test('new snake heads remain exposed in front of their tails on narrow and wide displays', function () {
@@ -845,7 +834,7 @@ test('new snake heads remain exposed in front of their tails on narrow and wide 
       world.resolveCollisions()
 
       assert.equal(snake.health, 1, `head was shielded at display scale ${unitsPerPixel}`)
-      assert.ok(Math.abs(Math.hypot(snake.segments[0].x - snake.x, snake.segments[0].y - snake.y) - 19) < 1e-9)
+      assert.ok(Math.abs(Math.hypot(snake.segments[0].x - snake.x, snake.segments[0].y - snake.y) - 18) < 1e-9)
     }
   }
 })
@@ -906,21 +895,21 @@ test('snake body contact is dangerous only after the spawn telegraph completes',
   }
 })
 
-test('spinner kills release three smaller pursuit enemies with a safe nonrecursive telegraph', function () {
+test('spinner kills release two smaller pursuit enemies with a safe nonrecursive telegraph', function () {
   const world = new GeometryWorld()
   world.reset()
   const spinner = world.spawnEnemy('spinner', 200, 0)
   world.killEnemy(spinner)
   const children = world.enemies.filter(function (enemy) { return !enemy.dead })
 
-  assert.equal(children.length, 3)
+  assert.equal(children.length, SPINNER_CHILD_COUNT)
   for (const child of children) {
     assert.equal(child.kind, 'spinner')
     assert.equal(child.splitGeneration, 1)
-    assert.equal(child.childScale, 0.58)
+    assert.equal(child.childScale, 0.56)
     assert.equal(child.radius, spinner.radius * child.childScale)
-    assert.equal(child.spawnGrace, 0.35)
-    assert.equal(child.spawnTimer, 0.35)
+    assert.equal(child.spawnGrace, 0.32)
+    assert.equal(child.spawnTimer, 0.32)
     assert.ok(child.speed > spinner.speed)
   }
   const child = children[0]
@@ -941,9 +930,10 @@ test('spinner kills release three smaller pursuit enemies with a safe nonrecursi
   world.resolveCollisions()
   assert.equal(child.dead, true)
   assert.equal(world.missileTimer, 0, 'children do not refresh the parent missile reward')
-  assert.equal(world.enemies.length, 4, 'children cannot split a second time')
+  assert.equal(world.enemies.filter(enemy => !enemy.dead).length, SPINNER_CHILD_COUNT - 1)
   const score = world.score
   world.killEnemy(spinner)
+  world.killEnemy(child)
   assert.equal(world.score, score, 'repeated kill callbacks cannot award or split twice')
 })
 
@@ -966,40 +956,33 @@ test('spinner children steer directly toward the player instead of orbiting', fu
   assert.equal(child.vy, 0)
 })
 
-test('spinner splitting and black-hole eruptions stay within the 100-live-enemy budget', function () {
+test('spinner splitting and black-hole eruptions stay within the live enemy budget', function () {
   for (const kind of ['spinner', 'blackhole']) {
     const world = new GeometryWorld()
     world.reset()
     const enemy = world.spawnEnemy(kind, 0, 0)
-    for (let index = 0; index < 99; index += 1) world.spawnEnemy('grunt', 200, 100)
+    for (let index = 0; index < MAX_LIVE_ENEMIES - 1; index += 1) world.spawnEnemy('grunt', 200, 100)
 
     if (kind === 'spinner') world.killEnemy(enemy)
     else world.eruptBlackhole(enemy)
 
-    assert.equal(world.enemies.filter(function (other) { return !other.dead }).length, 100)
+    assert.equal(world.enemies.filter(function (other) { return !other.dead }).length, MAX_LIVE_ENEMIES)
   }
 })
 
-test('chain detonation and black-hole feeding do not release spinner children', function () {
-  for (const cause of ['detonation', 'blackhole']) {
-    const world = new GeometryWorld()
-    world.reset()
-    const spinner = world.spawnEnemy('spinner', 200, 0)
-    spinner.spawnTimer = 0
-
-    if (cause === 'detonation') {
-      world.activateSuperWeapon('detonation')
-      world.updateEnemies(0.2)
-    } else {
-      const blackhole = world.spawnEnemy('blackhole', 200, 0)
-      blackhole.spawnTimer = 0
-      world.applyBlackhole(blackhole, 0)
-      assert.equal(world.score, 0)
-    }
-
-    assert.equal(spinner.dead, true)
-    assert.equal(world.enemies.some(function (enemy) { return enemy.splitGeneration > 0 }), false)
-  }
+test('awake black holes consume spinners without awarding points or spawning children', () => {
+  const world = new GeometryWorld()
+  world.reset()
+  const spinner = world.spawnEnemy('spinner', 200, 0)
+  spinner.spawnTimer = 0
+  const blackhole = world.spawnEnemy('blackhole', 200, 0)
+  blackhole.spawnTimer = 0
+  blackhole.awake = true
+  world.applyBlackhole(blackhole, 0)
+  assert.equal(spinner.dead, true)
+  assert.equal(blackhole.devoured, 1)
+  assert.equal(world.score, 0)
+  assert.equal(world.enemies.length, 2)
 })
 
 test('failed edge-spawn retries choose a deterministic far corner safely beyond the player', function () {
@@ -1020,7 +1003,7 @@ test('failed edge-spawn retries choose a deterministic far corner safely beyond 
   assert.equal(enemy.x, 354)
   assert.equal(enemy.y, 214)
   assert.ok(Math.hypot(enemy.x - world.player.x, enemy.y - world.player.y) >= SPAWN_MIN_DISTANCE)
-  assert.equal(enemy.spawnTimer, 0.45)
+  assert.equal(enemy.spawnTimer, 0.72)
 })
 
 test('player acceleration and coast produce the same velocity and distance at 30, 60 and 120 Hz', function () {
@@ -1042,178 +1025,44 @@ test('player acceleration and coast produce the same velocity and distance at 30
   for (const actual of snapshots) {
     for (const key of ['x', 'y', 'vx', 'vy']) assert.ok(Math.abs(actual[key] - snapshots[1][key]) < 1e-9)
   }
-  assert.ok(snapshots[1].x > 55 && snapshots[1].x < 60)
-  assert.ok(snapshots[1].vx > 0 && snapshots[1].vx < 4, 'release retains a short controlled coast')
+  const { x, vx } = snapshots[1]
+  const expectedX = PLAYER_CRUISE_SPEED * 0.6 * 0.5 + (26 - vx) / PLAYER_DRAG
+  assert.ok(Math.abs(x - expectedX) < 1e-9)
+  assert.ok(vx > 0 && vx < 0.01, 'the ship settles quickly after release')
 })
 
-test('directional aiming converges consistently across frame rates and takes the short angle path', function () {
+test('directional aim follows input on the next frame and takes the short angle path at every frame rate', function () {
   const headings = []
   for (const frequency of [30, 60, 120]) {
     const world = new GeometryWorld()
     world.reset()
     world.hasFireHeading = true
     world.fireHeading = Math.PI - 0.1
+    world.player.angle = world.fireHeading
     world.fireClock = 100
     const controls = idleControls()
     const desired = -Math.PI + 0.1
     controls.move = { x: Math.cos(desired), y: Math.sin(desired) }
     controls.engaged = true
-    for (let frame = 0; frame < frequency / 2; frame += 1) world.updatePlayer(1 / frequency, controls)
+    world.updatePlayer(1 / frequency, controls)
     headings.push(world.fireHeading)
+    assert.ok(world.player.angle > Math.PI - 0.1 && world.player.angle < Math.PI + 0.1, 'the hull eases along the short turn')
   }
 
   for (const heading of headings) {
     assert.ok(Math.abs(heading - headings[1]) < 1e-9)
-    assert.ok(heading > Math.PI && heading < Math.PI + 0.1, 'rotation crosses the nearby wrap boundary')
+    assert.ok(Math.abs(heading - (Math.PI + 0.1)) < 1e-9, 'aim reaches the input across the nearby wrap boundary')
   }
 })
 
-test('deadline uses independent active time through slow motion and physics frame clamping', function () {
+test('expedition is the default mode while survival preserves life exhaustion, rewards and mode-specific resets', function () {
   const world = new GeometryWorld()
-  world.reset('deadline')
-
-  world.update(0.003, idleControls(), null, 0.5)
-  world.update(1, idleControls(), null, 2)
-
-  assert.equal(world.remainingTime, DEADLINE_SECONDS - 2.5)
-  assert.equal(world.roundElapsed, 2.5)
-  assert.equal(world.elapsed, 0.003 + 0.034)
-  world.reset()
-  world.update(0.05, idleControls())
-  assert.equal(world.remainingTime, DEADLINE_SECONDS - 0.05)
-  assert.equal(world.elapsed, 0.034)
-})
-
-test('deadline clock stops on title, pause and game over, then restarts in the selected mode', function () {
-  const world = new GeometryWorld()
-  world.mode = 'deadline'
-  world.update(1, idleControls(), null, 10)
-  assert.equal(world.remainingTime, DEADLINE_SECONDS)
-  world.reset()
-  world.update(0.016, idleControls(), null, 2)
-  const togglePause = { ...idleControls(), pause: true }
-  world.update(0.016, togglePause, null, 10)
-  world.update(0.016, idleControls(), null, 10)
-  assert.equal(world.state, 'paused')
-  assert.equal(world.remainingTime, DEADLINE_SECONDS - 2)
-  world.update(0.016, togglePause, null, 1)
-  assert.equal(world.remainingTime, DEADLINE_SECONDS - 3)
-  world.update(0.016, idleControls(), null, DEADLINE_SECONDS)
-  world.update(0.016, idleControls(), null, 10)
-  assert.equal(world.remainingTime, 0)
-  assert.equal(world.state, 'gameover')
-
-  world.update(0, { ...idleControls(), start: true }, null, 0)
-
-  assert.equal(world.mode, 'deadline')
-  assert.equal(world.state, 'playing')
-  assert.equal(world.roundElapsed, 0)
-  assert.equal(world.remainingTime, DEADLINE_SECONDS)
-})
-
-test('deadline deaths keep consuming time and respawn beyond the survival life limit with the same penalties', function () {
-  const world = new GeometryWorld()
-  world.reset('deadline')
-  world.lives = 0
-  world.spawnClock = 1000
-  world.supplyClock = 1000
-  world.missileTimer = 5
-  world.overloadTimer = 8
-  for (let death = 0; death < 4; death += 1) {
-    world.multiplier = 7
-    world.geomTotal = 36
-    world.kills = 8
-    world.player.invulnerable = 0
-
-    world.loseLife()
-
-    assert.equal(world.lives, 0)
-    assert.equal(world.multiplier, 1)
-    assert.equal(world.geomTotal, 0)
-    assert.equal(world.kills, 0)
-    assert.equal(world.missileTimer, 0)
-    assert.equal(world.overloadTimer, 0)
-    assert.equal(world.player.alive, false)
-    for (let frame = 0; frame < 36; frame += 1) world.update(0.034, idleControls(), null, 1 / 30)
-    assert.equal(world.player.alive, true)
-    assert.equal(world.state, 'playing')
-    assert.ok(world.player.invulnerable > 0)
-  }
-  assert.ok(world.roundElapsed > 4)
-  assert.equal(world.events.some(function (event) { return event.text === 'GRID COLLAPSED' }), false)
-})
-
-test('deadline scoring cannot bypass support cooldown and skips extra life awards', function () {
-  const world = new GeometryWorld()
-  world.reset('deadline')
-  world.score = 99900
-  const lives = world.lives
-
-  world.killEnemy(world.spawnEnemy('grunt', 200, 0))
-
-  assert.equal(world.score, 100000)
-  assert.equal(world.lives, lives)
-  assert.equal(world.supplies.length, 0)
-  assert.equal(world.events.some(function (event) { return event.text === 'EXTRA LIFE' }), false)
-})
-
-test('deadline expiration ends before exact-boundary or overrun collisions, chain kills and respawns', function () {
-  for (const overrun of [0, 1]) {
-    const world = new GeometryWorld()
-    world.reset('deadline')
-    world.roundElapsed = DEADLINE_SECONDS - 0.02
-    world.score = 321
-    world.player.alive = false
-    world.player.respawnTimer = 0.001
-    const enemy = world.spawnEnemy('grunt', 100, 0)
-    enemy.spawnTimer = 0
-    enemy.selfDestruct = 0.001
-    const bullet = movingBullet(100, 0, 0, 0)
-    world.bullets.push(bullet)
-
-    world.update(0.034, idleControls(), null, world.remainingTime + overrun)
-
-    assert.equal(world.state, 'gameover')
-    assert.equal(world.remainingTime, 0)
-    assert.equal(world.roundElapsed, DEADLINE_SECONDS)
-    assert.equal(world.elapsed, 0)
-    assert.equal(world.score, 321)
-    assert.equal(world.highScore, 321)
-    assert.equal(enemy.dead, false)
-    assert.equal(bullet.life, 1)
-    assert.equal(world.player.alive, false)
-  }
-})
-
-test('deadline finishes at exactly 180 active seconds at 30, 60 and 120 Hz without a floating-point bonus frame', function () {
-  for (const frequency of [30, 60, 120]) {
-    const world = new GeometryWorld()
-    world.reset('deadline')
-    for (let frame = 0; frame < DEADLINE_SECONDS * frequency - 1; frame += 1) world.update(0, idleControls(), null, 1 / frequency)
-    assert.equal(world.state, 'playing')
-    const enemy = world.spawnEnemy('grunt', 100, 0)
-    enemy.spawnTimer = 0
-    world.bullets.push(movingBullet(100, 0, 0, 0))
-
-    world.update(0, idleControls(), null, 1 / frequency)
-
-    assert.equal(world.state, 'gameover', `deadline did not finish at ${frequency} Hz`)
-    assert.equal(world.remainingTime, 0)
-    assert.equal(world.score, 0)
-    assert.equal(enemy.dead, false)
-  }
-})
-
-test('survival remains the default and preserves life exhaustion, rewards and mode-specific resets', function () {
-  const world = new GeometryWorld()
-  assert.equal(world.mode, 'survival')
-  world.reset('deadline')
-  world.update(0.016, idleControls(), null, 10)
+  assert.equal(world.mode, 'expedition')
+  world.reset('expedition', 7)
+  assert.ok(world.expedition)
   world.reset('survival')
-  assert.equal(world.roundElapsed, 0)
-  world.update(0.016, idleControls(), null, DEADLINE_SECONDS + 1)
+  assert.equal(world.expedition, null)
   assert.equal(world.state, 'playing')
-  assert.equal(world.roundElapsed, 0)
   world.lives = 1
   world.player.invulnerable = 0
   world.loseLife()
@@ -1221,8 +1070,8 @@ test('survival remains the default and preserves life exhaustion, rewards and mo
   world.updatePlayer(1.2, idleControls())
   assert.equal(world.state, 'gameover')
 
-  world.reset()
-  world.score = 74900
+  world.reset('survival')
+  world.score = EXTRA_LIFE_MILESTONES[0] - 50
   world.killEnemy(world.spawnEnemy('grunt', 200, 0))
 
   assert.equal(world.mode, 'survival')
@@ -1232,18 +1081,18 @@ test('survival remains the default and preserves life exhaustion, rewards and mo
 
 test('held fire preserves its cadence at 30, 60 and 120 Hz including exact cycle boundaries', function () {
   const scenarios = [
-    { score: 0, overload: false, seconds: 10, shots: 112 },
-    { score: 30000, overload: false, seconds: 10, shots: 134 },
-    { score: 0, overload: true, seconds: 10, shots: 239 },
-    { score: 0, overload: false, seconds: 9, shots: 101 },
-    { score: 30000, overload: false, seconds: 9, shots: 121 },
-    { score: 0, overload: true, seconds: 10.5, shots: 251 }
+    { score: 0, overload: false, seconds: 10, shots: 114 },
+    { score: 75000, overload: false, seconds: 10, shots: 139 },
+    { score: 0, overload: true, seconds: 10, shots: 228 },
+    { score: 0, overload: false, seconds: 9, shots: 103 },
+    { score: 75000, overload: false, seconds: 9, shots: 126 },
+    { score: 0, overload: true, seconds: 10.5, shots: 239 }
   ]
   for (const scenario of scenarios) {
     for (const frequency of [30, 60, 120]) {
       const world = new GeometryWorld()
       world.resize(1280, 720)
-      world.reset()
+      world.reset('survival')
       world.score = scenario.score
       world.overloadTimer = scenario.overload ? 8 : 0
       const controls = { ...idleControls(), aim: { x: 1, y: 0 } }
@@ -1266,7 +1115,7 @@ test('releasing aim discards firing debt and re-engagement never catches up the 
   for (const frequency of [30, 60, 120]) {
     const world = new GeometryWorld()
     world.resize(1280, 720)
-    world.reset()
+    world.reset('survival')
     world.overloadTimer = 8
     const held = { ...idleControls(), aim: { x: 1, y: 0 } }
     world.updatePlayer(1 / frequency, held)
@@ -1285,7 +1134,7 @@ test('releasing aim discards firing debt and re-engagement never catches up the 
       shots += frameShots
       world.bullets.length = 0
     }
-    assert.ok(shots >= 23 && shots <= 24, `release caused a deferred burst of ${shots} shots`)
+    assert.ok(shots >= 22 && shots <= 23, `release caused a deferred burst of ${shots} shots`)
     world.fireClock = -1
     world.updatePlayer(1 / frequency, idleControls())
     assert.equal(world.fireClock, 0)
@@ -1294,21 +1143,21 @@ test('releasing aim discards firing debt and re-engagement never catches up the 
 
 test('public fire remains one immediate volley and resets its own cycle without carrying old debt', function () {
   const world = new GeometryWorld()
-  world.reset()
-  world.score = 30000
+  world.reset('survival')
+  world.score = 75000
   world.fireClock = -0.033
 
   world.fire(0)
 
-  assert.equal(world.bullets.length, 3)
-  assert.equal(world.fireClock, 0.075)
+  assert.equal(world.bullets.length, 4)
+  assert.equal(world.fireClock, 0.072)
   world.fire(0)
-  assert.equal(world.bullets.length, 6)
-  assert.equal(world.fireClock, 0.075)
+  assert.equal(world.bullets.length, 8)
+  assert.equal(world.fireClock, 0.072)
   world.overloadTimer = 8
   world.fire(0)
-  assert.equal(world.bullets.length, 15)
-  assert.equal(world.fireClock, 0.042)
+  assert.equal(world.bullets.length, 17)
+  assert.equal(world.fireClock, 0.044)
 })
 
 test('weapon changes use the new shot period while preserving only the previous cycle remainder', function () {
@@ -1331,9 +1180,9 @@ test('weapon changes use the new shot period while preserving only the previous 
   world.overloadTimer = 0
   world.bullets.length = 0
   world.updatePlayer(0.034, controls)
-  assert.equal(world.bullets.length, 1)
+  assert.equal(world.bullets.length, 2)
   assert.equal(world.bullets[0].kind, 'bullet')
-  assert.ok(Math.abs(world.fireClock - 0.086) < 1e-9)
+  assert.ok(Math.abs(world.fireClock - 0.084) < 1e-9)
 })
 
 test('portrait independent aiming separates movement and firing and stops on aim release', function () {
@@ -1346,8 +1195,8 @@ test('portrait independent aiming separates movement and firing and stops on aim
   assert.ok(world.player.x < 0)
   assert.equal(world.player.y, 0)
   assert.equal(world.player.angle, Math.PI / 2)
-  assert.equal(world.bullets.length, 1)
-  assert.equal(world.bullets[0].angle, Math.PI / 2)
+  assert.equal(world.bullets.length, 2)
+  assert.equal((world.bullets[0].angle + world.bullets[1].angle) / 2, Math.PI / 2)
   world.consumeEvents()
   const x = world.player.x
   for (let frame = 0; frame < 30; frame += 1) world.updatePlayer(1 / 30, { ...controls, aim: { x: 0, y: 0 } })
@@ -1357,14 +1206,14 @@ test('portrait independent aiming separates movement and firing and stops on aim
 })
 
 test('portrait independent aim can fire while stationary and retains the established aiming threshold', function () {
-  for (const strength of [0, 0.22, 0.22001, 1]) {
+  for (const strength of [0, 0.2, 0.20001, 1]) {
     const world = new GeometryWorld()
     world.reset()
     const controls = { ...idleControls(), independentAim: true, aim: { x: strength, y: 0 } }
 
     world.updatePlayer(1 / 60, controls)
 
-    assert.equal(world.bullets.length, strength > 0.22 ? 1 : 0)
+    assert.equal(world.bullets.length, strength > 0.2 ? 2 : 0)
     assert.equal(world.player.x, 0)
     assert.equal(world.player.y, 0)
   }
@@ -1378,13 +1227,13 @@ test('explicit single-handed control follows movement even in landscape and keep
 
   world.updatePlayer(1 / 60, controls)
 
-  assert.equal(world.bullets.length, 1)
-  assert.equal(world.bullets[0].angle, Math.PI / 2)
+  assert.equal(world.bullets.length, 2)
+  assert.equal((world.bullets[0].angle + world.bullets[1].angle) / 2, Math.PI / 2)
   assert.ok(world.player.y > 0)
   world.bullets.length = 0
   for (let frame = 0; frame < 10; frame += 1) world.updatePlayer(1 / 60, { ...controls, move: { x: 0, y: 0 } })
   assert.ok(world.bullets.length > 0)
-  assert.ok(world.bullets.every(function (bullet) { return bullet.angle === Math.PI / 2 }))
+  assert.ok(world.bullets.every(function (bullet) { return Math.abs(bullet.angle - Math.PI / 2) < 0.04 }))
   world.consumeEvents()
   for (let frame = 0; frame < 10; frame += 1) world.updatePlayer(1 / 60, { ...controls, engaged: false, move: { x: 0, y: 0 } })
   assert.equal(world.consumeEvents().length, 0)
@@ -1435,7 +1284,7 @@ test('formations share an edge, keep their warning window and respect player saf
   const along = world.enemies.map(e => vertical ? e.y : e.x)
   assert.equal(new Set(along).size, 7)
   world.spawnFormation('spinner', 200)
-  assert.equal(world.enemies.length, 100)
+  assert.equal(world.enemies.length, MAX_LIVE_ENEMIES)
 })
 
 test('natural spawning caps live black holes at three and frees dead slots', () => {
@@ -1450,4 +1299,56 @@ test('natural spawning caps live black holes at three and frees dead slots', () 
   for (let i = 0; i < 20; i++) assert.notEqual(world.pickEnemy(), 'blackhole')
   world.enemies[0].dead = true
   assert.equal(world.pickEnemy(), 'blackhole')
+})
+
+test('an already materialized enemy keeps moving into contact near the ship', () => {
+  const world = new GeometryWorld()
+  world.reset()
+  const enemy = world.spawnEnemy('grunt', 100, 0, false)
+  world.updateEnemies(enemy.spawnTimer)
+  assert.equal(enemy.spawnTimer, 0)
+  world.player.x = enemy.x - 10
+  world.player.y = enemy.y
+  world.player.invulnerable = 0
+  world.update(1 / 60, idleControls())
+  assert.equal(enemy.spawnTimer, 0)
+  assert.equal(world.player.alive, false)
+})
+
+test('geom bursts stay within the live and storage budget before frame cleanup', () => {
+  const world = new GeometryWorld()
+  world.reset()
+  world.spawnGeoms(10, 0, MAX_GEOMS)
+  const backing = world.geoms
+  backing[0].dead = true
+  world.spawnGeoms(20, 0, 3)
+  assert.strictEqual(world.geoms, backing)
+  assert.equal(world.geoms.length, MAX_GEOMS)
+  assert.ok(world.geoms.every(geom => !geom.dead))
+  assert.ok(world.geoms.slice(-3).every(geom => geom.x === 20))
+  world.spawnGeoms(30, 0, MAX_GEOMS * 2)
+  assert.equal(world.geoms.length, MAX_GEOMS)
+  assert.ok(world.geoms.every(geom => geom.x === 30))
+})
+
+test('a supernova bonus awards a bomb or an extra life when it carries the score across its threshold', () => {
+  for (const [milestone, resource, event] of [
+    [BOMB_AWARD_MILESTONES[0], 'bombs', 'award'],
+    [EXTRA_LIFE_MILESTONES[0], 'lives', 'reward']
+  ]) {
+    const world = new GeometryWorld()
+    world.reset('survival')
+    const start = world[resource]
+    world.score = milestone - 300
+    const blackhole = world.spawnEnemy('blackhole', 150, 0, false)
+    blackhole.health = 1
+    blackhole.spawnTimer = 0
+    world.bullets.push(movingBullet(150, 0, 0, 0))
+    world.resolveCollisions()
+    const supernova = world.events.find(entry => entry.kind === 'supernova')
+    assert.ok(supernova && world.score - supernova.amount < milestone)
+    assert.ok(world.score >= milestone)
+    assert.equal(world[resource], start + 1)
+    assert.equal(world.events.filter(entry => entry.kind === event).length, 1)
+  }
 })
