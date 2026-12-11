@@ -2,12 +2,12 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const { GameApp } = require('../assets/scripts/game-app.ts')
 const {
   CLUSTER_SHARD_COUNT,
   DEFAULT_MODE,
   GAME_MODES,
   GeometryWorld,
-  VISIBLE_MODES,
   WEAPON_DURATIONS,
   WEAPON_PICKUP_KINDS
 } = require('../assets/scripts/simulation.ts')
@@ -15,24 +15,23 @@ const { BossFight } = require('../assets/scripts/boss-run.ts')
 
 const idle = { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, engaged: false, independentAim: false, start: false, pause: false }
 
-function makeWorld(mode = DEFAULT_MODE) {
+function makeWorld() {
   const world = new GeometryWorld()
   world.resize(720, 1280, 1)
-  world.reset(mode, 17)
+  world.reset(17)
   world.consumeEvents()
   return world
 }
 
-test('boss expedition is the default visible mode while survival remains hidden and pacifism/deadline are removed', () => {
+test('classic and ship-building expeditions are available', () => {
   assert.equal(DEFAULT_MODE, 'expedition')
-  assert.deepEqual([...VISIBLE_MODES], ['expedition'])
-  assert.deepEqual([...GAME_MODES], ['expedition', 'survival'])
+  assert.deepEqual([...GAME_MODES], ['expedition', 'forge'])
   const world = new GeometryWorld()
   assert.equal(world.mode, 'expedition')
 })
 
 test('wingman pickup deploys flanking escort wingmen that fire at enemies and boss targets until expiry', () => {
-  const world = makeWorld('expedition')
+  const world = makeWorld()
   const boss = world.expedition.boss = new BossFight('rift', '#ff48ed', 0)
   boss.layout(world.width, world.height, 1)
   boss.phase = 'warning'
@@ -56,7 +55,7 @@ test('wingman pickup deploys flanking escort wingmen that fire at enemies and bo
 })
 
 test('lightning death-ray creates jagged branching arcs and chains across enemies and boss sub-parts', () => {
-  const world = makeWorld('expedition')
+  const world = makeWorld()
   const boss = world.expedition.boss = new BossFight('orbit', '#42efff', 0)
   boss.layout(world.width, world.height, 1)
   boss.phase = 'warning'
@@ -81,7 +80,7 @@ test('lightning death-ray creates jagged branching arcs and chains across enemie
 })
 
 test('homing pickup triggers an immediate burst and tracks boss parts and enemies', () => {
-  const world = makeWorld('expedition')
+  const world = makeWorld()
   const boss = world.expedition.boss = new BossFight('mine', '#ff9f2f', 0)
   boss.layout(world.width, world.height, 1)
   boss.phase = 'warning'
@@ -98,7 +97,7 @@ test('homing pickup triggers an immediate burst and tracks boss parts and enemie
 })
 
 test('cluster split shot detonates into radial geometric shards at end of range and on impact', () => {
-  const world = makeWorld('survival')
+  const world = makeWorld()
   assert.equal(world.activateWeapon('split'), true)
   world.fire(Math.PI * 0.5)
   const clusters = world.bullets.filter((b) => b.kind === 'cluster')
@@ -118,7 +117,7 @@ test('cluster split shot detonates into radial geometric shards at end of range 
   assert.ok(world.events.some((e) => e.kind === 'split'))
 
   // Impact detonation against an enemy also spawns shards.
-  const world2 = makeWorld('survival')
+  const world2 = makeWorld()
   world2.activateWeapon('split')
   const enemy = world2.spawnEnemy('grunt', 0, 80, false)
   enemy.spawnTimer = 0
@@ -132,7 +131,7 @@ test('cluster split shot detonates into radial geometric shards at end of range 
 })
 
 test('ricochet weapon bounces off arena walls up to three times before expiring', () => {
-  const world = makeWorld('survival')
+  const world = makeWorld()
   assert.equal(world.activateWeapon('ricochet'), true)
   world.player.x = world.width * 0.5 - 30
   world.player.y = 0
@@ -148,8 +147,7 @@ test('ricochet weapon bounces off arena walls up to three times before expiring'
 })
 
 test('picking up the same weapon extends duration and switching weapons replaces cleanly', () => {
-  const world = makeWorld('expedition')
-  assert.equal(WEAPON_PICKUP_KINDS.length, 6)
+  const world = makeWorld()
   world.activateWeapon('overload')
   world.weaponTimer = 2
   world.activateWeapon('overload')
@@ -163,8 +161,48 @@ test('picking up the same weapon extends duration and switching weapons replaces
   assert.equal(world.wingmen.length, 0, 'switching away from wingman cleans up escort wingmen')
 })
 
+test('a shield pickup blocks two hits alongside a weapon and another pickup restores its two hits', () => {
+  const world = makeWorld()
+  world.activateWeapon('wingman')
+  world.player.invulnerable = 0
+  const pickup = world.spawnWeaponPickup(0, 0, 'shield')
+  pickup.spawnTimer = 0
+  world.update(0, idle)
+  assert.equal(pickup.dead, true)
+  assert.equal(world.activeWeapon, 'wingman')
+  assert.equal(world.wingmen.length, 2)
+  assert.equal(world.pickupShieldHits, 2)
+
+  const enemy = world.spawnEnemy('grunt', 0, 0)
+  enemy.spawnTimer = 0
+  world.update(0, idle)
+  assert.equal(world.pickupShieldHits, 1)
+  world.update(0, idle)
+  assert.equal(world.pickupShieldHits, 1, 'overlapping hits share the impact grace period')
+  assert.equal(world.hull, 5)
+  enemy.dead = true
+
+  const boss = world.expedition.boss = new BossFight('rift', '#ff48ed', 0)
+  boss.phase = 'warning'
+  const bullet = { x: 0, y: 0, vx: 0, vy: 0, radius: 8, angle: 0, life: 2, shape: 'orb', color: boss.color, dead: false }
+  boss.bullets.push(bullet)
+  world.player.invulnerable = 0
+  world.update(0, idle)
+  assert.equal(bullet.dead, true)
+  assert.equal(world.pickupShieldHits, 0)
+  assert.equal(world.hull, 5)
+
+  for (let i = 0; i < 2; i += 1) {
+    const refill = world.spawnWeaponPickup(0, 0, 'shield')
+    refill.spawnTimer = 0
+    world.update(0, idle)
+  }
+  assert.equal(world.pickupShieldHits, 2)
+  world.reset(17)
+  assert.equal(world.pickupShieldHits, 0)
+})
+
 test('boss combat with all temporary weapons stays within minimal draw batches, pooled lightning caps, and mobile vertex budgets', () => {
-  const { GameApp } = require('../assets/scripts/game-app.ts')
   const { MAX_LIGHTNING_ARCS } = require('../assets/scripts/simulation.ts')
   let maxBatches = 0
   let maxInstances = 0
@@ -192,7 +230,7 @@ test('boss combat with all temporary weapons stays within minimal draw batches, 
     }
   })
   app.renderer.setInstanced(true)
-  app.startMode('expedition')
+  app.startMode()
   app.world.player.invulnerable = 1e9
   const boss = app.world.expedition.boss = new BossFight('orbit', '#ff48ed', 2)
   boss.layout(app.world.width, app.world.height, app.unitsPerCssPixel)
@@ -214,4 +252,85 @@ test('boss combat with all temporary weapons stays within minimal draw batches, 
   assert.ok(maxBatches <= 5, `expected <= 5 GPU draw batches during multi-part boss combat, got ${maxBatches}`)
   assert.ok(maxArcs <= MAX_LIGHTNING_ARCS, `lightning arcs exceeded pool cap: ${maxArcs}`)
   assert.ok(maxInstances < 5000, `instanced primitive budget exceeded: ${maxInstances}`)
+})
+
+test('weapon pickups render distinct solid-plate golden crests and boss defeats produce fireworks', () => {
+  const platform = {
+    kind: 'web',
+    glCanvas: { width: 0, height: 0 },
+    metrics: () => ({ width: 390, height: 844, safeTop: 47, safeBottom: 34, safeLeft: 0, safeRight: 0, menuBottom: 88 }),
+    createRaster: (width, height) => ({ width, height }),
+    rasterizeLabel: (label) => { label.dirty = false },
+    storageGet: () => '',
+    storageSet() {},
+    now: () => 0,
+    onKey() {},
+    onTouch() {},
+    onVisibility() {},
+    onResize() {},
+    requestFrame() {}
+  }
+  const app = new GameApp(platform, { drawFrame() {} })
+  app.renderer.setInstanced(true)
+  app.start()
+  app.startMode()
+
+  // No active bomb controls or inventory are carried into the fight.
+  assert.equal(app.labelsByName.has('bomb'), false, 'persistent bomb label removed')
+  assert.equal('useBomb' in app.world, false)
+
+  // Weapon pickups emit solid alpha medallion plates + distinct additive golden collectible frames within <= 5 batches.
+  app.world.enemies.length = 0
+  app.world.expedition.boss = null
+  for (const kind of WEAPON_PICKUP_KINDS) {
+    app.world.weaponPickups.length = 0
+    const p = app.world.spawnWeaponPickup(0, 0, kind)
+    p.spawnTimer = 0
+    app.render()
+    const batches = app.renderer.batches
+    assert.ok(batches.length <= 5, `${kind} pickup stays within <= 5 draw batches (got ${batches.length})`)
+    const alphaBatches = batches.filter((b) => b.blendMode === 'alpha')
+    assert.ok(alphaBatches.length >= 2, `${kind} pickup emits a solid alpha backing plate distinct from hollow enemies`)
+  }
+
+  // Defeating a boss triggers multi-burst screen-wide firework celebration particles in GameApp.
+  const run = app.world.expedition
+  const boss = run.boss = new BossFight('vortex', '#9d61ff', 0)
+  boss.layout(app.world.width, app.world.height, app.unitsPerCssPixel)
+  boss.health = 0
+  app.effects.clear()
+  for (let i = 0; i < 60; i += 1) app.update(1 / 60)
+  assert.ok(app.effects.particleCount >= 180, `boss defeat celebration blooms rich screen fireworks (got ${app.effects.particleCount} sparks)`)
+})
+
+test('the showcase draws all seven stationary collectibles without raising the combat drop cap', () => {
+  const app = new GameApp({
+    kind: 'web',
+    glCanvas: { width: 0, height: 0 },
+    metrics: () => ({ width: 320, height: 568, safeTop: 0, safeBottom: 0, safeLeft: 0, safeRight: 0, menuBottom: 0 }),
+    createRaster: (width, height) => ({ width, height }),
+    rasterizeLabel: (label) => { label.dirty = false },
+    storageGet: () => '',
+    storageSet() {},
+    now: () => 0
+  }, { drawFrame() {} })
+  app.renderer.setInstanced(true)
+  app.runHandsFreeDemo('showcase')
+  const pickups = app.world.weaponPickups
+  const rendered = []
+  const drawPickup = app.drawWeaponPickup.bind(app)
+  app.drawWeaponPickup = (renderer, pickup) => {
+    rendered.push(pickup.kind)
+    drawPickup(renderer, pickup)
+  }
+  app.update(1 / 60)
+
+  assert.deepEqual(pickups.map(pickup => pickup.kind), WEAPON_PICKUP_KINDS)
+  assert.deepEqual(rendered, WEAPON_PICKUP_KINDS)
+  assert.equal(new Set(pickups.map(({x, y}) => `${x},${y}`)).size, 7)
+  assert.ok(pickups.every(pickup => !pickup.dead && pickup.spawnTimer === 0 && pickup.vx === 0 && pickup.vy === 0))
+
+  app.startMode()
+  for (const kind of WEAPON_PICKUP_KINDS) app.world.spawnWeaponPickup(0, 0, kind)
+  assert.equal(app.world.weaponPickups.length, 2)
 })

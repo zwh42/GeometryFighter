@@ -1,5 +1,5 @@
 {
-  "description": "几何空战 (Geometry Fighter) - neon portrait one-thumb survival shooter",
+  "description": "几何空战 · 竖屏单手首领远征",
   "setting": {
     "urlCheck": false,
     "es6": true,
@@ -29,7 +29,7 @@
   "compileType": "game",
   "libVersion": "latest",
   "appid": "wxb822760f92857b7f",
-  "projectname": "geometry-fighter",
+  "projectname": "几何空战",
   "condition": {},
   "packOptions": {
     "ignore": [

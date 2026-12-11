@@ -11,96 +11,22 @@ function close(actual, expected) {
 
 function assertReleased(controls) {
   assert.equal(controls.left.active, false)
-  assert.equal(controls.right.active, false)
   assert.equal(controls.left.id, -1)
-  assert.equal(controls.right.id, -1)
-  assert.deepEqual(controls.vectors(), { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, engaged: false })
+  assert.deepEqual(controls.vectors(), { move: { x: 0, y: 0 }, engaged: false })
 }
 
-test('portrait stays single-thumb even with an explicit dual preference', function () {
-  const controls = new TouchControls()
-  assert.equal(controls.singleHanded, true)
-  controls.resize(720, 1280)
-  assert.equal(controls.singleHanded, true)
-  controls.resize(1280, 720)
-  assert.equal(controls.singleHanded, false)
-  controls.resize(720, 720)
-  assert.equal(controls.singleHanded, true)
-
-  controls.setScheme('dual')
-  controls.resize(720, 1280)
-  assert.equal(controls.singleHanded, true)
-  controls.resize(1280, 720)
-  assert.equal(controls.singleHanded, false)
-  controls.setScheme('single')
-  controls.resize(1280, 720)
-  assert.equal(controls.singleHanded, true)
-  controls.setScheme('auto')
-  assert.equal(controls.singleHanded, false)
-})
-
-test('portrait cannot acquire an aim stick before or after resize', function () {
-  const controls = new TouchControls()
-  controls.setScheme('dual')
-  assert.equal(controls.singleHanded, true)
-  controls.resize(1280, 720)
-  controls.start({ id: 1, x: 100, y: -100 })
-  assert.equal(controls.right.active, true)
-  controls.resize(720, 1280)
-  assert.equal(controls.singleHanded, true)
-  assertReleased(controls)
-  controls.start({ id: 2, x: -100, y: -100 })
-  controls.start({ id: 3, x: 100, y: -100 })
-  controls.move({ id: 3, x: 150, y: -50 })
-  assert.equal(controls.left.id, 2)
-  assert.equal(controls.right.active, false)
-  assert.deepEqual(controls.vectors().aim, { x: 0, y: 0 })
-})
-
-test('scheme changes release fingers even when the resolved layout stays the same', function () {
+test('changed viewport size or scale releases the stick, repeated values preserve input', () => {
   const controls = new TouchControls()
   controls.resize(720, 1280)
-  controls.start({ id: 1, x: -100, y: -100 })
-  controls.move({ id: 1, x: -50, y: -100 })
-  controls.setScheme('single')
-  assertReleased(controls)
-
-  controls.resize(1280, 720)
-  controls.setScheme('dual')
-  controls.start({ id: 2, x: -100, y: -100 })
-  controls.start({ id: 3, x: 100, y: -100 })
-  controls.move({ id: 2, x: -50, y: -100 })
-  controls.move({ id: 3, x: 100, y: -50 })
-  controls.setScheme('auto')
-  assert.equal(controls.singleHanded, false)
-  assertReleased(controls)
-  controls.move({ id: 2, x: -200, y: -100 })
-  controls.move({ id: 3, x: 200, y: -100 })
-  assertReleased(controls)
-})
-
-test('changed viewport size or scale releases both sticks, repeated values preserve input', function () {
-  const controls = new TouchControls()
-  controls.setScheme('dual')
-  controls.resize(1280, 720)
-
-  for (const [width, height, scale] of [[1300, 720, 1], [1300, 740, 1], [1300, 740, 2], [1400, 760, 2]]) {
+  for (const [width, height, scale] of [[730, 1280, 1], [730, 1310, 1], [730, 1310, 2]]) {
     controls.start({ id: 1, x: -100, y: -100 })
-    controls.start({ id: 2, x: 100, y: -100 })
     controls.move({ id: 1, x: -50, y: -100 })
-    controls.move({ id: 2, x: 100, y: -50 })
-    controls.setScheme('dual')
-    assert.equal(controls.left.active, true)
-    assert.equal(controls.right.active, true)
     controls.resize(width, height, scale)
     assertReleased(controls)
     controls.start({ id: 1, x: -100, y: -100 })
-    controls.start({ id: 2, x: 100, y: -100 })
     controls.resize(width, height, scale)
     assert.equal(controls.left.active, true)
-    assert.equal(controls.right.active, true)
     controls.end(1)
-    controls.end(2)
   }
 })
 
@@ -162,46 +88,19 @@ test('dead zone, partial strength, center hold and saturation retain their scale
   }
 })
 
-test('dual fingers retain independent ownership when crossing screen halves', function () {
+test('a duplicate finger start preserves the current drag across screen halves', () => {
   const controls = new TouchControls()
-  controls.resize(1280, 720)
+  controls.resize(720, 1280)
   controls.start({ id: 1, x: -100, y: -100 })
-  controls.start({ id: 2, x: 100, y: -100 })
-  controls.move({ id: 1, x: 200, y: -100 })
-  controls.move({ id: 2, x: -200, y: -100 })
-  close(controls.vectors().move.x, 1)
-  close(controls.vectors().aim.x, -1)
-  assert.equal(controls.left.id, 1)
-  assert.equal(controls.right.id, 2)
-
-  controls.start({ id: 3, x: -200, y: -100 })
-  controls.move({ id: 3, x: -400, y: 200 })
-  controls.end(3)
-  close(controls.vectors().move.x, 1)
-  close(controls.vectors().aim.x, -1)
-  controls.end(1)
-  assert.deepEqual(controls.vectors().move, { x: 0, y: 0 })
-  close(controls.vectors().aim.x, -1)
-  assert.equal(controls.vectors().engaged, false)
-  controls.end(2)
-  assertReleased(controls)
-})
-
-test('one pointer cannot occupy both sticks when a duplicate start crosses halves', function () {
-  const controls = new TouchControls()
-  controls.resize(1280, 720)
-  controls.start({ id: 1, x: -100, y: -100 })
+  controls.move({ id: 1, x: 100, y: -100 })
   controls.start({ id: 1, x: 100, y: -100 })
   assert.equal(controls.left.id, 1)
-  assert.equal(controls.right.active, false)
-  controls.start({ id: 2, x: 100, y: -100 })
-  assert.equal(controls.right.id, 2)
+  close(controls.vectors().move.x, 1)
 })
 
-test('single mode ignores upper-screen starts and never steals an already held second finger', function () {
+test('the stick ignores upper-screen starts and never steals an already held second finger', function () {
   const controls = new TouchControls()
-  controls.setScheme('single')
-  controls.resize(1280, 720)
+  controls.resize(720, 1280)
   controls.start({ id: 1, x: -100, y: 100 })
   controls.move({ id: 1, x: -100, y: -100 })
   assertReleased(controls)
@@ -213,7 +112,6 @@ test('single mode ignores upper-screen starts and never steals an already held s
   assert.equal(controls.left.id, 2)
   controls.move({ id: 2, x: 100, y: 200 })
   close(controls.vectors().move.y, 1)
-  assert.deepEqual(controls.vectors().aim, { x: 0, y: 0 })
   controls.end(2)
   controls.move({ id: 3, x: -300, y: -100 })
   assertReleased(controls)
@@ -221,46 +119,27 @@ test('single mode ignores upper-screen starts and never steals an already held s
   assert.equal(controls.left.id, 3)
 })
 
-test('stick coordinates and distinct result vectors are reused across movement, release and resize', function () {
+test('stick coordinates and the result vector are reused across movement, release and resize', () => {
   const controls = new TouchControls()
-  controls.resize(1280, 720)
-  const leftBase = controls.left.base
-  const leftKnob = controls.left.knob
-  const rightBase = controls.right.base
-  const rightKnob = controls.right.knob
+  controls.resize(720, 1280)
+  const base = controls.left.base
+  const knob = controls.left.knob
   const result = controls.vectors()
   const move = result.move
-  const aim = result.aim
-  assert.notEqual(move, aim)
   assert.notEqual(move, new TouchControls().vectors().move)
-
   controls.start({ id: 1, x: -100, y: -100 })
-  controls.start({ id: 2, x: 100, y: -100 })
-  controls.move({ id: 1, x: -100, y: -100 })
-  controls.move({ id: 2, x: 100, y: -100 })
-  controls.move({ id: 1, x: 1000, y: -100 })
-  controls.move({ id: 2, x: 100, y: 1000 })
+  controls.move({ id: 1, x: 100, y: -100 })
   assert.equal(controls.vectors(), result)
-  assert.equal(result.move, move)
-  assert.equal(result.aim, aim)
   close(move.x, 1)
   close(move.y, 0)
-  close(aim.x, 0)
-  close(aim.y, 1)
 
   controls.end(1)
-  controls.end(2)
-  controls.start({ id: 3, x: -200, y: -200 })
-  controls.start({ id: 4, x: 200, y: -200 })
-  assert.deepEqual(leftBase, { x: -200, y: -200 })
-  assert.deepEqual(rightBase, { x: 200, y: -200 })
-  controls.resize(720, 1280)
+  controls.start({ id: 2, x: 0, y: -200 })
+  assert.deepEqual(base, { x: 0, y: -200 })
+  controls.resize(720, 1440)
   assertReleased(controls)
-  assert.equal(controls.left.base, leftBase)
-  assert.equal(controls.left.knob, leftKnob)
-  assert.equal(controls.right.base, rightBase)
-  assert.equal(controls.right.knob, rightKnob)
+  assert.equal(controls.left.base, base)
+  assert.equal(controls.left.knob, knob)
   assert.equal(controls.vectors(), result)
   assert.equal(result.move, move)
-  assert.equal(result.aim, aim)
 })

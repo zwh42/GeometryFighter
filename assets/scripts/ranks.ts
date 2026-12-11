@@ -19,7 +19,6 @@ export interface MilitaryRank {
   readonly tier: number
   readonly grade: string
   readonly title: string
-  readonly english: string
   readonly minScore: number
   readonly color: string
   readonly motto: string
@@ -30,81 +29,73 @@ export const MILITARY_RANKS: readonly MilitaryRank[] = [
     id: 'cadet',
     tier: 0,
     grade: 'D',
-    title: '矢量列兵',
-    english: 'VECTOR CADET',
+    title: '矢量学员',
     minScore: 0,
     color: '#7aa4c4',
-    motto: '初入霓虹星域'
+    motto: '初次飞越霓虹战区'
   },
   {
     id: 'corporal',
     tier: 1,
     grade: 'C',
     title: '脉冲下士',
-    english: 'PULSE CORPORAL',
     minScore: 8000,
     color: COLORS.green,
-    motto: '稳定压制前锋敌群'
+    motto: '坚守敌群环伺的防线'
   },
   {
     id: 'sergeant',
     tier: 2,
     grade: 'B',
     title: '棱镜中士',
-    english: 'PRISM SERGEANT',
     minScore: 30000,
     color: COLORS.cyan,
-    motto: '突破首领防线'
+    motto: '突破首领的防御'
   },
   {
     id: 'lieutenant',
     tier: 3,
     grade: 'A',
-    title: '跃迁少尉',
-    english: 'WARP LIEUTENANT',
+    title: '曲速中尉',
     minScore: 80000,
     color: '#52a8ff',
-    motto: '掌控战局节奏'
+    motto: '掌控战场节奏'
   },
   {
     id: 'captain',
     tier: 4,
     grade: 'A+',
-    title: '裂相上尉',
-    english: 'RIFT CAPTAIN',
+    title: '裂隙上尉',
     minScore: 160000,
     color: COLORS.violet,
-    motto: '几何构造拆解专家'
+    motto: '拆解敌方构造体'
   },
   {
     id: 'colonel',
     tier: 5,
     grade: 'S',
-    title: '星穹上校',
-    english: 'ORBITAL COLONEL',
+    title: '轨道上校',
     minScore: 320000,
     color: COLORS.magenta,
-    motto: '横扫远征星区'
+    motto: '横扫各大远征战区'
   },
   {
     id: 'general',
     tier: 6,
     grade: 'SS',
-    title: '超新星少将',
-    english: 'NOVA GENERAL',
+    title: '新星将军',
     minScore: 650000,
     color: COLORS.orange,
-    motto: '星爆连携主宰者'
+    motto: '引发连环新星爆发'
   },
   {
     id: 'marshal',
     tier: 7,
     grade: 'SSS',
     title: '几何元帅',
-    english: 'GEOMETRY MARSHAL',
     minScore: 1200000,
     color: COLORS.gold,
-    motto: '霓虹星域最高荣耀'
+    motto: '霓虹战区的最高荣誉'
   }
 ] as const
 
@@ -131,7 +122,7 @@ export function nextRankAfter(rank: MilitaryRank): MilitaryRank | null {
 }
 
 export function formatScoreCompact(score: number): string {
-  return Math.max(0, Math.floor(score)).toLocaleString('en-US')
+  return Math.max(0, Math.floor(score)).toLocaleString('zh-CN')
 }
 
 export type RankPersistence = 'saved' | 'unavailable' | 'recovered'

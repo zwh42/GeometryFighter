@@ -102,16 +102,16 @@ test('visual primitives consume the documented design tokens', function () {
     violet: '#9d61ff', yellow: '#ffe45c', orange: '#ff9f2f', red: '#ff554d', gold: '#ffd34e'
   })
   assert.deepEqual(TYPOGRAPHY, {
-    display: 92, displayLineHeight: 160, hudPrimary: 23, hudSecondary: 18,
-    subtitle: 22, prompt: 20, message: 32, lineHeightExtra: 4, outlineWidth: 2
+    display: 40, displayLineHeight: 160, hudPrimary: 30, hudSecondary: 25,
+    prompt: 20, message: 36, lineHeightExtra: 4, outlineWidth: 1
   })
   assert.deepEqual(TOUCH, {
     travel: 34, ringRadius: 42, knobRadius: 15, deadZone: 2.5, responseSpan: 22,
-    sectorRadius: 62, headingRay: 54, defaultBottom: 78, defaultSide: 90
+    sectorRadius: 62, headingRay: 54, defaultBottom: 78
   })
   assert.deepEqual(LAYOUT, {
     arenaInset: 8, scoreEdge: 28, hudMinimumTop: 24, hudSafePadding: 12,
-    hudColumnGap: 16, titleY: 112, subtitleY: -22, promptY: -82, messageY: 152,
+    hudColumnGap: 16, titleY: 68, promptY: -82, messageY: 152,
     scoreWidth: 260, scoreHeight: 80, labelWidth: 900, labelHeight: 160
   })
 })
@@ -215,7 +215,6 @@ test('portrait controls keep firing through center hold and stop on release', fu
   world.update(0.016, { ...released, start: false, pause: false })
 
   // Then: centering stops movement but preserves the heading until the touch ends.
-  assert.equal(controls.singleHanded, true)
   assert.ok(dragged.move.x > 0.99)
   assert.equal(dragged.engaged, true)
   assert.deepEqual(centered.move, { x: 0, y: 0 })
@@ -225,7 +224,6 @@ test('portrait controls keep firing through center hold and stop on release', fu
   assert.equal(released.engaged, false)
   assert.equal(world.hasFireHeading, false)
   assert.ok(Math.abs(AIM_ASSIST_HALF_ANGLE - Math.PI * 26 / 180) < 1e-12)
-  assert.equal(controls.right.active, false)
 })
 
 test('the fighter traces the original claw silhouette from the 1.6.6 review feedback', function () {
@@ -622,16 +620,24 @@ test('beat maps stay consistent with the packaged soundtrack', function () {
   }
 })
 
-test('WeChat boot loads the display font through the documented path-string API', function () {
+test('WeChat boot loads the arcade faces and gives the friend canvas its registered families', function () {
   // Given: a base library (3.16.2+) whose wx.loadFont takes a font file path
   // and returns the family name the runtime registered the face under.
   const originalPlatform = globalThis.wx
   const loadFontCalls = []
+  const messages = []
+  const families = {
+    'fonts/ChakraPetch-BoldItalic.ttf': 'Arcade Title',
+    'fonts/PixelifySans-SemiBold.ttf': 'Arcade Body',
+    'fonts/VT323-Regular.ttf': 'Arcade Digits',
+    'fonts/NotoSansSC-Game-Bold.ttf': 'Game Han'
+  }
   globalThis.wx = {
     createCanvas: function () { return new FakeWxCanvas() },
+    getOpenDataContext: () => ({ canvas: { width: 648, height: 360 }, postMessage: message => messages.push(message) }),
     loadFont: function (path) {
       loadFontCalls.push(path)
-      return 'DingTalk JinBuTi'
+      return families[path]
     }
   }
 
@@ -640,14 +646,19 @@ test('WeChat boot loads the display font through the documented path-string API'
     const { WeChatPlatform } = require('../assets/scripts/platform.ts')
     const { TextLabel } = require('../assets/scripts/text-surface.ts')
     const platform = new WeChatPlatform()
-    const label = new TextLabel({ width: 200, height: 80, fontSize: 32, lineHeight: 36, outlineWidth: 2, align: 'center', display: true }, platform.createRaster)
-    label.setText('几何空战')
-    platform.rasterizeLabel(label)
-
-    // Then: the font file is requested by path string, not an options object,
-    // and the raster addresses the runtime-assigned family.
-    assert.deepEqual(loadFontCalls, ['fonts/DingTalk-JinBuTi.ttf'])
-    assert.ok(label.raster.context.font.includes("'DingTalk JinBuTi'"))
+    for (const [role, family] of [['display', 'Arcade Title'], ['monospace', 'Arcade Digits'], ['body', 'Arcade Body'], ['monospace', 'Game Han']]) {
+      const label = new TextLabel({ width: 200, height: 80, fontSize: 32, lineHeight: 36, outlineWidth: 2, align: 'center', [role]: true }, platform.createRaster)
+      label.setText(family === 'Game Han' ? '最高 00000000' : 'NOVA BREACH')
+      platform.rasterizeLabel(label)
+      assert.ok(label.raster.context.font.includes(`"${family}"`))
+    }
+    assert.deepEqual(loadFontCalls, Object.keys(families))
+    assert.deepEqual(messages, [])
+    platform.ranking.postMessage({ type: 'ranking', key: 'forge' })
+    assert.deepEqual(messages, [
+      { type: 'ranking-fonts', body: 'Arcade Body', mono: 'Arcade Digits', chinese: 'Game Han' },
+      { type: 'ranking', key: 'forge' }
+    ])
   } finally {
     globalThis.wx = originalPlatform
   }

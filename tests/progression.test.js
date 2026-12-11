@@ -2,7 +2,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { sampleDifficulty } = require('../assets/scripts/progression.ts')
-const { GeometryWorld, MAX_LIVE_ENEMIES, SPAWN_MIN_DISTANCE, SUPER_DURATIONS, SUPPORT_CHARGE_REQUIRED, SUPPORT_GAP } = require('../assets/scripts/simulation.ts')
+const { GeometryWorld, HULL_REPAIR_COST, START_HULL, MAX_LIVE_ENEMIES, SPAWN_MIN_DISTANCE, SUPER_DURATIONS, SUPPORT_GAP } = require('../assets/scripts/simulation.ts')
 
 test('difficulty increases capacity and speed over ten minutes within fixed budgets', () => {
   const out = {}
@@ -71,7 +71,8 @@ test('late formations enter opposite edges with a telegraph and safe clearance',
 const idle = {move:{x:0,y:0},aim:{x:0,y:0},engaged:false,start:false,pause:false}
 function quietWorld() {
   const world = new GeometryWorld()
-  world.reset('survival')
+  world.reset(7)
+  world.expedition.approach = Infinity
   world.spawnClock = 100000
   world.player.invulnerable = 100000
   return world
@@ -123,22 +124,14 @@ test('supers reserve a shared cooldown after their active duration', () => {
   }
 })
 
-test('repeated supply collection leaves normal-weapon gaps over ten minutes', () => {
+test('collected geoms keep raising the multiplier without triggering supers', () => {
   const world = quietWorld()
-  const activations = []
-  for (let frame = 0; frame < 30 * 600; frame += 1) {
-    world.update(1 / 30, idle)
-    const supply = world.supplies[0]
-    if (!supply || supply.spawnTimer > 0) continue
-    world.collectSupply(supply)
-    activations.push({ at: world.elapsed, duration: world.superTimer })
-  }
-  assert.ok(activations.length > supers.length)
-  assert.ok(activations[0].at >= 30 && activations[0].at < 39)
-  for (let index = 1; index < activations.length; index += 1) {
-    const previous = activations[index - 1]
-    assert.ok(activations[index].at - previous.at >= previous.duration + SUPPORT_GAP)
-  }
+  collectGeoms(world, 160)
+  tick(world, SUPPORT_GAP + 10)
+  assert.equal(world.multiplier, 161)
+  assert.equal(world.activeSuper, null)
+  assert.equal(world.supplies.length, 0)
+  assert.equal(world.consumeEvents().some(event => event.kind === 'super'), false)
 })
 
 test('shield breaks on contact, clears nearby threats and grants brief immunity', () => {
@@ -162,7 +155,7 @@ test('shield breaks on contact, clears nearby threats and grants brief immunity'
   const second = world.spawnEnemy('grunt', 0, 0)
   second.spawnTimer = 0
   world.resolveCollisions()
-  assert.equal(world.player.alive, false)
+  assert.equal(world.hull, START_HULL - 1)
 })
 
 test('shield expires before an exact-boundary collision', () => {
@@ -174,72 +167,73 @@ test('shield expires before an exact-boundary collision', () => {
   enemy.spawnTimer = 0
   world.update(1 / 60, idle)
   assert.equal(world.shieldCharges, 0)
-  assert.equal(world.player.alive, false)
+  assert.equal(world.hull, START_HULL - 1)
 })
 
-test('collected geoms fill charge once and bank it until the active super and cooldown end', () => {
+test('hull damage gives time to move and terminal destruction freezes combat until settlement', () => {
   const world = quietWorld()
-  world.killEnemy(world.spawnEnemy('grunt', 200, 300))
-  assert.equal(world.supportCharge, 0)
-  collectGeoms(world, SUPPORT_CHARGE_REQUIRED - 1)
-  world.update(0, idle)
-  assert.equal(world.activeSuper, null)
-  assert.equal(world.supportCharge, SUPPORT_CHARGE_REQUIRED - 1)
-  assert.equal(world.multiplier, SUPPORT_CHARGE_REQUIRED)
-  assert.equal(world.score, 50)
-
-  world.activateSuperWeapon('shield')
-  collectGeoms(world, 10)
-  assert.equal(world.supportCharge, SUPPORT_CHARGE_REQUIRED)
-  tick(world, SUPER_DURATIONS.shield + SUPPORT_GAP - 0.1)
-  assert.equal(world.activeSuper, null)
-  assert.equal(world.supportCharge, SUPPORT_CHARGE_REQUIRED)
-  tick(world, 0.2)
-  assert.ok(world.activeSuper)
-  assert.equal(world.supportCharge, 0)
-})
-
-test('charge pauses, survives a collision and waits for respawn before activation', () => {
-  const world = quietWorld()
-  collectGeoms(world, SUPPORT_CHARGE_REQUIRED)
-  world.state = 'paused'
-  tick(world, 1)
-  assert.equal(world.activeSuper, null)
-  assert.equal(world.supportCharge, SUPPORT_CHARGE_REQUIRED)
-  world.state = 'playing'
+  world.expedition.approach = 20
+  const pickup = world.spawnWeaponPickup(180, 160, 'split')
   world.player.invulnerable = 0
   const enemy = world.spawnEnemy('grunt', 0, 0)
   enemy.spawnTimer = 0
   world.update(0, idle)
+  assert.equal(world.hull, START_HULL - 1)
+  assert.equal(world.player.invulnerable, 1.25)
+  world.resolveCollisions()
+  assert.equal(world.hull, START_HULL - 1)
+  assert.equal(world.inDeathPause, false)
+  world.update(1 / 60, { ...idle, engaged: true, move: { x: 1, y: 0 } })
+  assert.ok(world.elapsed > 0 && world.player.x > 0)
+
+  world.hull = 1
+  world.player.invulnerable = 0
+  world.takePlayerHit()
+  assert.equal(world.inDeathPause, true)
+  assert.equal(world.hull, 0)
+  const snapshot = () => [world.elapsed, world.expedition.approach, world.spawnClock, enemy.x, enemy.y, pickup.life, pickup.x]
+  const frozen = snapshot()
+  world.update(0.02, { ...idle, pause: true }, null, 1.14)
   assert.equal(world.player.alive, false)
-  assert.equal(world.activeSuper, null)
-  assert.equal(world.supportCharge, SUPPORT_CHARGE_REQUIRED)
-  world.enemies.length = 0
-  tick(world, 1.2)
-  assert.ok(world.activeSuper)
-  assert.equal(world.supportCharge, 0)
-  collectGeoms(world, 5)
-  world.reset()
-  assert.equal(world.supportCharge, 0)
+  assert.deepEqual(snapshot(), frozen)
+  world.update(0.01, idle)
+  assert.deepEqual(snapshot(), frozen)
+  assert.equal(world.player.alive, false)
+  assert.equal(world.state, 'gameover')
+})
+
+test('classic ships convert each six fragments to one hull point without banking excess repairs', () => {
+  const world = quietWorld()
+  world.player.invulnerable = 0
+  world.takePlayerHit(2)
+  world.spawnGeoms(0, 0, HULL_REPAIR_COST + 2)
+  world.update(1 / 60, idle)
+  assert.equal(world.hull, START_HULL - 1)
+  assert.equal(world.repairFragments, 2)
+  world.spawnGeoms(0, 0, HULL_REPAIR_COST * 2)
+  world.update(1 / 60, idle)
+  assert.equal(world.hull, START_HULL)
+  assert.equal(world.repairFragments, 0)
+  assert.equal(world.multiplier, 1 + HULL_REPAIR_COST * 3 + 2)
 })
 
 test('pause freezes support, death cancels deployables and restart clears cooldown', () => {
   for (const effect of supers) {
     const world = quietWorld()
     world.activateSuperWeapon(effect)
-    const before = { timer: world.superTimer, cooldown: world.supportCooldown, supply: world.supplyClock }
+    const before = { timer: world.superTimer, cooldown: world.supportCooldown }
     world.state = 'paused'
     tick(world, 10)
-    assert.deepEqual({ timer: world.superTimer, cooldown: world.supportCooldown, supply: world.supplyClock }, before)
+    assert.deepEqual({ timer: world.superTimer, cooldown: world.supportCooldown }, before)
     world.state = 'playing'
+    world.hull = 1
     world.player.invulnerable = 0
-    world.loseLife()
+    world.takePlayerHit()
     assert.equal(world.activeSuper, null)
     assert.equal(world.supportCooldown, before.cooldown)
     assert.equal(world.missileTimer + world.overloadTimer + world.shieldCharges, 0)
     assert.equal(world.allies.length + world.mines.length + world.turrets.length + world.singularities.length, 0)
     world.reset()
     assert.equal(world.supportCooldown, 0)
-    assert.ok(world.supplyClock >= 30 && world.supplyClock < 38)
   }
 })

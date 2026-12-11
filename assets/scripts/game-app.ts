@@ -1,5 +1,8 @@
+import { AirframeBuild, BUILD_GOLD, BUILD_TEAL, FLIGHT_MODS, FRAME_NAMES, SLIP_BANK_TIME, SLIP_COOLDOWN } from './airframe.ts'
+import { drawAirframe } from './airframe-art.ts'
+import { GAME_NAME } from './branding.ts'
 import { drawBoss, drawBossOpaqueMasks } from './boss-art.ts'
-import { BOSS_NAMES, BOSS_WARNING_LEAD, BossFight, UPGRADES } from './boss-run.ts'
+import { BOSS_WARNING_LEAD, BossFight, UPGRADES } from './boss-run.ts'
 // allow: SIZE_OK — one scene-owned state surface keeps the frame loop flat.
 // Standalone game shell: simulation, firework VFX, audio, and touch logic stay
 // in their own engine-free modules; this class orchestrates them over the
@@ -9,16 +12,12 @@ import {
   AIM_ASSIST_HALF_ANGLE,
   BLACKHOLE_ERUPT_MASS,
   DEFAULT_MODE,
-  GAME_MODES,
   GeometryWorld,
-  MAX_BOMBS,
-  SUPPORT_CHARGE_REQUIRED,
-  VISIBLE_MODES,
+  HULL_REPAIR_COST,
   WEAPON_PICKUP_KINDS,
   snakeSegmentRadius,
   clamp,
-  length,
-  weaponTier
+  length
 } from './simulation.ts'
 import type { Ally, Bullet, ControlState, Enemy, FriendlySingularity, GameMode, Geom, Mine, Supply, Turret, Vector, WeaponPickup, Wingman, WorldEvent } from './simulation.ts'
 import {
@@ -40,16 +39,18 @@ import { FireworkEffects, hexToRgb } from './effects.ts'
 import type { GravitySource, Shockwave } from './effects.ts'
 import {
   ALLY_ART,
-  BOMB_ART,
   COLORS,
   COMBAT_ART_SCALE,
   DEATH_COPY,
+  EXPEDITION_RESULT,
   ENEMY_ARMOR_ART,
+  ENEMY_ART_COLOR,
   ENEMY_ART_RADIUS,
   EXHAUST_ART,
   GEOM_ART,
   GRID_LINES,
   LAYOUT,
+  LIGHTNING_ART,
   MISSILE_ART,
   MODE_COPY,
   MUTATED_ART,
@@ -58,14 +59,14 @@ import {
   STROKES,
   SUPPORT_ART,
   SUPER_EVENT_ART,
-  SUPER_LABELS,
   SUPER_WEAPON_ART,
   TITLE_GLOW,
   TITLE_HALO,
   TOUCH,
   TYPOGRAPHY,
   WEAPON_PICKUP_ART,
-  WEAPON_PICKUP_LABELS
+  WEAPON_PICKUP_LABELS,
+  WEAPON_PICKUP_STYLE
 } from './design-tokens.ts'
 import { Synth } from './synth.ts'
 import { TouchControls } from './touch-controls.ts'
@@ -78,7 +79,7 @@ import {
   FIGHTER_OUTER_PATH,
   FIGHTER_OUTER_STROKE
 } from './fighter-shape.ts'
-import { VectorRenderer } from './renderer.ts'
+import { VectorRenderer, parseHexRgb } from './renderer.ts'
 import { ExhaustEmitter } from './exhaust.ts'
 import { TextLabel } from './text-surface.ts'
 import { LocalLeaderboard, highScoreKey } from './leaderboard.ts'
@@ -89,8 +90,8 @@ import { SocialLink } from './social.ts'
 import type { ImageOverlay } from './social.ts'
 import type { DistortionLens, FrameOptions } from './gl-surface.ts'
 import type { LaunchOptions, PlatformHost, SharePayload, TouchPoint } from './platform.ts'
+import { RankingPrivacyPrompt } from './ranking-privacy.ts'
 
-const DEATH_SLOW_SECONDS = 0.9
 // Under-damped coupled elastic fabric (zeta ~ 0.36) so waves visibly ring and propagate.
 const GRID_SPRING_STIFFNESS = 76
 const GRID_SPRING_DAMPING = 6.4
@@ -105,24 +106,48 @@ const GRID_WELL_CONTRACTION = 0.22
 const GRID_WARP_CLAMP = GRID_SPACING * 0.42
 const QUALITY_PARTICLE_BUDGETS = [Math.floor(MAX_PARTICLES * 0.35), Math.floor(MAX_PARTICLES * 0.65), MAX_PARTICLES]
 const QUALITY_DPR_CAPS = [1.0, 1.25, 1.75]
-const MODE_CARD_WIDTH = 420
+const MODE_CARD_WIDTH = 298
+const FIRST_REFIT_CARDS = [
+  { y: 62, width: 604, height: 162 },
+  { y: -126, width: 604, height: 162 }
+] as const
+const SYSTEM_REFIT_CARDS = [
+  { y: 106, width: 604, height: 124 },
+  { y: -35, width: 604, height: 124 },
+  { y: -185, width: 604, height: 142 }
+] as const
+const REFIT_TITLES = ['gunTitle', 'armorTitle', 'modTitle'] as const
+const REFIT_DETAILS = ['gunDetail', 'armorDetail', 'modDetail'] as const
+function refitCards(build: AirframeBuild) { return build.frame ? SYSTEM_REFIT_CARDS : FIRST_REFIT_CARDS }
+function refitColor(build: AirframeBuild, i: number): string {
+  if (i === 2) return FLIGHT_MODS[build.offeredMod()!].color
+  return i === 0 ? BUILD_GOLD : BUILD_TEAL
+}
+const BOSS_TACTICS = {
+  rift: '避开光束通道',
+  orbit: '从弹幕缺口穿过',
+  mine: '绕开雷区',
+  lance: '横移躲避冲刺',
+  prism: '跟着光束间隙移动',
+  vortex: '逆着引力飞行',
+  twin: '避开核心间的连线光束',
+  spiral: '沿螺旋弹幕的缺口移动'
+} as const
+const FORGE_TUTORIAL = 'geometry-fighter-forge-starter-seen'
 const MODE_CARD_HEIGHT = 104
-const COMPACT_CARD_WIDTH = 348
-const COMPACT_CARD_HEIGHT = 82
 const RANKING_BUTTON_WIDTH = 202
 const RANKING_BUTTON_GAP = 16
 const RANKING_BUTTON_HEIGHT = 44
 const HIGH_SCORE_WRITE_INTERVAL = 2
-const BOMB_KEYS: readonly string[] = [' ', 'b', 'shift']
-const MODE_KEYS: Readonly<Record<string, GameMode>> = { '1': 'expedition' }
-const MAX_REVIVES_PER_RUN = 1
+const HIGH_SCORE_FLASH_SECONDS = 0.55
 const INTERSTITIAL_EVERY_RUNS = 3
 const INTERSTITIAL_GAP_MS = 120000
-const DEFAULT_SHARE: SharePayload = { title: '几何空战 · 几何首领激战与多变武器，来挑战最高分', query: '' }
+const DEFAULT_SHARE: SharePayload = { title: GAME_NAME, query: '' }
 const HUD_REFRESH_INTERVAL = 0.1
 const OVERLOAD_ICON_FLAT: readonly number[] = [2, 11, -5, -1, 1, -1, -2, -11, 7, 3, 1, 3]
 const LIGHTNING_ICON_FLAT: readonly number[] = [3, 10, -4, 1, 2, 1, -4, -10]
 const RICOCHET_ICON_FLAT: readonly number[] = [-8, -6, 6, -1, -6, 4, 8, 8]
+const SHIELD_ICON_FLAT: readonly number[] = [-9, 8, 9, 8, 8, -2, 0, -10, -8, -2]
 const REPULSAR_SHELL_FLAT: readonly number[] = [0.78, 0.56, -0.35, 0.84, -0.95, 0.34, -0.52, 0, -0.95, -0.34, -0.35, -0.84, 0.78, -0.56, 0.36, 0]
 const ROCKET_HULL_FLAT: readonly number[] = [1.28, 0, 0.25, 0.34, -0.55, 0.76, -0.92, 0.56, -0.58, 0.22, -0.86, 0, -0.58, -0.22, -0.92, -0.56, -0.55, -0.76, 0.25, -0.34]
 const MISSILE_CONTRAIL_ALPHAS: readonly number[] = [0.42, 0.24, 0.14, 0.08]
@@ -142,6 +167,42 @@ function regularPolygon(sides: number): readonly number[] {
   }
   return path
 }
+
+const POLY_3 = regularPolygon(3)
+const POLY_4 = regularPolygon(4)
+const POLY_6 = regularPolygon(6)
+const POLY_8 = regularPolygon(8)
+const PACKED_WHITE = parseHexRgb(COLORS.white)
+const PACKED_CYAN = parseHexRgb(COLORS.cyan)
+const PACKED_GOLD = parseHexRgb(COLORS.gold)
+const PACKED_BULLET_GLOW = parseHexRgb(PROJECTILE_ART.bulletGlow)
+const PACKED_EXHAUST_HOT = parseHexRgb(EXHAUST_ART.hot)
+const PACKED_EXHAUST_GOLD = parseHexRgb(EXHAUST_ART.gold)
+const PACKED_EXHAUST_EMBER = parseHexRgb(EXHAUST_ART.ember)
+const PACKED_MUTATED = parseHexRgb(MUTATED_ART.color)
+const PACKED_REPULSAR_SHIELD = parseHexRgb(REPULSAR_SHIELD_ART.color)
+const PACKED_REPULSAR_CORE = parseHexRgb(REPULSAR_SHIELD_ART.core)
+const PACKED_ENEMY_COLORS: Readonly<Record<keyof typeof ENEMY_ART_COLOR, number>> = {
+  wanderer: parseHexRgb(ENEMY_ART_COLOR.wanderer),
+  grunt: parseHexRgb(ENEMY_ART_COLOR.grunt),
+  weaver: parseHexRgb(ENEMY_ART_COLOR.weaver),
+  spinner: parseHexRgb(ENEMY_ART_COLOR.spinner),
+  snake: parseHexRgb(ENEMY_ART_COLOR.snake),
+  rocket: parseHexRgb(ENEMY_ART_COLOR.rocket),
+  repulsar: parseHexRgb(ENEMY_ART_COLOR.repulsar),
+  blackhole: parseHexRgb(ENEMY_ART_COLOR.blackhole),
+  mutator: parseHexRgb(ENEMY_ART_COLOR.mutator),
+  proton: parseHexRgb(ENEMY_ART_COLOR.proton)
+}
+const MUTATOR_UNIT_COS = new Float64Array(10)
+const MUTATOR_UNIT_SIN = new Float64Array(10)
+for (let i = 0; i < 10; i += 1) {
+  const a = i * Math.PI * 0.2
+  MUTATOR_UNIT_COS[i] = Math.cos(a)
+  MUTATOR_UNIT_SIN[i] = Math.sin(a)
+}
+const MUTATOR_JITTER_COS_STEP = Math.cos(4.7)
+const MUTATOR_JITTER_SIN_STEP = Math.sin(4.7)
 
 export interface FrameSink {
   readonly available?: boolean
@@ -163,7 +224,7 @@ interface ModeCardRect {
 }
 
 interface LabelSpec {
-  readonly name: 'score' | 'status' | 'title' | 'subtitle' | 'prompt' | 'message' | GameMode | 'ranking' | 'rankBook' | 'bomb' | 'challenge' | 'weapon' | 'charge' | 'leftUpgrade' | 'rightUpgrade'
+  readonly name: 'score' | 'status' | 'title' | 'prompt' | 'message' | GameMode | 'ranking' | 'rankBook' | 'challenge' | 'weapon' | 'leftUpgrade' | 'rightUpgrade' | 'refitTitle' | 'refitHint' | 'buildStatus' | 'hull' | 'salvage' | typeof REFIT_TITLES[number] | typeof REFIT_DETAILS[number] | 'modNote'
   readonly width: number
   readonly height: number
   readonly fontSize: number
@@ -171,22 +232,29 @@ interface LabelSpec {
   readonly align: 'left' | 'center' | 'right'
   readonly monospace: boolean
   readonly display?: boolean
+  readonly wordmark?: boolean
 }
 
 const LABEL_SPECS: readonly LabelSpec[] = [
   { name: 'score', width: LAYOUT.scoreWidth, height: LAYOUT.scoreHeight, fontSize: TYPOGRAPHY.hudPrimary, lineHeight: TYPOGRAPHY.hudPrimary + TYPOGRAPHY.lineHeightExtra, align: 'left', monospace: true },
   { name: 'status', width: 420, height: LAYOUT.scoreHeight, fontSize: TYPOGRAPHY.hudSecondary, lineHeight: TYPOGRAPHY.hudSecondary + TYPOGRAPHY.lineHeightExtra, align: 'right', monospace: true },
-  { name: 'title', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.display, lineHeight: TYPOGRAPHY.displayLineHeight, align: 'center', monospace: false, display: true },
-  { name: 'subtitle', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.subtitle, lineHeight: TYPOGRAPHY.subtitle + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: false },
+  { name: 'title', width: 680, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.display, lineHeight: TYPOGRAPHY.displayLineHeight, align: 'center', monospace: false, display: true, wordmark: true },
   { name: 'prompt', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.prompt, lineHeight: TYPOGRAPHY.prompt + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: false },
   { name: 'message', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.message, lineHeight: TYPOGRAPHY.message + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: true },
-  ...(['leftUpgrade', 'rightUpgrade'] as const).map(name => ({ name, width: 264, height: 80, fontSize: 24, lineHeight: 34, align: 'center' as const, monospace: false })),
-  ...GAME_MODES.map((mode) => ({ name: mode, width: MODE_CARD_WIDTH, height: 68, fontSize: 22, lineHeight: 32, align: 'center' as const, monospace: false })),
+  ...(['leftUpgrade', 'rightUpgrade'] as const).map(name => ({ name, width: 360, height: 80, fontSize: 22, lineHeight: 34, align: 'center' as const, monospace: false })),
+  { name: 'forge', width: MODE_CARD_WIDTH, height: 68, fontSize: 24, lineHeight: 32, align: 'center', monospace: false },
+  { name: DEFAULT_MODE, width: MODE_CARD_WIDTH, height: 68, fontSize: 22, lineHeight: 32, align: 'center', monospace: false },
   { name: 'ranking', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 20, lineHeight: 30, align: 'center', monospace: false },
   { name: 'rankBook', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 20, lineHeight: 30, align: 'center', monospace: false },
   { name: 'weapon', width: 220, height: 36, fontSize: 19, lineHeight: 26, align: 'left', monospace: false },
-  { name: 'charge', width: 82, height: 60, fontSize: 18, lineHeight: 24, align: 'center', monospace: false },
-  { name: 'bomb', width: 150, height: 30, fontSize: 18, lineHeight: 30, align: 'center', monospace: false },
+  { name: 'refitTitle', width: 652, height: 62, fontSize: 36, lineHeight: 50, align: 'center', monospace: false, display: true },
+  { name: 'refitHint', width: 650, height: 42, fontSize: 22, lineHeight: 34, align: 'center', monospace: false },
+  ...REFIT_TITLES.map(name => ({ name, width: 393, height: 46, fontSize: 30, lineHeight: 40, align: 'left' as const, monospace: false })),
+  ...REFIT_DETAILS.map(name => ({ name, width: 393, height: 38, fontSize: 22, lineHeight: 32, align: 'left' as const, monospace: false })),
+  { name: 'modNote', width: 393, height: 30, fontSize: 19, lineHeight: 26, align: 'left', monospace: false },
+  { name: 'buildStatus', width: 460, height: 36, fontSize: 20, lineHeight: 28, align: 'left', monospace: false },
+  { name: 'hull', width: 300, height: 36, fontSize: 28, lineHeight: 32, align: 'left', monospace: false },
+  { name: 'salvage', width: 280, height: 36, fontSize: 26, lineHeight: 32, align: 'right', monospace: false },
   { name: 'challenge', width: 480, height: 32, fontSize: 20, lineHeight: 32, align: 'center', monospace: false }
 ]
 
@@ -224,20 +292,24 @@ const MISSILE_FIN_STARBOARD: readonly number[] = [
 ]
 
 function scoreText(value: number): string {
-  return (`00000000${Math.floor(value)}`).slice(-8)
+  return `00000000${Math.floor(value)}`.slice(-8)
 }
 
 function isGameMode(value: string): value is GameMode {
-  return value === 'expedition' || value === 'survival'
+  return value === 'expedition' || value === 'forge'
 }
 
 export class GameApp {
   readonly renderer = new VectorRenderer()
-  private readonly world = new GeometryWorld()
+  private readonly blockedKeys = new Set<string>()
+  private readonly fingers = new Set<number>()
+  private tutorialSeen = false
+  private readonly world: GeometryWorld
   private readonly synth = new Synth()
   private readonly controls: ControlState = {
     move: { x: 0, y: 0 },
     aim: { x: 0, y: 0 },
+    independentAim: false,
     engaged: false,
     start: false,
     pause: false
@@ -245,7 +317,6 @@ export class GameApp {
 
   private readonly touchControls = new TouchControls()
   private readonly leftStick = this.touchControls.left
-  private readonly rightStick = this.touchControls.right
   private readonly keys = new Set<string>()
   private readonly effects = new FireworkEffects()
   private readonly exhaust = new ExhaustEmitter()
@@ -253,29 +324,30 @@ export class GameApp {
   private readonly backgroundTheme = selectBackgroundTheme()
   private readonly themeGridRgb = hexToRgb(this.backgroundTheme.grid)
   private readonly themeEdgeRgb = hexToRgb(this.backgroundTheme.edge)
+  private readonly themeGridPacked = parseHexRgb(this.backgroundTheme.grid)
+  private readonly themeStarsPacked = parseHexRgb(this.backgroundTheme.stars)
   private readonly gridWells: number[] = []
   private readonly gridWellField = new GridWellField()
   private readonly activeGridRipples: Shockwave[] = []
   private readonly gravitySources: GravitySource[] = []
   private readonly gridLattice = new ReactiveGridLattice(GRID_SPRING_STIFFNESS, GRID_SPRING_DAMPING, GRID_SPRING_COUPLING)
   private readonly labels: TextLabel[] = []
+  private readonly portraitNotice: TextLabel
+  private readonly portraitNoticeLabels: readonly TextLabel[]
   private readonly labelsByName = new Map<string, TextLabel>()
   private readonly leaderboard: LocalLeaderboard
   readonly rankCollection: RankCollection
   private readonly leaderboardPanel: LeaderboardPanel
   private readonly social: SocialLink
+  private privacyPrompt?: RankingPrivacyPrompt
   private challenge: { mode: GameMode; score: number } | null = null
   private challengePassed = false
   private runTracked = false
   private leaderboardInputDelay = 0
-  private leaderboardAudioTail = 0
   private interstitialAttempted = false
   private interstitialPending = false
-  private adPending = false
-  private revivesUsed = 0
   private finishedRuns = 0
   private lastInterstitialAt = Number.NEGATIVE_INFINITY
-  private readonly bombButton: Vector = { x: 0, y: 0 }
   private readonly rankingButton: Vector = { x: 0, y: 0 }
   private readonly rankBookButton: Vector = { x: 0, y: 0 }
   private readonly pathScratch: number[] = []
@@ -289,7 +361,6 @@ export class GameApp {
   private chromaIntensity = 0
   private borderPulse = 0
   private cameraZoom = 1
-  private slowMotion = 0
   private qualityTier = 2
   private qualityHold = 0
   private qualityDirection = 0
@@ -298,14 +369,27 @@ export class GameApp {
   private messageTimer = 0
   private time = 0
   private titleFireworkTimer = 0.5
+  private scoreToBeat: number | null = null
+  private highScoreFlash = 0
+  private refitTimer = 0
+  private refitSystem = 0
+  private readonly flightArt = { podAway: false, muzzleFlash: false, gunOffset: 0, armorOffset: 0, modOffset: 0, guardReady: false, bank: 0 }
   private highScoreClock = 0
   private storedHighScore = 0
   private savedHighScore = 0
   private highScoreWriteFailed = false
-  private readonly modeScores: Partial<Record<GameMode, number>> = {}
   private hudClock = 0
-  private hudState = ''
+  private hudWorldState = ''
+  private hudPanelVisible = false
+  private hudChoosing = false
+  private hudAwaitingPilot = false
+  private hudWorldWidth = 0
+  private hudWorldHeight = 0
+  private syncedPanelLabels = 0
+  private readonly activeLenses: DistortionLens[] = []
+  private readonly singularityGravityScratch: { x: number; y: number; mass: number }[] = []
   private lastFrameAt = 0
+  private portraitBlocked = false
   private running = false
   private visible = true
   private contextReady = true
@@ -313,7 +397,6 @@ export class GameApp {
   private frameGeneration = 0
   private frame = this.makeFrame()
   private readonly keyboardMove: Vector = { x: 0, y: 0 }
-  private readonly keyboardAim: Vector = { x: 0, y: 0 }
   private readonly distortionLenses: DistortionLens[] = Array.from({ length: 4 }, () => ({ uvX: 0.5, uvY: 0.5, radiusUv: 0.1, strength: 0 }))
   private readonly frameOptions = {
     camera: { halfWidth: 360, halfHeight: 640, offsetX: 0, offsetY: 0 },
@@ -328,6 +411,10 @@ export class GameApp {
     lenses: [] as readonly DistortionLens[],
     overlays: [] as readonly ImageOverlay[]
   }
+  private readonly portraitFrame = {
+    background: this.backgroundTheme.background,
+    camera: { halfWidth: 360, halfHeight: 180, offsetX: 0, offsetY: 0 }
+  }
   private readonly gridTarget = (x: number, y: number, output: Vector): void => this.warpTarget(x, y, output)
   private unitsPerCssPixel = 1
   private devicePixelRatio = 1
@@ -340,46 +427,52 @@ export class GameApp {
   private safeTop = 0
   private menuBottomWorld = 0
   private wasPlayerAlive = false
-  private chargeDisplay = 0
   private demoMode: 'play' | 'boss' | 'missile' | 'showcase' | null = null
   private demoElapsed = 0
 
-  constructor(platform: PlatformHost, sink: FrameSink) {
+  constructor(platform: PlatformHost, sink: FrameSink, options: { localScoresOnly?: boolean } = {}) {
     this.platform = platform
     this.sink = sink
+    this.world = new GeometryWorld()
     this.glCanvas = platform.glCanvas as { width: number; height: number }
     this.leaderboard = new LocalLeaderboard(platform)
     this.rankCollection = new RankCollection(platform)
-    this.leaderboardPanel = new LeaderboardPanel(platform.createRaster)
+    this.leaderboardPanel = new LeaderboardPanel(platform.createRaster, options.localScoresOnly)
     this.social = new SocialLink(platform)
-    this.leaderboardPanel.setFriendsAvailable(this.social.available)
+    this.leaderboardPanel.setFriendsAvailable(this.social.available, platform.kind === 'web')
     this.platform.setDefaultShare?.(DEFAULT_SHARE)
     this.acceptLaunchOptions(this.platform.launchOptions?.() ?? null)
     this.platform.onLaunchOptions?.((options) => this.acceptLaunchOptions(options))
-    for (const spec of LABEL_SPECS) {
-      const label = new TextLabel({ ...spec, outlineWidth: TYPOGRAPHY.outlineWidth }, platform.createRaster)
+    for (const layout of LABEL_SPECS) {
+      const label = new TextLabel({ ...layout, fitText: true,
+        outlineWidth: [...REFIT_TITLES, ...REFIT_DETAILS, 'modNote', 'refitTitle', 'refitHint'].includes(layout.name) ? 0 : TYPOGRAPHY.outlineWidth }, platform.createRaster)
       this.labels.push(label)
-      this.labelsByName.set(spec.name, label)
+      this.labelsByName.set(layout.name, label)
     }
+    this.portraitNotice = new TextLabel({
+      width: 520, height: 44, fontSize: 26, lineHeight: 44,
+      outlineWidth: TYPOGRAPHY.outlineWidth, align: 'center', monospace: false
+    }, platform.createRaster)
+    this.portraitNotice.setText('请将设备转回竖屏继续')
+    this.portraitNoticeLabels = [this.portraitNotice]
     this.labelOf('message').visible = false
     this.labelOf('weapon').visible = false
     this.labels.push(...this.leaderboardPanel.labels)
+    this.syncedPanelLabels = this.leaderboardPanel.labels.length
     this.platform.onFontLoaded?.(() => {
       for (const label of this.labels) label.dirty = true
+      this.portraitNotice.dirty = true
     })
     this.populateStars()
-    for (const mode of GAME_MODES) {
-      let legacy = 0
-      try {
-        const value = Number(platform.storageGet(highScoreKey(mode)))
-        legacy = Number.isSafeInteger(value) && value >= 0 ? value : 0
-        this.leaderboard.importLegacy(mode, legacy)
-      } catch {}
-      this.modeScores[mode] = Math.max(legacy, this.leaderboard.snapshot(mode).entries[0]?.score ?? 0)
-    }
-    this.storedHighScore = this.modeScores[DEFAULT_MODE] ?? 0
+    let legacy = 0
+    try {
+      const value = Number(platform.storageGet(highScoreKey(DEFAULT_MODE)))
+      legacy = Number.isSafeInteger(value) && value >= 0 ? value : 0
+      this.leaderboard.importLegacy(DEFAULT_MODE, legacy)
+      this.tutorialSeen = platform.storageGet(FORGE_TUTORIAL) === '1'
+    } catch {}
+    this.storedHighScore = Math.max(legacy, this.leaderboard.snapshot(DEFAULT_MODE).entries[0]?.score ?? 0)
     this.savedHighScore = this.storedHighScore
-    this.modeScores[DEFAULT_MODE] = this.storedHighScore
     this.world.highScore = this.storedHighScore
     this.resizeWorld()
   }
@@ -388,15 +481,23 @@ export class GameApp {
     if (this.running) return
     this.running = true
     this.bindInput()
+    this.startOpeningRun()
     this.lastFrameAt = this.platform.now()
     this.requestNextFrame()
+  }
+
+  private startOpeningRun(): void {
+    if (this.running && !this.portraitBlocked && !this.runTracked && this.world.state === 'title') {
+      this.startMode(this.challenge?.mode ?? 'forge')
+    }
   }
 
   runHandsFreeDemo(kind: 'play' | 'boss' | 'missile' | 'showcase' | boolean): void {
     this.leaderboardPanel.hide()
     this.runTracked = false
+    this.highScoreFlash = 0
     const mode: 'play' | 'boss' | 'missile' | 'showcase' = kind === true ? 'missile' : kind === false ? 'play' : kind
-    this.world.reset(mode === 'boss' || mode === 'play' || mode === 'showcase' ? 'expedition' : 'survival', 7)
+    this.world.reset(7)
     this.exhaust.reset()
     this.effects.clear()
     this.demoMode = mode
@@ -410,15 +511,12 @@ export class GameApp {
       this.world.expedition.boss.timer = 0.8
       this.world.player.x = 0
       this.world.player.y = -210
-      this.world.activateWeapon('lightning')
-      this.world.spawnWeaponPickup(-160, -140, 'wingman')
-      this.world.spawnWeaponPickup(160, -140, 'split')
     }
     if (mode === 'showcase' && this.world.expedition) {
-      // Arrange geometric Boss, all 6 weapon pickups, active wingmen, and jagged lightning for visual QA!
+      // An art display uses stationary pickups while the combat drop limit stays in the spawner.
       this.world.player.invulnerable = 1e9
       this.world.player.x = 0
-      this.world.player.y = -180
+      this.world.player.y = -25
       const boss = new BossFight('rift', COLORS.magenta, 1)
       boss.layout(this.world.width, this.world.height, this.unitsPerCssPixel)
       boss.x = 0
@@ -428,20 +526,20 @@ export class GameApp {
       this.world.expedition.boss = boss
       this.world.activateWeapon('wingman')
       this.world.lightningArcs.push({
-        points: [0, -155, -24, -60, 18, 35, -14, 125, 0, 210],
-        branches: [[18, 35, 58, 65, 86, 98], [-24, -60, -68, -22, -92, 12]],
-        color: WEAPON_PICKUP_ART.lightning,
+        points: [0, 0, -24, 45, 18, 95, -14, 150, 0, 210],
+        branches: [[18, 95, 58, 125, 86, 158], [-24, 45, -68, 78, -92, 109]],
+        primary: true,
         life: 99,
-        maxLife: 99,
-        width: 4.8
+        maxLife: 99
       })
       for (let i = 0; i < WEAPON_PICKUP_KINDS.length; i += 1) {
-        const col = i % 3
-        const row = Math.floor(i / 3)
-        const pickup = this.world.spawnWeaponPickup((col - 1) * 155, -15 - row * 95, WEAPON_PICKUP_KINDS[i])
-        pickup.vx = pickup.vy = pickup.spawnTimer = 0
+        const row = Math.floor(i / 4)
+        const columns = Math.min(4, WEAPON_PICKUP_KINDS.length - row * 4)
+        const col = i % 4
+        const pickup = this.world.createWeaponPickup(WEAPON_PICKUP_KINDS[i], (col - (columns - 1) * 0.5) * 144, -165 - row * 132)
+        this.world.weaponPickups.push(pickup)
       }
-      this.world.spawnGeoms(95, -240, 8)
+      this.world.spawnGeoms(180, 125, 8)
     }
   }
 
@@ -469,21 +567,34 @@ export class GameApp {
   }
 
   private bindInput(): void {
+    this.platform.onNeedPrivacyAuthorization?.(reply => {
+      this.privacyPrompt ??= new RankingPrivacyPrompt(this.platform)
+      this.privacyPrompt.request(reply)
+      this.requestNextFrame()
+    })
     this.platform.onTouch({
       start: (point) => this.onTouchStart(point),
       move: (point) => this.onTouchMove(point),
-      end: (id) => this.onTouchEnd(id)
+      end: (id, release) => {
+        this.privacyPrompt?.touchEnd(id, release && !this.portraitBlocked ? this.touchToWorld(release) : undefined)
+        this.onTouchEnd(id)
+      }
     })
     this.platform.onKey({
       down: (event) => this.onKeyDown(event.key.toLowerCase()),
-      up: (event) => this.keys.delete(event.key.toLowerCase())
+      up: (event) => { this.keys.delete(event.key.toLowerCase()); this.blockedKeys.delete(event.key.toLowerCase()) }
     })
     this.platform.onVisibility((visible) => {
       this.visible = visible
       if (!visible) {
+        this.privacyPrompt?.cancelTouch()
         this.suspendRun()
       } else {
         this.lastFrameAt = this.platform.now()
+        if (this.social.standingsShown && !this.privacyPrompt?.visible) {
+          const mode = this.leaderboardPanel.selectedMode
+          this.openStandings(mode, true)
+        }
         this.requestNextFrame()
       }
     })
@@ -500,20 +611,19 @@ export class GameApp {
   }
 
   private suspendRun(): void {
-    this.leaderboardAudioTail = 0
+    this.blockedKeys.clear()
+    this.fingers.clear()
     this.frameGeneration += 1
     this.frame = this.makeFrame()
     this.framePending = false
     this.keys.clear()
     this.touchControls.end(this.leftStick.id)
-    this.touchControls.end(this.rightStick.id)
     this.syncSticks()
     this.controls.start = false
     this.controls.pause = false
     if (this.world.state === 'playing') this.world.state = 'paused'
     this.synth.setPaused(true)
     this.persistHighScore(0, true)
-    if (this.runTracked) this.social.publishScore(this.world.mode, this.world.score, true)
   }
 
   private acceptLaunchOptions(options: LaunchOptions | null): void {
@@ -526,15 +636,17 @@ export class GameApp {
     this.hudClock = 0
   }
 
-  private openStandings(mode: GameMode): void {
+  private openStandings(mode: GameMode, refresh = false): void {
     if (!this.leaderboardPanel.showsFriendArea) return
-    this.social.showStandings(mode, this.challenge?.mode === mode ? this.challenge.score : 0)
+    const best = this.leaderboard.snapshot(mode).entries[0]
+    if (best) this.social.publishScore(mode, best.score)
+    this.social.showStandings(mode, this.challenge?.mode === mode ? this.challenge.score : 0, refresh)
   }
 
   private shareChallenge(): void {
     if (!this.platform.share) return
     this.platform.share({
-      title: `我在几何空战·${MODE_COPY[this.world.mode].name}拿下 ${Math.floor(this.world.score)} 分，来超越我！`,
+      title: `${GAME_NAME} · 我在「${MODE_COPY[this.world.mode].name}」拿了 ${Math.floor(this.world.score)} 分，来挑战我！`,
       query: `challenge=${this.world.mode}&score=${Math.max(1, Math.floor(this.world.score))}`
     })
   }
@@ -551,10 +663,28 @@ export class GameApp {
     this.metricsHeight = metrics.height
     this.devicePixelRatio = metrics.pixelRatio ?? 1
     this.applyCanvasResolution()
-    this.unitsPerCssPixel = DESIGN_WIDTH / metrics.width
-    const worldHeight = Math.max(360, DESIGN_WIDTH * metrics.height / metrics.width)
-    this.touchControls.resize(DESIGN_WIDTH, worldHeight, this.unitsPerCssPixel)
-    this.world.resize(DESIGN_WIDTH, worldHeight, this.unitsPerCssPixel)
+    const blocked = metrics.width > metrics.height
+    if (blocked !== this.portraitBlocked) {
+      this.portraitBlocked = blocked
+      if (blocked) {
+        this.suspendRun()
+        this.social.hideStandings()
+      }
+      this.lastFrameAt = this.platform.now()
+      this.requestNextFrame()
+    }
+    if (blocked) {
+      this.portraitFrame.camera.halfWidth = Math.max(360, metrics.width * 0.5)
+      this.portraitFrame.camera.halfHeight = this.portraitFrame.camera.halfWidth * metrics.height / metrics.width
+      return
+    }
+    const unitsPerCssPixel = DESIGN_WIDTH / metrics.width
+    const worldHeight = unitsPerCssPixel * metrics.height
+    this.touchControls.resize(DESIGN_WIDTH, worldHeight, unitsPerCssPixel)
+    if (worldHeight !== this.world.height || unitsPerCssPixel !== this.unitsPerCssPixel) {
+      this.world.resize(DESIGN_WIDTH, worldHeight, unitsPerCssPixel)
+    }
+    this.unitsPerCssPixel = unitsPerCssPixel
     this.safeLeft = metrics.safeLeft * this.unitsPerCssPixel
     this.safeRight = metrics.safeRight * this.unitsPerCssPixel
     this.safeTop = metrics.safeTop * this.unitsPerCssPixel
@@ -562,25 +692,24 @@ export class GameApp {
     this.safeAreaHeightWorld = Math.max(0, (metrics.height - metrics.safeTop - metrics.safeBottom) * this.unitsPerCssPixel)
     this.menuBottomWorld = metrics.menuBottom * this.unitsPerCssPixel
     this.gridLayout = gridBounds(this.world.width, this.world.height, GRID_SPACING)
-    this.bombButton.x = DESIGN_WIDTH * 0.5 - this.safeRight - (BOMB_ART.radius + 22) * this.unitsPerCssPixel
-    this.bombButton.y = -worldHeight * 0.5 + Math.max(metrics.safeBottom * this.unitsPerCssPixel, 18 * this.unitsPerCssPixel) + (BOMB_ART.radius + 14) * this.unitsPerCssPixel
     const cards = this.modeCardRects()
     const lowestCard = cards.reduce((minY, card) => Math.min(minY, card.y - card.height * 0.5), 0)
-    const cardGap = worldHeight < 600 ? 12 : 16
     const subOffset = (RANKING_BUTTON_WIDTH + RANKING_BUTTON_GAP) * 0.5
-    const subY = lowestCard - cardGap - RANKING_BUTTON_HEIGHT * 0.5
+    const subY = lowestCard - 16 - RANKING_BUTTON_HEIGHT * 0.5
     this.rankingButton.x = -subOffset
     this.rankingButton.y = subY
     this.rankBookButton.x = subOffset
     this.rankBookButton.y = subY
     this.exhaust.reset()
     this.syncSticks()
+    this.hudClock = 0
     if (this.leaderboardPanel.visible) {
       this.layoutLeaderboard()
       if (this.leaderboardPanel.showsFriendArea && !this.social.standingsShown) {
         this.openStandings(this.leaderboardPanel.selectedMode)
       }
     }
+    this.startOpeningRun()
   }
 
   private touchToWorld(point: TouchPoint): TouchPoint {
@@ -592,7 +721,12 @@ export class GameApp {
   }
 
   private onTouchStart(point: TouchPoint): void {
-    if (this.interstitialPending || !this.contextReady || this.sink.available === false) return
+    if (this.privacyPrompt?.visible) {
+      if (!this.portraitBlocked && this.visible && this.contextReady && this.sink.available !== false) this.privacyPrompt.touchStart(this.touchToWorld(point))
+      return
+    }
+    if (this.portraitBlocked || this.interstitialPending || !this.contextReady || this.sink.available === false) return
+    this.fingers.add(point.id)
     this.synth.unlock()
     const worldPoint = this.touchToWorld(point)
     if (this.leaderboardPanel.visible) {
@@ -618,39 +752,34 @@ export class GameApp {
     }
     if (this.world.expedition?.choosing) {
       if (this.world.state === 'paused') this.world.state = 'playing'
-      else if (this.world.state === 'playing' && Math.abs(worldPoint.y + 48) <= 54) {
+      else if (this.world.build && this.world.state === 'playing') {
+        if (this.fingers.size === 1) {
+          const index = refitCards(this.world.build).findIndex(card => Math.abs(worldPoint.x) <= card.width / 2 && Math.abs(worldPoint.y - card.y) <= card.height / 2)
+          this.pickForgeUpgrade(index)
+        }
+      } else if (this.world.state === 'playing' && Math.abs(worldPoint.y + 48) <= 54) {
         if (Math.abs(worldPoint.x + 154) <= 138) this.world.chooseUpgrade(0)
         if (Math.abs(worldPoint.x - 154) <= 138) this.world.chooseUpgrade(1)
       }
       this.hudClock = 0
       return
     }
-    if (this.world.state === 'playing' && this.isBombTap(worldPoint)) {
-      this.world.useBomb()
-      return
-    }
+    if (this.world.awaitingPilot && this.fingers.size > 1) return
     if (this.world.state === 'paused') this.world.state = 'playing'
     this.controls.start = true
     this.touchControls.start(worldPoint)
     this.syncSticks()
   }
 
-  private isBombTap(point: TouchPoint): boolean {
-    if ((this.leftStick.active && this.leftStick.id === point.id) || (this.rightStick.active && this.rightStick.id === point.id)) return false
-    if (this.world.bombs <= 0 || !this.world.player.alive) return false
-    const held = Number(this.leftStick.active) + Number(this.rightStick.active)
-    const fingers = this.touchControls.singleHanded ? 1 : 2
-    if (held >= fingers) return true
-    return Math.hypot(point.x - this.bombButton.x, point.y - this.bombButton.y) <= BOMB_ART.radius * this.touchControls.unitsPerPixel
-  }
-
   private onTouchMove(point: TouchPoint): void {
-    if (this.leaderboardPanel.visible) return
+    if (this.privacyPrompt?.visible) return
+    if (this.portraitBlocked || this.leaderboardPanel.visible) return
     this.touchControls.move(this.touchToWorld(point))
     this.syncSticks()
   }
 
   private onTouchEnd(id: number): void {
+    this.fingers.delete(id)
     this.touchControls.end(id)
     this.syncSticks()
   }
@@ -658,14 +787,15 @@ export class GameApp {
   private syncSticks(): void {
     const vectors = this.touchControls.vectors()
     this.controls.move = vectors.move
-    this.controls.aim = vectors.aim
     this.controls.engaged = vectors.engaged
-    this.controls.independentAim = !this.touchControls.singleHanded
   }
 
   private onKeyDown(key: string): void {
-    if (this.interstitialPending) return
+    if (this.privacyPrompt?.visible) return
+    if (this.portraitBlocked || this.interstitialPending) return
+    if (this.blockedKeys.has(key)) return
     const held = this.keys.has(key)
+    if (!held) this.synth.unlock()
     this.keys.add(key)
     if (this.leaderboardPanel.visible) {
       if (held) return
@@ -674,54 +804,37 @@ export class GameApp {
       return
     }
     if (!held && (this.world.state === 'title' || this.world.state === 'gameover')) {
-      if (isGameMode(MODE_KEYS[key])) {
-        this.synth.unlock()
-        this.startMode(MODE_KEYS[key])
+      if (key === '1' || key === '2') {
+        this.startMode(key === '1' ? 'forge' : 'expedition')
         return
       }
       if (key === 'l' || key === 'r') {
-        this.synth.unlock()
         this.showRanking()
         return
       }
       if (key === 'm') {
-        this.synth.unlock()
         this.showRankCollection()
         return
       }
     }
-    if (!held && this.world.expedition?.choosing && (key === '1' || key === '2')) {
-      this.world.chooseUpgrade(Number(key) - 1)
+    if (!held && this.world.expedition?.choosing && (key === '1' || key === '2' || (key === '3' && this.world.build?.frame))) {
+      if (this.world.build) this.pickForgeUpgrade(Number(key) - 1)
+      else this.world.chooseUpgrade(Number(key) - 1)
       this.hudClock = 0
       return
     }
     if (key === 'enter') {
-      this.synth.unlock()
-      if (this.world.state === 'title' || this.world.state === 'gameover') this.startMode(this.world.mode)
+      if (this.world.state === 'title' || this.world.state === 'gameover') this.startMode(this.world.state === 'title' ? 'forge' : this.world.mode)
       else this.controls.start = true
     }
-    if (!held && BOMB_KEYS.includes(key)) this.world.useBomb()
     if (!held && (key === 'p' || key === 'escape')) this.controls.pause = true
   }
 
   private modeCardRects(): readonly ModeCardRect[] {
-    if (this.world.height < 600) {
-      const y = -74 + this.compactMenuOffset()
-      return VISIBLE_MODES.map((mode, i) => ({
-        mode,
-        x: (i - (VISIBLE_MODES.length - 1) * 0.5) * (COMPACT_CARD_WIDTH + 16),
-        y,
-        width: COMPACT_CARD_WIDTH,
-        height: COMPACT_CARD_HEIGHT
-      }))
-    }
-    return VISIBLE_MODES.map((mode, i) => ({
-      mode,
-      x: 0,
-      y: -186 - i * (MODE_CARD_HEIGHT + 16),
-      width: MODE_CARD_WIDTH,
-      height: MODE_CARD_HEIGHT
-    }))
+    return [
+      { mode: 'forge', x: -156, y: -186, width: MODE_CARD_WIDTH, height: MODE_CARD_HEIGHT },
+      { mode: DEFAULT_MODE, x: 156, y: -186, width: MODE_CARD_WIDTH, height: MODE_CARD_HEIGHT }
+    ]
   }
 
   private modeCardAt(x: number, y: number): GameMode | null {
@@ -731,37 +844,49 @@ export class GameApp {
     return null
   }
 
-  private compactMenuOffset(): number {
-    return Math.max(0, this.world.height - this.safeAreaBottomWorld - 14)
+  private pickForgeUpgrade(index: number): void {
+    if (!this.world.chooseUpgrade(index)) return
+    this.refitTimer = 0.35
+    this.refitSystem = index
+    for (const key of this.keys) this.blockedKeys.add(key)
+    this.keys.clear()
+    this.touchControls.end(this.leftStick.id)
+    this.syncSticks()
+    if (!this.tutorialSeen) {
+      this.tutorialSeen = true
+      try { this.platform.storageSet(FORGE_TUTORIAL, '1') } catch {}
+    }
+    this.hudClock = 0
   }
 
-  private startMode(mode: GameMode): void {
+  private startMode(mode: GameMode = this.world.mode): void {
     this.persistHighScore(0, true)
-    this.modeScores[this.world.mode] = this.storedHighScore
-    const record = this.modeScores[mode] ?? 0
-    this.modeScores[mode] = record
-    this.storedHighScore = this.savedHighScore = record
+    if (mode !== this.world.mode) {
+      let saved = 0
+      try { saved = Number(this.platform.storageGet(highScoreKey(mode))) } catch {}
+      this.storedHighScore = Math.max(Number.isSafeInteger(saved) ? saved : 0, this.leaderboard.snapshot(mode).entries[0]?.score ?? 0)
+      this.savedHighScore = this.storedHighScore
+    }
+    this.scoreToBeat = this.storedHighScore > 0 ? this.storedHighScore : null
+    this.highScoreFlash = 0
     this.highScoreClock = 0
     this.highScoreWriteFailed = false
-    this.world.reset(mode)
+    this.refitTimer = 0
+    this.world.reset(undefined, mode, !this.tutorialSeen)
     this.leaderboard.beginRun(mode)
     this.social.beginRun(mode)
-    this.social.publishScore(mode, record, true)
     this.challengePassed = false
     this.runTracked = true
     this.interstitialAttempted = false
-    this.revivesUsed = 0
     this.leaderboardPanel.hide()
-    this.leaderboardAudioTail = this.leaderboardInputDelay = 0
+    this.leaderboardInputDelay = 0
     this.synth.setPaused(false)
-    this.chargeDisplay = 0
-    this.world.highScore = record
+    this.world.highScore = this.storedHighScore
     this.demoMode = null
-    this.slowMotion = this.shakeIntensity = this.flashIntensity = this.chromaIntensity = this.borderPulse = 0
+    this.shakeIntensity = this.flashIntensity = this.chromaIntensity = this.borderPulse = 0
     this.effects.clear()
     this.exhaust.reset()
     this.touchControls.end(this.leftStick.id)
-    this.touchControls.end(this.rightStick.id)
     this.syncSticks()
     this.controls.start = false
     this.controls.pause = false
@@ -773,10 +898,11 @@ export class GameApp {
   private showResults(): void {
     if (!this.runTracked || this.demoMode) return
     const rankAward = this.rankCollection.recordRun(this.world.score, this.platform.now())
-    this.leaderboardPanel.show(this.leaderboard.record(this.world.score), this.world.mode, {
+    const snapshot = this.leaderboard.record(this.world.score)
+    this.leaderboardPanel.show(snapshot, this.world.mode, {
       message: this.resultMessage(),
-      revive: this.canRevive(),
-      share: Boolean(this.platform.share),
+      airframe: this.world.build?.frame ? this.world.build : undefined,
+      share: this.world.score > 0 && Boolean(this.platform.share),
       rankAward,
       rankCollection: this.rankCollection.snapshot()
     })
@@ -785,89 +911,56 @@ export class GameApp {
     this.leaderboardInputDelay = 0.3
     this.keys.clear()
     this.touchControls.end(this.leftStick.id)
-    this.touchControls.end(this.rightStick.id)
     this.syncSticks()
     this.controls.start = this.controls.pause = false
     this.hudClock = 0
     this.layoutLeaderboard()
     this.persistHighScore(0, true)
-    this.social.publishScore(this.world.mode, this.world.score, true)
-    this.openStandings(this.world.mode)
-    if (!this.canRevive()) void this.showSettlementAd()
+    if (this.leaderboardPanel.showsFriendArea) this.openStandings(this.world.mode, true)
+    else if (snapshot.entries[0]) this.social.publishScore(this.world.mode, snapshot.entries[0].score)
+    void this.showSettlementAd()
   }
 
   private resultMessage(): string {
-    if (this.world.expedition?.cleared === 3) return '远征凯旋\nEXPEDITION CLEAR'
-    if (this.world.expedition) return '远征结束\n首领击破 ' + this.world.expedition.cleared + ' / 3'
-    return DEATH_COPY.final.join('\n')
+    const build = this.world.build
+    if (build) {
+      const success = this.world.expedition?.cleared === 3
+      const title = success ? EXPEDITION_RESULT.cleared : EXPEDITION_RESULT.ended
+      if (!build.frame) return title
+      const hull = FRAME_NAMES[build.frame]
+      if (build.mod) {
+        const stat = build.guardCapacity ? `抵挡 ${build.blocks} 次` : `追射 ${build.echoVolleys} 次`
+        return `${title}\n${hull} · ${FLIGHT_MODS[build.mod].name} · ${stat}`
+      }
+      const stat = build.blocks || (build.armor && !build.fire) ? `抵挡 ${build.blocks} 次` : `击破 ${build.partKills} 个部件`
+      return `${title}\n${hull} · 火控 ${build.fire} / 装甲 ${build.armor} · ${stat}`
+    }
+    const cleared = this.world.expedition?.cleared ?? 0
+    return cleared === 3 ? `${EXPEDITION_RESULT.cleared}\n已击破全部首领` : `${EXPEDITION_RESULT.ended}\n首领击破 ${cleared}/3`
   }
 
   private showRanking(mode: GameMode = this.world.mode): void {
-    this.leaderboardPanel.browse(this.leaderboard.snapshot(mode), mode, this.rankCollection.snapshot())
+    const snapshot = this.leaderboard.snapshot(mode)
+    this.leaderboardPanel.browse(snapshot, mode, this.rankCollection.snapshot())
     this.keys.clear()
     this.touchControls.end(this.leftStick.id)
-    this.touchControls.end(this.rightStick.id)
     this.syncSticks()
     this.hudClock = 0
     this.layoutLeaderboard()
-    this.openStandings(mode)
+    this.openStandings(mode, true)
   }
 
   private showRankCollection(mode: GameMode = this.world.mode): void {
     this.leaderboardPanel.browseRanks(this.rankCollection.snapshot(), this.leaderboard.snapshot(mode), mode)
     this.keys.clear()
     this.touchControls.end(this.leftStick.id)
-    this.touchControls.end(this.rightStick.id)
     this.syncSticks()
     this.hudClock = 0
     this.layoutLeaderboard()
   }
 
-  private canRevive(): boolean {
-    return !this.world.expedition && this.runTracked && !this.demoMode && this.revivesUsed < MAX_REVIVES_PER_RUN && Boolean(this.platform.showRewardedAd)
-  }
-
-  private async reviveWithAd(): Promise<void> {
-    if (this.adPending || !this.canRevive()) return
-    this.adPending = true
-    this.leaderboardAudioTail = 0
-    this.synth.setPaused(true)
-    try {
-      const result = await this.platform.showRewardedAd?.()
-      if (result?.ended && this.world.state === 'gameover' && this.leaderboardPanel.visible) this.reviveRun()
-    } catch (error) {
-      console.error('激励视频显示失败', error)
-    } finally {
-      this.adPending = false
-      this.leaderboardInputDelay = 0.3
-      this.keys.clear()
-      this.lastFrameAt = this.platform.now()
-    }
-  }
-
-  private reviveRun(): void {
-    const world = this.world
-    this.revivesUsed += 1
-    world.lives = Math.max(1, world.lives + 2)
-    world.bombs = Math.max(world.bombs, 1)
-    world.state = 'playing'
-    world.player.alive = true
-    world.player.invulnerable = 2.5
-    world.player.respawnTimer = 0
-    world.player.x = world.player.y = world.player.vx = world.player.vy = 0
-    this.leaderboardPanel.hide()
-    this.slowMotion = this.leaderboardAudioTail = 0
-    this.messageTimer = 0
-    this.labelOf('message').visible = false
-    this.synth.setPaused(false)
-    this.keys.clear()
-    this.lastFrameAt = this.platform.now()
-    this.hudClock = 0
-    this.showMessage('SHIP RESTORED', COLORS.green, 1.4)
-  }
-
   private async showSettlementAd(): Promise<void> {
-    if (this.interstitialAttempted || this.adPending || !this.platform.showInterstitialAd || !this.visible || !this.contextReady || this.sink.available === false) return
+    if (this.interstitialAttempted || !this.platform.showInterstitialAd || !this.visible || !this.contextReady || this.sink.available === false) return
     this.interstitialAttempted = true
     if (this.platform.showRewardedAd) {
       this.finishedRuns += 1
@@ -876,12 +969,11 @@ export class GameApp {
       this.lastInterstitialAt = now
     }
     this.interstitialPending = true
-    this.leaderboardAudioTail = 0
     this.synth.setPaused(true)
     try {
       await this.platform.showInterstitialAd()
     } catch (error) {
-      console.error('插屏广告显示失败', error)
+      console.error('Could not show interstitial ad', error)
     } finally {
       this.interstitialPending = false
       this.leaderboardInputDelay = 0.3
@@ -891,10 +983,11 @@ export class GameApp {
   }
 
   private handleLeaderboardAction(action: PanelAction): void {
-    if (this.adPending || this.interstitialPending || this.leaderboardInputDelay > 0) return
+    if (this.interstitialPending || this.leaderboardInputDelay > 0) return
     this.synth.unlock()
-    if (action === 'revive') {
-      void this.reviveWithAd()
+    if (action === 'refresh') {
+      const mode = this.leaderboardPanel.selectedMode
+      this.openStandings(mode, true)
       return
     }
     if (action === 'share') {
@@ -913,8 +1006,7 @@ export class GameApp {
       return
     }
     if (this.leaderboardPanel.isBrowsing) {
-      if (isGameMode(action)) this.showRanking(action)
-      else if (action === 'close') this.leaderboardPanel.hide()
+      if (action === 'close') this.leaderboardPanel.hide()
       return
     }
     if (action === 'menu') {
@@ -924,12 +1016,18 @@ export class GameApp {
       this.hudClock = 0
       return
     }
-    this.startMode(isGameMode(action) ? action : this.world.mode)
+    if (action === 'retry') this.startMode()
   }
 
   private layoutLeaderboard(): void {
     this.leaderboardPanel.layout(this.world.width, this.world.height, this.safeLeft, this.safeRight,
       this.safeTop, this.world.height - this.safeAreaBottomWorld, this.menuBottomWorld)
+    if (this.leaderboardPanel.labels.length > this.syncedPanelLabels) {
+      for (let i = this.syncedPanelLabels; i < this.leaderboardPanel.labels.length; i += 1) {
+        this.labels.push(this.leaderboardPanel.labels[i])
+      }
+      this.syncedPanelLabels = this.leaderboardPanel.labels.length
+    }
     const { x, y, width, height } = this.leaderboardPanel.friendArea
     Object.assign(this.social.standings, { x, y, width, height })
     if (!this.leaderboardPanel.showsFriendArea) this.social.hideStandings()
@@ -939,8 +1037,6 @@ export class GameApp {
     const keys = this.keys
     const moveX = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'))
     const moveY = Number(keys.has('w') || keys.has('arrowup')) - Number(keys.has('s') || keys.has('arrowdown'))
-    const aimX = Number(keys.has('l')) - Number(keys.has('j'))
-    const aimY = Number(keys.has('i')) - Number(keys.has('k'))
     if (moveX || moveY) {
       const size = length(moveX, moveY)
       this.keyboardMove.x = moveX / size
@@ -950,16 +1046,7 @@ export class GameApp {
       this.keyboardMove.x = this.keyboardMove.y = 0
       this.controls.move = this.keyboardMove
     }
-    if (aimX || aimY) {
-      const size = length(aimX, aimY)
-      this.keyboardAim.x = aimX / size
-      this.keyboardAim.y = aimY / size
-      this.controls.aim = this.keyboardAim
-    } else if (!this.rightStick.active && !(this.touchControls.singleHanded && this.leftStick.active)) {
-      this.keyboardAim.x = this.keyboardAim.y = 0
-      this.controls.aim = this.keyboardAim
-    }
-    this.controls.engaged = this.leftStick.active || (this.touchControls.singleHanded && Boolean(moveX || moveY))
+    this.controls.engaged = this.leftStick.active || Boolean(moveX || moveY)
   }
 
   private requestNextFrame(): void {
@@ -995,15 +1082,29 @@ export class GameApp {
   }
 
   update(dt: number, activeDt = dt): void {
+    if (this.portraitBlocked) {
+      this.renderer.begin()
+      if (this.portraitNotice.dirty) this.platform.rasterizeLabel(this.portraitNotice)
+      this.sink.drawFrame(this.renderer, this.portraitNoticeLabels, this.portraitFrame)
+      return
+    }
+    if (this.privacyPrompt?.visible) {
+      if (this.visible && this.contextReady && this.sink.available !== false) {
+        this.privacyPrompt.draw(this.renderer)
+        const camera = { halfWidth: this.world.width / 2, halfHeight: this.world.height / 2, offsetX: 0, offsetY: 0 }
+        this.sink.drawFrame(this.renderer, this.privacyPrompt.labels, { camera, background: this.backgroundTheme.background })
+        this.privacyPrompt.didDraw()
+      }
+      return
+    }
     const started = this.platform.now()
     if (this.sink.available === false && this.world.state === 'playing') this.suspendRun()
     const frameMs = Math.min(50, dt * 1000)
     this.frameCost += (frameMs - this.frameCost) * 0.08
     this.frameDt = Math.min(dt, 0.034)
     this.evaluateQuality(dt)
-    this.time += dt
+    if (!this.world.inDeathPause) this.time += dt
     this.leaderboardInputDelay = Math.max(0, this.leaderboardInputDelay - dt)
-    this.leaderboardAudioTail = Math.max(0, this.leaderboardAudioTail - dt)
     this.updateKeyboard()
     if (this.demoMode) {
       this.demoElapsed += dt
@@ -1027,37 +1128,31 @@ export class GameApp {
       this.keyboardMove.x = Math.cos(this.demoElapsed * 0.72) * 0.65
       this.keyboardMove.y = Math.sin(this.demoElapsed * 0.94) * 0.72
       this.controls.move = this.keyboardMove
-      this.keyboardAim.x = Math.cos(this.demoElapsed * 1.1)
-      this.keyboardAim.y = Math.sin(this.demoElapsed * 1.1)
-      this.controls.aim = this.keyboardAim
       this.controls.engaged = true
       if (this.demoMode === 'missile') this.world.missileTimer = Number.POSITIVE_INFINITY
     }
-    this.slowMotion = Math.max(0, this.slowMotion - dt)
-    const timeScale = this.slowMotion > 0 ? 0.3 + 0.7 * (1 - this.slowMotion / DEATH_SLOW_SECONDS) : 1
-    const scaledDt = dt * timeScale
-    this.synth.setPaused((this.world.state === 'paused' || this.leaderboardPanel.visible) && this.leaderboardAudioTail === 0)
+    this.synth.setPaused(this.world.state === 'paused' || this.leaderboardPanel.visible)
     this.synth.update(this.time, this.world.state === 'playing')
-    this.world.update(scaledDt, this.controls, this.synth.beatSnapshot(), activeDt)
-    this.synth.setPaused((this.world.state === 'paused' || this.leaderboardPanel.visible) && this.leaderboardAudioTail === 0)
+    this.world.update(dt, this.controls, this.synth.beatSnapshot(), activeDt)
+    this.synth.setPaused(this.world.state === 'paused' || this.leaderboardPanel.visible)
     this.controls.start = false
     this.controls.pause = false
     if (!this.leaderboardPanel.visible && this.social.standingsShown) this.social.hideStandings()
     this.social.advance()
     const playing = this.world.state === 'playing'
-    this.social.setPlaying(playing)
+    this.social.setPlaying(playing && !this.world.expedition?.choosing)
     if (playing) {
       this.social.refreshTarget(this.world.score)
-      if (this.runTracked) this.social.publishScore(this.world.mode, this.world.score)
       if (!this.challengePassed && this.challenge?.mode === this.world.mode && this.runTracked && this.world.score >= this.challenge.score) {
         this.challengePassed = true
-        this.showMessage('CHALLENGE CLEARED', COLORS.hud, 1.6)
+        this.showMessage('挑战达成', COLORS.hud, 1.6)
         this.synth.tone(880, 0.3, 0.06, 'sine', 1.5)
       }
     }
+    this.updateHighScoreFlash(dt)
     this.processWorldEvents(this.world.consumeEvents())
     if (this.world.state === 'gameover' && !this.leaderboardPanel.visible && !this.demoMode) this.showResults()
-    this.updateVisualState(Math.min(scaledDt, 0.034))
+    if (!(this.world.build && this.world.expedition?.choosing)) this.updateVisualState(this.frameDt)
     this.updateFeedback(dt)
     this.updateInterface(dt)
     this.render()
@@ -1066,7 +1161,7 @@ export class GameApp {
   }
 
   private evaluateQuality(dt: number): void {
-    if (this.world.state !== 'playing' || this.leaderboardPanel.visible) {
+    if (this.world.state !== 'playing' || this.world.inDeathPause || this.leaderboardPanel.visible) {
       this.qualityHold = 0
       this.qualityDirection = 0
       return
@@ -1094,6 +1189,7 @@ export class GameApp {
   }
 
   private updateFeedback(dt: number): void {
+    this.refitTimer = Math.max(0, this.refitTimer - dt)
     this.shakeIntensity *= Math.exp(-13 * dt)
     if (this.shakeIntensity < 0.05) this.shakeIntensity = 0
     this.flashIntensity = Math.max(0, this.flashIntensity - dt * 2.5)
@@ -1166,7 +1262,7 @@ export class GameApp {
         this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 14, speed: 960, life: 0.72, strength: 64, color: COLORS.white, bandWidth: 13 })
         this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 6, speed: 660, life: 0.82, strength: 48, color: COLORS.orange, bandWidth: 11 })
         this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 440, 1050, rgb.r, rgb.g, rgb.b, 0.95)
-        this.effects.spawnPopup(event.x, event.y + 16, 'SUPERNOVA!', COLORS.gold, 1.35, 1.05)
+        this.effects.spawnPopup(event.x, event.y + 16, '超新星爆发！', COLORS.gold, 1.35, 1.05)
         this.showMessage(event.text, COLORS.gold, 1.35)
         this.addShake(20)
         this.cameraZoom = 0.965
@@ -1174,6 +1270,25 @@ export class GameApp {
         this.chromaIntensity = Math.max(this.chromaIntensity, 0.026)
         this.borderPulse = 1
         this.synth.supernova()
+      } else if (event.kind === 'build_refit') {
+        const { x, y, color } = event
+        const rgb = hexToRgb(color)
+        this.effects.spawnFirework({ x, y, color, secondaryColor: COLORS.white, count: 42 + event.amount * 10,
+          minSpeed: 110, maxSpeed: 510, duration: 0.64, width: 3.6, bounce: false })
+        this.effects.spawnFlare(x, y, 70 + event.amount * 10, color, 0.24, 1.2)
+        this.effects.spawnShockwave({ x, y, radius: 12, speed: 410, life: 0.6, strength: 42, color, bandWidth: 18 })
+        this.effects.spawnShockwave({ x, y, radius: 24, speed: 230, life: 0.42, strength: 18, color: COLORS.white, bandWidth: 8 })
+        this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, x, y, 230, 510, rgb.r, rgb.g, rgb.b, 0.75)
+        this.borderPulse = Math.max(this.borderPulse, 0.55)
+        this.addShake(5)
+        this.platform.vibrateSuperWeapon?.()
+        this.synth.tone(460 + event.amount * 90, 0.24, 0.06, 'triangle', 1.65)
+      } else if (event.kind === 'build_shot') {
+        const { x, y, color, angle } = event
+        this.effects.spawnFirework({ x, y, color, secondaryColor: COLORS.white, count: 6 + 3 * event.amount,
+          minSpeed: 90, maxSpeed: 340, duration: 0.24, width: 2.9, angle, spread: 0.72, bounce: false })
+        this.effects.spawnFlare(x, y, 26 + 8 * event.amount, color, 0.11, 0.95)
+        this.synth.tone(color === BUILD_GOLD ? 660 : 380, 0.12, 0.035, 'triangle', color === BUILD_GOLD ? 1.35 : 0.7)
       } else if (event.kind === 'pickup') {
         this.platform.vibrateSuperWeapon?.()
         const rgb = hexToRgb(event.color)
@@ -1188,20 +1303,29 @@ export class GameApp {
         this.addShake(7)
         this.synth.tone(720, 0.18, 0.05, 'triangle', 1.65)
       } else if (event.kind === 'lightning') {
-        const primary = event.amount <= 1
-        if (primary || this.qualityTier >= 1) {
+        const primaryHit = event.amount === 1
+        const scale = this.unitsPerCssPixel
+        if (event.amount <= 1 || this.qualityTier >= 1) {
           this.effects.spawnFirework({
-            x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.white,
+            x: event.x, y: event.y, color: event.color, secondaryColor: primaryHit ? LIGHTNING_ART.primary.edge : COLORS.white,
             count: Math.max(4, Math.floor(event.weight * (this.qualityTier === 2 ? 1 : 0.6))),
-            minSpeed: 110, maxSpeed: 390, duration: 0.22, width: 3.0, bounce: false
+            minSpeed: 110 * scale, maxSpeed: (primaryHit ? 295 : 160) * scale,
+            duration: primaryHit ? 0.24 : 0.16, width: (primaryHit ? 3.2 : 2.2) * scale,
+            angle: primaryHit ? event.angle : undefined, spread: 1.65, bounce: false
           })
-          this.effects.spawnFlare(event.x, event.y, primary ? 24 : 16, COLORS.cyan, 0.07, 0.85)
+          this.effects.spawnFlare(event.x, event.y, (primaryHit ? 34 : 12) * scale, event.color, primaryHit ? 0.12 : 0.07, 0.85)
         }
-        if (primary && this.qualityTier >= 1) {
-          const rgb = hexToRgb(event.color)
-          this.gridLattice.kick(this.gridLayout, GRID_SPACING, event.x, event.y, 95, 130, rgb.r, rgb.g, rgb.b, 0.42)
+        if (primaryHit) {
+          this.effects.spawnShockwave({
+            x: event.x, y: event.y, radius: 7 * scale, speed: 170 * scale, life: 0.18,
+            strength: 27, color: LIGHTNING_ART.primary.edge, bandWidth: 5 * scale
+          })
+          if (this.qualityTier >= 1) {
+            const rgb = hexToRgb(event.color)
+            this.gridLattice.kick(this.gridLayout, GRID_SPACING, event.x, event.y, 95, 130, rgb.r, rgb.g, rgb.b, 0.42)
+          }
         }
-        if (primary) this.synth.tone(1180, 0.048, 0.022, 'sawtooth', 0.42)
+        if (event.amount <= 1) this.synth.tone(1180, 0.048, 0.022, 'sawtooth', 0.42)
       } else if (event.kind === 'split') {
         const sparkCount = this.qualityTier === 2 ? 18 : this.qualityTier === 1 ? 10 : 6
         this.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.gold, count: sparkCount, minSpeed: 160, maxSpeed: 480, duration: 0.34, width: 3.2 })
@@ -1227,10 +1351,48 @@ export class GameApp {
         const rgb = hexToRgb(event.color)
         this.effects.spawnShockwave({ x: 0, y: 0, radius: 24, speed: 920, life: 0.65, strength: 44, color: event.color, bandWidth: 16 })
         this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, 0, 0, 360, 720, rgb.r, rgb.g, rgb.b, 0.85)
-        if (event.text) this.showMessage(event.text, event.color, 1.85)
+        const teachSkim = this.world.build?.frame && event.amount === 1
+        const warning = teachSkim ? event.text + '\n擦过首领弹可触发反击' : event.text
+        if (warning) this.showMessage(warning, event.color, teachSkim ? 2.65 : 1.85)
         this.addShake(9)
         this.borderPulse = 1
         this.synth.tone(520, 0.28, 0.06, 'sawtooth', 1.45)
+      } else if (event.kind === 'slip_counter') {
+        this.hudClock = 0
+        this.synth.tone(720, 0.13, 0.04, 'sine', 1.6)
+      } else if (event.kind === 'boss_defeat') {
+        const rgb = hexToRgb(event.color)
+        // Grand centerpiece chrysanthemum firework bloom on Boss defeat!
+        this.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.gold, count: 165, minSpeed: 180, maxSpeed: 980, duration: 1.55, width: 4.6 })
+        this.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.white, secondaryColor: COLORS.cyan, count: 95, minSpeed: 240, maxSpeed: 840, duration: 1.15, width: 3.6 })
+        this.effects.spawnShatter(event.x, event.y, 38, event.color, 12, 380)
+        this.effects.spawnFlare(event.x, event.y, 165, COLORS.white, 0.34, 1.75)
+        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 18, speed: 1120, life: 0.78, strength: 68, color: COLORS.white, bandWidth: 16 })
+        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 10, speed: 780, life: 0.9, strength: 52, color: event.color, bandWidth: 13 })
+        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 6, speed: 520, life: 1.0, strength: 38, color: COLORS.gold, bandWidth: 11 })
+        this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 520, 1200, rgb.r, rgb.g, rgb.b, 1.0)
+        this.effects.spawnPopup(event.x, event.y + 20, `+${event.amount}`, COLORS.gold, 1.45, 1.25)
+        this.showMessage(`★ ${event.text} ★`, COLORS.gold, 2.0)
+        this.addShake(22)
+        this.cameraZoom = 0.958
+        this.flashIntensity = Math.max(this.flashIntensity, 0.72)
+        this.chromaIntensity = Math.max(this.chromaIntensity, 0.028)
+        this.borderPulse = 1
+        this.synth.supernova()
+        this.synth.tone(523.25, 0.24, 0.06, 'triangle', 1.5)
+      } else if (event.kind === 'boss_firework') {
+        const rgb = hexToRgb(event.color)
+        const sparkBudget = this.qualityTier === 2 ? 96 : this.qualityTier === 1 ? 64 : 38
+        // Layered festive aerial chrysanthemum firework shell: outer colorful bloom + glittering white-gold heart.
+        this.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.gold, count: sparkBudget, minSpeed: 150, maxSpeed: 680, duration: 1.25, width: 4.2 })
+        this.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.white, secondaryColor: event.color, count: Math.floor(sparkBudget * 0.45), minSpeed: 70, maxSpeed: 340, duration: 0.95, width: 3.2 })
+        this.effects.spawnFlare(event.x, event.y, 92, COLORS.white, 0.22, 1.55)
+        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 8, speed: 560, life: 0.56, strength: 38, color: event.color, bandWidth: 10 })
+        this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 260, 520, rgb.r, rgb.g, rgb.b, 0.85)
+        this.borderPulse = Math.max(this.borderPulse, 0.55)
+        const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51]
+        const note = pentatonic[(Math.max(1, event.amount) - 1) % pentatonic.length]
+        this.synth.tone(note, 0.22, 0.055, 'triangle', 1.25)
       } else if (event.kind === 'boss_phase') {
         const rgb = hexToRgb(event.color)
         this.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.white, count: 120, minSpeed: 180, maxSpeed: 960, duration: 1.25, width: 4.2 })
@@ -1244,55 +1406,69 @@ export class GameApp {
         this.borderPulse = Math.max(this.borderPulse, 0.85)
         this.synth.supernova()
       } else if (event.kind === 'geom') {
-        this.effects.spawnFirework({ x: event.x, y: event.y, color: GEOM_ART.core, secondaryColor: COLORS.cyan, count: 5, minSpeed: 70, maxSpeed: 190, duration: 0.28, width: 3.0, bounce: false })
+        this.effects.spawnFirework({ x: event.x, y: event.y, color: event.color,
+          secondaryColor: COLORS.cyan, count: event.color === BUILD_GOLD ? 7 : 5, minSpeed: 70, maxSpeed: 190, duration: 0.28, width: 3.0, bounce: false })
         this.synth.geomPickup(event.amount)
       } else if (event.kind === 'milestone') {
         const rgb = hexToRgb(COLORS.hud)
         this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 16, speed: 540, life: 0.55, strength: 28, color: COLORS.hud, bandWidth: 20 })
-        this.effects.spawnPopup(event.x, event.y + 20, `X${event.amount}!`, COLORS.hud, 1.35, 1.05)
+        this.effects.spawnPopup(event.x, event.y + 20, `×${event.amount}!`, COLORS.hud, 1.35, 1.05)
         this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 260, 420, rgb.r, rgb.g, rgb.b, 0.65)
         this.showMessage(event.text, COLORS.hud, 1.05)
         this.synth.tone(880, 0.22, 0.055, 'triangle', 1.5)
+      } else if (event.kind === 'shield' && this.world.build && event.color === BUILD_TEAL) {
+        const restored = event.amount === 0
+        this.effects.spawnFirework({ x: event.x, y: event.y, color: BUILD_TEAL, secondaryColor: COLORS.white,
+          count: restored ? 12 : 26, minSpeed: 55, maxSpeed: 300, duration: 0.36, width: 2.9 })
+        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: this.world.player.radius,
+          speed: restored ? 120 : 265, life: 0.32, strength: restored ? 12 : 26, color: BUILD_TEAL, bandWidth: 10 })
+        this.effects.spawnFlare(event.x, event.y, restored ? 32 : 48, BUILD_TEAL, 0.15, 0.9)
+        this.showMessage(event.text, BUILD_TEAL, 0.75)
+        this.synth.tone(restored ? 580 : 450, 0.12, 0.035, 'triangle', restored ? 1.5 : 0.45)
       } else if (event.kind === 'shield') {
         const rgb = hexToRgb(event.color)
         this.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.white, count: 56, minSpeed: 160, maxSpeed: 540, duration: 0.65, width: 4.0 })
         this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 18, speed: 340, life: 0.4, strength: 30, color: event.color, bandWidth: 22 })
         this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 240, 520, rgb.r, rgb.g, rgb.b, 0.85)
-        this.showMessage('SHIELD BREAK', event.color, 0.8)
+        this.showMessage(event.text, event.color, 0.8)
         this.synth.tone(640, 0.15, 0.045, 'triangle', 0.16)
+      } else if (event.kind === 'hull_hit') {
+        this.hudClock = 0
+        this.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.red, secondaryColor: COLORS.orange,
+          count: 16 + 8 * event.amount, minSpeed: 95, maxSpeed: 330, duration: 0.38, width: 3.4 })
+        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: this.world.player.radius,
+          speed: 190, life: 0.28, strength: 18, color: COLORS.red, bandWidth: 11 })
+        this.borderPulse = Math.max(this.borderPulse, 0.45)
+        this.addShake(4)
+        this.synth.tone(210, 0.14, 0.045, 'triangle', 0.55)
+      } else if (event.kind === 'hull_repair') {
+        this.hudClock = 0
+        this.effects.spawnFlare(event.x, event.y, 36, COLORS.green, 0.17, 0.85)
+        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: this.world.player.radius,
+          speed: 110, life: 0.3, strength: 10, color: COLORS.green, bandWidth: 8 })
+        this.synth.tone(540, 0.14, 0.035, 'sine', 1.45)
       } else if (event.kind === 'death') {
+        this.hudClock = 0
         this.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.white, secondaryColor: COLORS.cyan, count: 180, minSpeed: 140, maxSpeed: 880, duration: 1.45, width: 4.8 })
         this.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.red, secondaryColor: COLORS.orange, count: 140, minSpeed: 120, maxSpeed: 720, duration: 1.25, width: 4.4 })
         this.effects.spawnFlare(event.x, event.y, 160, COLORS.white, 0.34, 1.65)
         this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 15, speed: 780, life: 0.9, strength: 58, color: COLORS.red, bandWidth: 32 })
         this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 8, speed: 460, life: 0.78, strength: 42, color: COLORS.white, bandWidth: 24 })
         this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 460, 1100, 255, 85, 77, 1.0)
-        this.addShake(24)
         this.flashIntensity = 1
         this.chromaIntensity = 0.036
         this.borderPulse = 1
-        this.slowMotion = DEATH_SLOW_SECONDS
-        this.showDeathMessage()
+        this.platform.vibrateShipDestroyed?.()
+        this.showMessage(DEATH_COPY.final.join('\n'), COLORS.red, 1.2)
         this.synth.tone(210, 0.42, 0.1, 'sawtooth', 0.08)
-        this.leaderboardAudioTail = 0
-      } else if (event.kind === 'reward' || event.kind === 'award' || event.kind === 'wave') {
-        this.showMessage(event.text, event.color, 1.1)
-        this.synth.tone(event.kind === 'reward' || event.kind === 'award' ? 760 : 430, 0.18, 0.05, 'sine', 1.7)
-      } else if (event.kind === 'bomb') {
-        this.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.cyan, secondaryColor: COLORS.magenta, count: 190, minSpeed: 280, maxSpeed: 1220, duration: 1.35, width: 4.8 })
-        this.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.white, secondaryColor: COLORS.yellow, count: 120, minSpeed: 320, maxSpeed: 1060, duration: 1.0, width: 3.8 })
-        this.effects.spawnFlare(event.x, event.y, 185, COLORS.white, 0.35, 1.8)
-        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 22, speed: 1550, life: 0.85, strength: 74, color: COLORS.white, bandWidth: 16 })
-        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 12, speed: 1080, life: 0.95, strength: 54, color: COLORS.cyan, bandWidth: 13 })
-        this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 6, speed: 700, life: 1.05, strength: 42, color: COLORS.magenta, bandWidth: 11 })
-        this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 640, 1380, 66, 239, 255, 1.0)
-        this.addShake(26)
-        this.cameraZoom = 0.955
-        this.flashIntensity = Math.max(this.flashIntensity, 0.78)
-        this.chromaIntensity = Math.max(this.chromaIntensity, 0.034)
-        this.borderPulse = 1
-        this.synth.tone(96, 0.7, 0.14, 'sawtooth', 0.35)
-        this.synth.explosion(100)
+      } else if (event.kind === 'wave') {
+        if (this.world.build && !this.world.build.frame && event.amount === 1) {
+          const steer = this.platform.touchFirst ? '自动开火 · 拖动下半屏移动' : '自动开火 · 拖动或按方向键移动'
+          this.showMessage(steer, event.color, 2.5)
+        } else {
+          this.showMessage(event.text, event.color, 1.1)
+        }
+        this.synth.tone(430, 0.18, 0.05, 'sine', 1.7)
       } else if (event.kind === 'deflect') {
         this.effects.spawnFirework({
           x: event.x, y: event.y, color: REPULSAR_SHIELD_ART.color, secondaryColor: COLORS.white,
@@ -1362,18 +1538,7 @@ export class GameApp {
     this.messageTimer = duration
   }
 
-  private showDeathMessage(): void {
-    const kind = this.world.lives > 0 ? 'respawn' : 'final'
-    this.showMessage(DEATH_COPY[kind].join('\n'), COLORS.red, 1.2)
-  }
-
   private updateVisualState(dt: number): void {
-    const targetCharge = clamp(this.world.supportCharge / SUPPORT_CHARGE_REQUIRED, 0, 1)
-    if (targetCharge < this.chargeDisplay || this.world.state === 'title') this.chargeDisplay = targetCharge
-    else if (this.world.state !== 'paused') {
-      this.chargeDisplay += (targetCharge - this.chargeDisplay) * (1 - Math.exp(-14 * dt))
-    }
-
     // Subtle ambient neon fireworks on the title screen so the warping grid is alive!
     if (this.world.state === 'title' && !this.leaderboardPanel.visible) {
       this.titleFireworkTimer -= dt
@@ -1397,8 +1562,19 @@ export class GameApp {
         this.gravitySources.push(enemy)
       }
     }
+    let singIdx = 0
     for (const hole of this.world.singularities) {
-      if (!hole.dead) this.gravitySources.push({ x: hole.x, y: hole.y, mass: 1.55 })
+      if (hole.dead) continue
+      let entry = this.singularityGravityScratch[singIdx]
+      if (!entry) {
+        entry = { x: hole.x, y: hole.y, mass: 1.55 }
+        this.singularityGravityScratch.push(entry)
+      } else {
+        entry.x = hole.x
+        entry.y = hole.y
+      }
+      singIdx += 1
+      this.gravitySources.push(entry)
     }
 
     this.effects.update(this.world.state === 'paused' ? 0 : dt, this.world.width * 0.5, this.world.height * 0.5, this.gravitySources)
@@ -1413,26 +1589,35 @@ export class GameApp {
       }
     }
     this.wasPlayerAlive = this.world.player.alive && this.world.state === 'playing'
-    this.exhaust.update(this.world.state === 'paused' ? 0 : dt, this.world.player, this.world.state === 'playing', this.qualityTier, this.unitsPerCssPixel, this.world.escapeBoostTimer > 0)
-    this.messageTimer -= dt
+    const exhaustDt = this.world.state === 'paused' || this.world.awaitingPilot ? 0 : dt
+    this.exhaust.update(exhaustDt, this.world.player, this.world.state === 'playing', this.qualityTier, this.unitsPerCssPixel, this.world.escapeBoostTimer > 0)
+    if (!this.world.inDeathPause) this.messageTimer -= dt
     if (this.messageTimer <= 0) this.labelOf('message').visible = false
   }
 
   private render(): void {
     const renderer = this.renderer
+    const deathPaused = this.world.inDeathPause
     renderer.begin()
-    this.renderGrid(renderer)
-    this.renderEntities(renderer)
-    this.renderEffects(renderer)
+    const inHangar = Boolean(this.world.build && this.world.expedition?.choosing && this.world.state === 'playing')
+    if (!inHangar) {
+      this.renderGrid(renderer)
+      this.renderEntities(renderer)
+      this.renderEffects(renderer)
+    }
     const titleGlow = this.world.state === 'title' && !this.leaderboardPanel.visible ? titleGlowPulse(this.time) : 0
     this.labelOf('title').glow = titleGlow
     if (titleGlow > 0) this.renderTitleHalo(renderer, titleGlow)
     renderer.setBlendMode('alpha')
-    this.renderCharge(renderer)
     this.renderWeaponGauge(renderer)
+    this.renderHullGauge(renderer)
+    this.renderSalvageGauge(renderer)
     this.renderControls(renderer)
     this.renderModeCards(renderer)
-    if (this.world.expedition?.choosing && this.world.state === 'playing') {
+    this.renderHighScoreFlash(renderer)
+    if (inHangar) {
+      this.renderForgeCards(renderer)
+    } else if (this.world.expedition?.choosing && this.world.state === 'playing') {
       renderer.setColor(COLORS.background, 168)
       renderer.rectFill(-this.world.width / 2, -this.world.height / 2, this.world.width, this.world.height)
       for (const x of [-154, 154]) {
@@ -1443,20 +1628,26 @@ export class GameApp {
         renderer.rectStroke(x - 138, -102, 276, 108)
       }
     }
-    if (this.flashIntensity > 0.01) {
+    if (!inHangar && this.flashIntensity > 0.01) {
       const width = this.world.width
       const height = this.world.height
       renderer.setColor(COLORS.white, Math.floor(this.flashIntensity * 86))
       renderer.rectFill(-width * 0.5, -height * 0.5, width, height)
     }
+    if (deathPaused) {
+      const { width, height } = this.world
+      renderer.setColor(COLORS.background, 174)
+      renderer.rectFill(-width * 0.5, -height * 0.5, width, height)
+    }
+    this.labelOf('message').y = deathPaused ? 0 : LAYOUT.messageY
     this.leaderboardPanel.render(renderer)
     for (const label of this.labels) {
       if (label.visible && label.dirty) this.platform.rasterizeLabel(label)
     }
-    const shake = this.leaderboardPanel.visible ? 0 : this.shakeIntensity
+    const shake = this.leaderboardPanel.visible || deathPaused || inHangar ? 0 : this.shakeIntensity
     const jitterX = shake > 0 ? (Math.random() - 0.5) * shake : 0
     const jitterY = shake > 0 ? (Math.random() - 0.5) * shake : 0
-    const zoom = this.world.state === 'playing' ? this.cameraZoom : 1
+    const zoom = this.world.state === 'playing' && !deathPaused && !inHangar ? this.cameraZoom : 1
     const halfW = this.world.width * 0.5 / zoom
     const halfH = this.world.height * 0.5 / zoom
     this.frameOptions.camera.halfWidth = halfW
@@ -1467,32 +1658,44 @@ export class GameApp {
     this.frameOptions.bloomIntensity =
       this.qualityTier === 2 ? (this.world.state === 'gameover' ? 0.35 : 1.1 + chainBoost) :
       this.qualityTier === 1 ? (this.world.state === 'gameover' ? 0.25 : 0.72) : 0
+    if (this.demoMode === 'showcase') this.frameOptions.bloomIntensity *= 0.45
     this.frameOptions.bloomWide = this.qualityTier === 2
     this.frameOptions.bloomChroma = this.qualityTier === 2 ? this.chromaIntensity : 0
     this.frameOptions.trailDecay = this.world.state === 'paused' ? 0.92 : 0.75
-    this.frameOptions.trailStrength = this.world.state === 'gameover' ? 0.15 : 0.46
+    this.frameOptions.trailStrength = this.demoMode === 'showcase' || this.world.state === 'gameover' ? 0.15 : 0.46
+
+    if (this.world.build && !inHangar) {
+      this.frameOptions.bloomIntensity *= 0.78
+      this.frameOptions.trailStrength *= 0.75
+    }
+    if (inHangar) {
+      this.frameOptions.bloomIntensity = this.frameOptions.trailStrength = this.frameOptions.trailDecay = 0
+    }
 
     // Populate up to 4 live screen-space UV distortion lenses (shockwaves + black holes).
     let lensCount = 0
-    const activeLenses: DistortionLens[] = []
-    for (let i = this.effects.shockwaves.length - 1; i >= 0 && lensCount < 3; i -= 1) {
-      const wave = this.effects.shockwaves[i]
-      if (wave.strength < 40) continue
-      const lens = this.distortionLenses[lensCount++]
-      lens.uvX = (wave.x + jitterX) / (halfW * 2) + 0.5
-      lens.uvY = (wave.y + jitterY) / (halfH * 2) + 0.5
-      lens.radiusUv = wave.radius / (halfH * 2)
-      lens.strength = (wave.life / wave.maxLife) * Math.min(0.032, wave.strength * 0.00048)
-      activeLenses.push(lens)
-    }
-    for (const well of this.gravitySources) {
-      if (lensCount >= 4) break
-      const lens = this.distortionLenses[lensCount++]
-      lens.uvX = (well.x + jitterX) / (halfW * 2) + 0.5
-      lens.uvY = (well.y + jitterY) / (halfH * 2) + 0.5
-      lens.radiusUv = (55 * well.mass) / (halfH * 2)
-      lens.strength = -Math.min(0.028, 0.014 * well.mass)
-      activeLenses.push(lens)
+    const activeLenses = this.activeLenses
+    activeLenses.length = 0
+    if (!inHangar && !this.leaderboardPanel.visible) {
+      for (let i = this.effects.shockwaves.length - 1; i >= 0 && lensCount < 3; i -= 1) {
+        const wave = this.effects.shockwaves[i]
+        if (wave.strength < 40) continue
+        const lens = this.distortionLenses[lensCount++]
+        lens.uvX = (wave.x + jitterX) / (halfW * 2) + 0.5
+        lens.uvY = (wave.y + jitterY) / (halfH * 2) + 0.5
+        lens.radiusUv = wave.radius / (halfH * 2)
+        lens.strength = (wave.life / wave.maxLife) * Math.min(0.032, wave.strength * 0.00048)
+        activeLenses.push(lens)
+      }
+      for (const well of this.gravitySources) {
+        if (lensCount >= 4) break
+        const lens = this.distortionLenses[lensCount++]
+        lens.uvX = (well.x + jitterX) / (halfW * 2) + 0.5
+        lens.uvY = (well.y + jitterY) / (halfH * 2) + 0.5
+        lens.radiusUv = (55 * well.mass) / (halfH * 2)
+        lens.strength = -Math.min(0.028, 0.014 * well.mass)
+        activeLenses.push(lens)
+      }
     }
     this.frameOptions.lenses = activeLenses
     this.frameOptions.overlays = this.social.overlays()
@@ -1521,22 +1724,7 @@ export class GameApp {
 
     // 2. Additive cosmic parallax starfield, heated grid energy waves, and neon arena border.
     renderer.setBlendMode('additive')
-    const px = this.world.player.x
-    const py = this.world.player.y
-    for (const star of this.stars) {
-      const twinkle = 0.45 + 0.55 * Math.sin(this.time * (1.8 + star.depth) + star.phase)
-      const alpha = Math.floor((38 + star.depth * 62) * twinkle)
-      let sx = star.x * width - px * star.depth * 0.045
-      let sy = star.y * height - py * star.depth * 0.045
-      const hw = width * 0.5
-      const hh = height * 0.5
-      if (sx < -hw) sx += width
-      else if (sx > hw) sx -= width
-      if (sy < -hh) sy += height
-      else if (sy > hh) sy -= height
-      renderer.setColor(this.backgroundTheme.stars, alpha)
-      renderer.glowOrb(sx, sy, star.size * 2.2, star.depth > 0.7 ? 0.3 : 0, 0.85)
-    }
+    renderer.emitStars(this.stars, width, height, this.world.player.x, this.world.player.y, this.time, this.themeStarsPacked)
 
     // Draw only heated/warped grid lines additively so ripples literally glow & bloom!
     this.drawGridLattice(renderer, true)
@@ -1565,7 +1753,10 @@ export class GameApp {
   private prepareWarpedGrid(spacing: number): void {
     const layout = this.gridLayout
     this.gridWells.length = 0
-    for (const enemy of this.world.enemies) {
+    const enemies = this.world.enemies
+    const enemyCount = enemies.length
+    for (let i = 0; i < enemyCount; i += 1) {
+      const enemy = enemies[i]
       if (enemy.dead) continue
       const grace = enemy.spawnGrace > 0 ? enemy.spawnGrace : 0.45
       const materializing = clamp(enemy.spawnTimer / grace, 0, 1)
@@ -1583,7 +1774,8 @@ export class GameApp {
     if (player.alive && this.world.state !== 'title') this.gridWells.push(player.x, player.y, 240, 1.0)
     const boss = this.world.expedition?.boss
     if (boss && boss.health > 0) {
-      this.gridWells.push(boss.x, boss.y, 320, boss.enraged ? 4.4 : 3.4)
+      const bossMass = boss.kind === 'vortex' ? (boss.enraged ? 5.6 : 4.6) : (boss.enraged ? 4.4 : 3.4)
+      this.gridWells.push(boss.x, boss.y, boss.kind === 'vortex' ? 380 : 320, bossMass)
       for (const part of boss.parts) {
         if (!part.dead) this.gridWells.push(part.x, part.y, 170, 1.1)
       }
@@ -1600,9 +1792,13 @@ export class GameApp {
       this.activeGridRipples.push(waves[index])
     }
 
-    const dt = this.world.state === 'paused' ? 0 : this.frameDt
+    const dt = this.world.state === 'paused' || this.world.inDeathPause ? 0 : this.frameDt
     this.gridWellField.build(layout, spacing, this.gridWells)
-    this.gridLattice.advance(layout, spacing, dt, this.gridTarget)
+    this.gridLattice.advanceWithField(
+      layout, spacing, dt,
+      this.gridWellField, this.activeGridRipples,
+      GRID_WELL_CONTRACTION, GRID_WELL_DEPTH, GRID_WARP_CLAMP
+    )
     if (dt === 0) return
 
     // Active black holes & friendly singularities continuously tug & heat the grid rim.
@@ -1675,121 +1871,121 @@ export class GameApp {
 
   private drawGridLattice(renderer: VectorRenderer, heatedPass: boolean): void {
     const layout = this.gridLayout
-    const points = this.gridLattice.points
-    const heat = this.gridLattice.heat
-    const heatR = this.gridLattice.heatR
-    const heatG = this.gridLattice.heatG
-    const heatB = this.gridLattice.heatB
-    const baseR = this.themeGridRgb.r
-    const baseG = this.themeGridRgb.g
-    const baseB = this.themeGridRgb.b
-    const rows = layout.rowCount
-    const cols = layout.columnCount
-
+    const lattice = this.gridLattice
+    if (lattice.posX.length === 0) return
     if (!heatedPass) {
-      renderer.setWidth(1.2)
-      renderer.setRgb(baseR, baseG, baseB, GRID_LINES.main.alpha)
-    }
-
-    const emitSegment = (idxA: number, idxB: number): void => {
-      const h = heat[idxA] > heat[idxB] ? heat[idxA] : heat[idxB]
-      const a = points[idxA]
-      const b = points[idxB]
-      if (!heatedPass) {
-        if (h < 0.22) renderer.segment(a.x, a.y, b.x, b.y)
-        return
-      }
-      if (h < 0.08) return
-      const hr = (heatR[idxA] + heatR[idxB]) * 0.5
-      const hg = (heatG[idxA] + heatG[idxB]) * 0.5
-      const hb = (heatB[idxA] + heatB[idxB]) * 0.5
-      const hasColor = hr + hg + hb > 12
-      const targetR = hasColor ? hr : this.themeEdgeRgb.r
-      const targetG = hasColor ? hg : this.themeEdgeRgb.g
-      const targetB = hasColor ? hb : this.themeEdgeRgb.b
-      const blend = Math.min(1, h * 1.05)
-      renderer.setWidth(1.9 + blend * 2.3)
-      renderer.setRgb(
-        baseR + (targetR - baseR) * blend,
-        baseG + (targetG - baseG) * blend,
-        baseB + (targetB - baseB) * blend,
-        Math.floor(42 + blend * 126)
+      renderer.emitGridBase(
+        lattice.posX, lattice.posY, lattice.offsetX, lattice.offsetY, lattice.heat,
+        layout.columnCount, layout.rowCount,
+        lattice.hasDisplacement, lattice.hasHeat,
+        0.6, this.themeGridPacked, GRID_LINES.main.alpha
       )
-      renderer.neonSegment(a.x, a.y, b.x, b.y, 0.12 + blend * 0.28)
+      return
     }
-
-    for (let c = 0; c < cols; c += 1) {
-      const base = c * rows
-      for (let r = 0; r < rows - 1; r += 1) emitSegment(base + r, base + r + 1)
-    }
-    for (let r = 0; r < rows; r += 1) {
-      for (let c = 0; c < cols - 1; c += 1) emitSegment(c * rows + r, (c + 1) * rows + r)
-    }
+    if (!lattice.hasHeat) return
+    renderer.emitGridHeated(
+      lattice.posX, lattice.posY, lattice.heat, lattice.heatR, lattice.heatG, lattice.heatB,
+      layout.columnCount, layout.rowCount,
+      this.themeGridRgb.r, this.themeGridRgb.g, this.themeGridRgb.b,
+      this.themeEdgeRgb.r, this.themeEdgeRgb.g, this.themeEdgeRgb.b
+    )
   }
 
   private drawFineGrid(renderer: VectorRenderer): void {
     const layout = this.gridLayout
-    const points = this.gridLattice.points
-    renderer.setWidth(0.85)
-    renderer.setRgb(this.themeGridRgb.r, this.themeGridRgb.g, this.themeGridRgb.b, GRID_LINES.fine.alpha)
-    for (let column = 0; column < layout.columnCount - 1; column += 1) {
-      for (let row = 0; row < layout.rowCount - 1; row += 1) {
-        const index = column * layout.rowCount + row
-        const a = points[index]
-        const b = points[index + 1]
-        const c = points[index + layout.rowCount]
-        const d = points[index + layout.rowCount + 1]
-        renderer.segment((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (c.x + d.x) * 0.5, (c.y + d.y) * 0.5)
-        renderer.segment((a.x + c.x) * 0.5, (a.y + c.y) * 0.5, (b.x + d.x) * 0.5, (b.y + d.y) * 0.5)
-      }
-    }
+    const lattice = this.gridLattice
+    if (lattice.posX.length === 0) return
+    renderer.emitGridFine(
+      lattice.posX, lattice.posY,
+      layout.columnCount, layout.rowCount,
+      lattice.hasDisplacement,
+      0.425, this.themeGridPacked, GRID_LINES.fine.alpha
+    )
   }
+
+  private readonly drawSpecialBullet = (bullet: Bullet): void => this.drawBullet(this.renderer, bullet)
 
   private renderEffects(renderer: VectorRenderer): void {
     renderer.setBlendMode('additive')
     this.renderExhaust(renderer)
     this.effects.render(renderer, this.time, this.qualityTier)
-    for (const bullet of this.world.bullets) this.drawBullet(renderer, bullet)
+    renderer.emitStandardBullets(
+      this.world.bullets,
+      PROJECTILE_ART.bulletTail,
+      PROJECTILE_ART.coreWidth * 1.35,
+      PACKED_BULLET_GLOW,
+      PACKED_CYAN,
+      250,
+      0.88,
+      this.drawSpecialBullet
+    )
     this.drawLightningArcs(renderer)
   }
 
   private renderExhaust(renderer: VectorRenderer): void {
     const exhaust = this.exhaust
+    const sparks = exhaust.sparks
     for (let index = 0; index < exhaust.count; index += 1) {
-      const spark = exhaust.sparks[index]
+      const spark = sparks[index]
       const life = spark.life / spark.duration
       const tail = 0.032 + life * 0.024
-      const color = life > 0.74 ? EXHAUST_ART.hot : life > 0.35 ? EXHAUST_ART.gold : EXHAUST_ART.ember
-      renderer.setColor(color, Math.floor(life * 240))
+      const packed = life > 0.74 ? PACKED_EXHAUST_HOT : life > 0.35 ? PACKED_EXHAUST_GOLD : PACKED_EXHAUST_EMBER
+      renderer.setPackedColor(packed, (life * 240) | 0)
       renderer.spark(spark.x, spark.y, spark.x - spark.vx * tail, spark.y - spark.vy * tail, spark.width * (2.2 + life * 2.2), 0.72)
     }
     if (exhaust.strength > 0) {
       const jet = (16 + Math.sin(this.time * 54) * 3) * (1 + exhaust.boost * 1.15) * exhaust.strength * this.unitsPerCssPixel
-      renderer.setColor(EXHAUST_ART.gold, Math.floor(exhaust.strength * 240))
+      renderer.setPackedColor(PACKED_EXHAUST_GOLD, (exhaust.strength * 240) | 0)
       renderer.spark(
         exhaust.x, exhaust.y,
         exhaust.x - exhaust.directionX * jet, exhaust.y - exhaust.directionY * jet,
         (6.4 + exhaust.boost * 3.5) * this.unitsPerCssPixel, 0.92
       )
-      renderer.setColor(EXHAUST_ART.hot, Math.floor(exhaust.strength * 220))
+      renderer.setPackedColor(PACKED_EXHAUST_HOT, (exhaust.strength * 220) | 0)
       renderer.glowOrb(exhaust.x, exhaust.y, (8 + exhaust.boost * 5) * this.unitsPerCssPixel, 0.35, 0.95)
     }
   }
 
   private drawBullet(renderer: VectorRenderer, bullet: Bullet): void {
+    if (bullet.kind === 'aux' || bullet.kind === 'pulse' || bullet.kind === 'echo') {
+      const aux = bullet.kind === 'aux'
+      const dx = Math.cos(bullet.angle), dy = Math.sin(bullet.angle)
+      const heavy = aux && this.world.build?.fire === 3
+      const tail = aux ? (heavy ? 9 : 12) : 26
+      renderer.setColor(bullet.kind === 'pulse' ? BUILD_TEAL : BUILD_GOLD, 231)
+      renderer.spark(bullet.x, bullet.y, bullet.x - dx * tail, bullet.y - dy * tail, heavy ? 5.2 : aux ? 3.5 : 5, 0.84)
+      return
+    }
     if (bullet.kind === 'missile') {
       this.drawMissile(renderer, bullet)
+      return
+    }
+    if (bullet.kind === 'bullet') {
+      // Fast path for standard player/ally shots: derive unit direction from velocity when available, zero Map.get!
+      let fx: number
+      let fy: number
+      const speedSq = bullet.vx * bullet.vx + bullet.vy * bullet.vy
+      if (speedSq > 1) {
+        const inv = 1 / Math.sqrt(speedSq)
+        fx = bullet.vx * inv
+        fy = bullet.vy * inv
+      } else {
+        fx = Math.cos(bullet.angle)
+        fy = Math.sin(bullet.angle)
+      }
+      const tail = PROJECTILE_ART.bulletTail
+      renderer.setPackedColor(bullet.source === 'ally' ? PACKED_CYAN : PACKED_BULLET_GLOW, 250)
+      renderer.spark(bullet.x + fx * 3, bullet.y + fy * 3, bullet.x - fx * tail, bullet.y - fy * tail, PROJECTILE_ART.coreWidth * 1.35, 0.88)
       return
     }
     const forwardX = Math.cos(bullet.angle)
     const forwardY = Math.sin(bullet.angle)
     if (bullet.kind === 'cluster') {
-      // Heavy glowing magenta-gold geometric prism shell that splits at end-of-range!
       const r = bullet.radius * 1.45
       renderer.setColor(WEAPON_PICKUP_ART.split, 240)
       renderer.setWidth(2.8)
-      renderer.neonPolygon(regularPolygon(6), bullet.x, bullet.y, r, this.time * 7 + bullet.angle, 0.9)
-      renderer.setColor(COLORS.gold, 235)
+      renderer.neonPolygon(POLY_6, bullet.x, bullet.y, r, this.time * 7 + bullet.angle, 0.9)
+      renderer.setPackedColor(PACKED_GOLD, 235)
       renderer.glowOrb(bullet.x, bullet.y, r * 1.35, 0.45, 0.95)
       renderer.spark(bullet.x - forwardX * 4, bullet.y - forwardY * 4, bullet.x - forwardX * 22, bullet.y - forwardY * 22, 6.2, 0.85)
       return
@@ -1800,7 +1996,7 @@ export class GameApp {
       renderer.setColor(WEAPON_PICKUP_ART.split, 250)
       renderer.spark(bullet.x + forwardX * 4, bullet.y + forwardY * 4, tailX, tailY, 6.8, 0.94)
       if (this.qualityTier >= 1) {
-        renderer.setColor(COLORS.gold, 235)
+        renderer.setPackedColor(PACKED_GOLD, 235)
         renderer.glowOrb(bullet.x, bullet.y, 6.5, 0.3, 0.95)
       }
       return
@@ -1812,29 +2008,20 @@ export class GameApp {
       renderer.spark(bullet.x + forwardX * 5, bullet.y + forwardY * 5, tailX, tailY, 8.2, 0.94)
       if (this.qualityTier >= 2) {
         renderer.setWidth(2.4)
-        renderer.setColor(COLORS.white, 240)
-        renderer.neonPolygon(regularPolygon(4), bullet.x, bullet.y, 5.2, bullet.angle, 0.96)
+        renderer.setPackedColor(PACKED_WHITE, 240)
+        renderer.neonPolygon(POLY_4, bullet.x, bullet.y, 5.2, bullet.angle, 0.96)
       } else {
-        renderer.setColor(COLORS.white, 235)
+        renderer.setPackedColor(PACKED_WHITE, 235)
         renderer.glowOrb(bullet.x, bullet.y, 6.5, 0.25, 0.95)
       }
       return
     }
-    if (bullet.kind === 'overload') {
-      const tailX = bullet.x - forwardX * PROJECTILE_ART.overloadTail
-      const tailY = bullet.y - forwardY * PROJECTILE_ART.overloadTail
-      renderer.setColor(PROJECTILE_ART.overloadGlow, 248)
-      renderer.spark(bullet.x + forwardX * 4, bullet.y + forwardY * 4, tailX, tailY, 9.5, 0.92)
-      renderer.setColor(PROJECTILE_ART.overloadAccent, 210)
-      renderer.glowOrb(bullet.x, bullet.y, 11, 0.5, 0.85)
-      return
-    }
-    const tail = PROJECTILE_ART.bulletTail
-    const x2 = bullet.x - forwardX * tail
-    const y2 = bullet.y - forwardY * tail
-    const color = bullet.source === 'ally' ? COLORS.cyan : PROJECTILE_ART.bulletGlow
-    renderer.setColor(color, 250)
-    renderer.spark(bullet.x + forwardX * 3, bullet.y + forwardY * 3, x2, y2, PROJECTILE_ART.coreWidth * 1.35, 0.88)
+    const tailX = bullet.x - forwardX * PROJECTILE_ART.overloadTail
+    const tailY = bullet.y - forwardY * PROJECTILE_ART.overloadTail
+    renderer.setColor(PROJECTILE_ART.overloadGlow, 248)
+    renderer.spark(bullet.x + forwardX * 4, bullet.y + forwardY * 4, tailX, tailY, 9.5, 0.92)
+    renderer.setColor(PROJECTILE_ART.overloadAccent, 210)
+    renderer.glowOrb(bullet.x, bullet.y, 11, 0.5, 0.85)
   }
 
   private drawMissile(renderer: VectorRenderer, bullet: Bullet): void {
@@ -1895,6 +2082,10 @@ export class GameApp {
       renderer.setColor('#070214', 245)
       renderer.disc(hole.x, hole.y, hole.radius * 0.9, 24)
     }
+    for (const pickup of this.world.weaponPickups) {
+      if (pickup.dead) continue
+      this.drawWeaponPickupPlate(renderer, pickup)
+    }
 
     // 2. All luminous vector geometry in additive mode -> crisp hot cores + full dual-level bloom!
     renderer.setBlendMode('additive')
@@ -1917,10 +2108,27 @@ export class GameApp {
     for (const ally of this.world.allies) if (ally.life > 0) this.drawAlly(renderer, ally)
     this.drawSupport(renderer)
     if (this.world.player.alive) {
-      const flicker = this.world.player.invulnerable > 0 && Math.floor(this.time * 14) % 2 === 0
+      this.drawPlayerShields(renderer)
+      const flicker = !this.world.awaitingPilot && this.world.player.invulnerable > 0 && Math.floor(this.time * 14) % 2 === 0
       if (!flicker) this.drawPlayer(renderer)
-      if (this.world.aimTarget && this.touchControls.singleHanded) this.drawAimReticle(renderer, this.world.aimTarget)
+      if (this.world.aimTarget) this.drawAimReticle(renderer, this.world.aimTarget)
     }
+  }
+
+  private weaponPickupHoverY(pickup: WeaponPickup): number {
+    return pickup.y + Math.sin(this.time * 4.5 + pickup.age * 2.2) * 3.5 * this.unitsPerCssPixel
+  }
+
+  private drawWeaponPickupPlate(renderer: VectorRenderer, pickup: WeaponPickup): void {
+    const blink = pickup.life < 3 ? 0.35 + 0.65 * Math.abs(Math.sin(this.time * 18)) : 1
+    const fade = (pickup.spawnTimer > 0 ? 1 - pickup.spawnTimer / 0.3 : 1) * blink
+    const y = this.weaponPickupHoverY(pickup)
+    const r = pickup.radius * 1.12
+    // Solid circular collectible medallion plate so pickups never look like hollow wireframe enemies.
+    renderer.setColor(WEAPON_PICKUP_STYLE.plateFill, Math.floor(fade * 238))
+    renderer.disc(pickup.x, y, r, 16)
+    renderer.setColor(WEAPON_PICKUP_STYLE.plateTint, Math.floor(fade * 215))
+    renderer.disc(pickup.x, y, r * 0.82, 14)
   }
 
   private drawWeaponPickup(renderer: VectorRenderer, pickup: WeaponPickup): void {
@@ -1928,46 +2136,74 @@ export class GameApp {
     const blink = pickup.life < 3 ? 0.35 + 0.65 * Math.abs(Math.sin(this.time * 18)) : 1
     const fade = (pickup.spawnTimer > 0 ? 1 - pickup.spawnTimer / 0.3 : 1) * blink
     const color = WEAPON_PICKUP_ART[pickup.kind]
+    const x = pickup.x
+    const y = this.weaponPickupHoverY(pickup)
     const radius = pickup.radius
-    const pulse = 1 + Math.sin(this.time * 7 + pickup.age * 3) * 0.08
-    const alpha = Math.floor(fade * 245)
+    const pulse = 1 + Math.sin(this.time * 6.5 + pickup.age * 2.5) * 0.08
+    const alpha = Math.floor(fade * 250)
 
-    // Pulsing outer geometric halo + rotating hexagonal capsule
-    renderer.setColor(color, Math.floor(fade * 145))
-    renderer.shockRing(pickup.x, pickup.y, radius * 1.28 * pulse, 5.5 * scale, 0.72)
-    renderer.setWidth(2.8 * scale)
-    renderer.setColor(color, alpha)
-    renderer.neonPolygon(regularPolygon(6), pickup.x, pickup.y, radius, this.time * 1.2, 0.88)
-    renderer.setWidth(1.6 * scale)
-    renderer.setColor(COLORS.white, Math.floor(fade * 155))
-    renderer.neonPolygon(regularPolygon(3), pickup.x, pickup.y, radius * 0.76, -this.time * 1.6, 0.7)
+    // 1. Soft vertical golden loot-beacon pillar (immediately distinguishable from every enemy).
+    renderer.setColor(WEAPON_PICKUP_STYLE.beaconLight, Math.floor(fade * 115))
+    renderer.spark(x, y + radius * 0.55, x, y + radius * 2.55, radius * 0.72, 0.75)
 
-    // Distinct crisp geometric icon inside the pickup capsule
-    renderer.setColor(COLORS.white, alpha)
+    // 2. Warm pearl-gold circular collectible rim + weapon-tinted inner glow halo.
+    renderer.setColor(WEAPON_PICKUP_STYLE.frameGold, Math.floor(fade * 225))
+    renderer.shockRing(x, y, radius * 1.12, 4.6 * scale, 0.88)
+    renderer.setColor(color, Math.floor(fade * 165))
+    renderer.glowOrb(x, y, radius * 1.02, 0.25, 0.78)
+    renderer.setColor(color, Math.floor(fade * 220))
+    renderer.shockRing(x, y, radius * 0.84, 3.0 * scale, 0.8)
+
+    // 3. Four friendly square corner "[ ]" supply-drop brackets gently breathing around the badge.
+    const box = radius * 1.32 * pulse
+    const leg = radius * 0.42
     renderer.setWidth(2.4 * scale)
+    renderer.setColor(WEAPON_PICKUP_STYLE.bracketColor, Math.floor(fade * 235))
+    renderer.neonSegment(x - box, y + box, x - box + leg, y + box, 0.9)
+    renderer.neonSegment(x - box, y + box, x - box, y + box - leg, 0.9)
+    renderer.neonSegment(x + box, y + box, x + box - leg, y + box, 0.9)
+    renderer.neonSegment(x + box, y + box, x + box, y + box - leg, 0.9)
+    renderer.neonSegment(x - box, y - box, x - box + leg, y - box, 0.9)
+    renderer.neonSegment(x - box, y - box, x - box, y - box + leg, 0.9)
+    renderer.neonSegment(x + box, y - box, x + box - leg, y - box, 0.9)
+    renderer.neonSegment(x + box, y - box, x + box, y - box + leg, 0.9)
+
+    // 4. Floating golden UPGRADE caret "▲" above the medallion so players spot friendly upgrades instantly.
+    const caretY = y + radius * 1.56 + Math.sin(this.time * 8 + pickup.age) * 2.2 * scale
+    const caretW = 5.4 * scale
+    const caretH = 4.4 * scale
+    renderer.setWidth(2.2 * scale)
+    renderer.setColor(WEAPON_PICKUP_STYLE.frameGold, Math.floor(fade * 240))
+    renderer.neonSegment(x - caretW, caretY, x, caretY + caretH, 0.95)
+    renderer.neonSegment(x + caretW, caretY, x, caretY + caretH, 0.95)
+
+    // 5. Crisp bold pure-white weapon emblem inside the solid medallion.
+    renderer.setColor(COLORS.white, alpha)
+    renderer.setWidth(2.8 * scale)
     if (pickup.kind === 'wingman') {
-      // Twin flanking wingmen chevrons + center core
-      renderer.neonPolygon(regularPolygon(3), pickup.x - 6.5 * scale, pickup.y - 1 * scale, 4.4 * scale, Math.PI * 0.5, 0.92)
-      renderer.neonPolygon(regularPolygon(3), pickup.x + 6.5 * scale, pickup.y - 1 * scale, 4.4 * scale, Math.PI * 0.5, 0.92)
-      renderer.glowOrb(pickup.x, pickup.y + 3 * scale, 4 * scale, 0.25, 0.95)
+      renderer.neonPolygon(regularPolygon(3), x - 6.8 * scale, y - 1 * scale, 4.8 * scale, Math.PI * 0.5, 0.96)
+      renderer.neonPolygon(regularPolygon(3), x + 6.8 * scale, y - 1 * scale, 4.8 * scale, Math.PI * 0.5, 0.96)
+      renderer.glowOrb(x, y + 3.2 * scale, 4.4 * scale, 0.25, 0.98)
     } else if (pickup.kind === 'lightning') {
-      renderer.neonPolyline(this.rotateFlat(LIGHTNING_ICON_FLAT, pickup.x, pickup.y, 0, scale), false, 0.96)
+      renderer.neonPolyline(this.rotateFlat(LIGHTNING_ICON_FLAT, x, y, 0, 1.08 * scale), false, 0.98)
     } else if (pickup.kind === 'homing') {
-      renderer.neonPolyline(this.rotateFlat(MISSILE_HULL_FLAT, pickup.x, pickup.y, Math.PI * 0.5, 0.72 * scale), true, 0.92)
+      renderer.neonPolyline(this.rotateFlat(MISSILE_HULL_FLAT, x, y, Math.PI * 0.5, 0.78 * scale), true, 0.96)
     } else if (pickup.kind === 'split') {
       for (let i = 0; i < 6; i += 1) {
         const a = i * Math.PI / 3 + this.time * 1.4
         renderer.neonSegment(
-          pickup.x + Math.cos(a) * 3.5 * scale, pickup.y + Math.sin(a) * 3.5 * scale,
-          pickup.x + Math.cos(a) * 9.8 * scale, pickup.y + Math.sin(a) * 9.8 * scale,
-          0.95
+          x + Math.cos(a) * 3.6 * scale, y + Math.sin(a) * 3.6 * scale,
+          x + Math.cos(a) * 10.2 * scale, y + Math.sin(a) * 10.2 * scale,
+          0.96
         )
       }
-      renderer.glowOrb(pickup.x, pickup.y, 4.5 * scale, 0.4, 0.96)
+      renderer.glowOrb(x, y, 4.8 * scale, 0.4, 0.98)
     } else if (pickup.kind === 'ricochet') {
-      renderer.neonPolyline(this.rotateFlat(RICOCHET_ICON_FLAT, pickup.x, pickup.y, 0, scale), false, 0.95)
+      renderer.neonPolyline(this.rotateFlat(RICOCHET_ICON_FLAT, x, y, 0, 1.08 * scale), false, 0.98)
+    } else if (pickup.kind === 'shield') {
+      renderer.neonPolyline(this.rotateFlat(SHIELD_ICON_FLAT, x, y, 0, scale), true, 0.98)
     } else {
-      renderer.neonPolyline(this.rotateFlat(OVERLOAD_ICON_FLAT, pickup.x, pickup.y, 0, 0.85 * scale), false, 0.95)
+      renderer.neonPolyline(this.rotateFlat(OVERLOAD_ICON_FLAT, x, y, 0, 0.92 * scale), false, 0.98)
     }
   }
 
@@ -2006,39 +2242,44 @@ export class GameApp {
 
   private drawLightningArcs(renderer: VectorRenderer): void {
     const scale = this.unitsPerCssPixel
-    const highDetail = this.qualityTier >= 1
     for (const arc of this.world.lightningArcs) {
       const ratio = clamp(arc.life / arc.maxLife, 0, 1)
-      if (highDetail) {
-        renderer.setColor(arc.color, Math.floor(ratio * 225))
-        renderer.setWidth(arc.width * 1.9 * scale)
-        renderer.neonPolyline(arc.points, false, 0.62)
+      const art = arc.primary ? LIGHTNING_ART.primary : LIGHTNING_ART.chain
+      const fade = Math.min(1, ratio * 1.35)
+      const widthScale = (0.76 + ratio * 0.24) * scale
+      if (arc.primary && this.qualityTier >= 1) {
+        renderer.setColor(LIGHTNING_ART.halo, Math.floor(fade * 110))
+        renderer.setWidth(art.width * 1.8 * widthScale)
+        renderer.neonPolyline(arc.points, false, 0.08)
       }
-      renderer.setColor(COLORS.white, Math.floor(ratio * 255))
-      renderer.setWidth(arc.width * (highDetail ? 0.78 : 1.1) * scale)
-      renderer.neonPolyline(arc.points, false, 0.98)
-      renderer.setColor(COLORS.cyan, Math.floor(ratio * 210))
-      renderer.setWidth(arc.width * 0.55 * scale)
+      renderer.setColor(art.color, Math.floor(fade * 230))
+      renderer.setWidth(art.width * widthScale)
+      renderer.neonPolyline(arc.points, false, 0.22)
+      renderer.setColor(art.core, Math.floor(fade * fade * 248))
+      renderer.setWidth(art.coreWidth * widthScale)
+      renderer.neonPolyline(arc.points, false, 0.9)
+      renderer.setColor(art.edge, Math.floor(ratio * 170))
+      renderer.setWidth(art.width * 0.24 * scale)
       for (const branch of arc.branches) {
-        renderer.neonPolyline(branch, false, 0.9)
+        renderer.neonPolyline(branch, false, 0.5)
       }
-      if (highDetail && arc.points.length >= 2) {
-        const ex = arc.points[arc.points.length - 2]
-        const ey = arc.points[arc.points.length - 1]
-        renderer.setColor(COLORS.white, Math.floor(ratio * 240))
-        renderer.glowOrb(ex, ey, 18 * scale * ratio, 0.6, 0.98)
+      if (arc.primary && ratio > 0.5) {
+        const discharge = ratio * 2 - 1
+        renderer.setColor(art.edge, Math.floor(discharge * 240))
+        renderer.glowOrb(arc.points[0], arc.points[1], (10 + discharge * 8) * scale, discharge * 0.45, 0.98)
       }
     }
   }
 
   private renderWeaponGauge(renderer: VectorRenderer): void {
     const weapon = this.world.activeWeapon
-    if (!weapon || (this.world.state !== 'playing' && this.world.state !== 'paused') || this.world.expedition?.choosing) return
+    const label = this.labelOf('weapon')
+    if (!weapon || !label.visible) return
     const scale = this.unitsPerCssPixel
     const color = WEAPON_PICKUP_ART[weapon]
     const ratio = clamp(this.world.weaponTimer / Math.max(0.1, this.world.weaponMaxTimer), 0, 1)
-    const x = -this.world.width * 0.5 + this.safeLeft + 18 * scale
-    const y = this.world.height * 0.5 - Math.max(LAYOUT.hudMinimumTop, this.safeTop + LAYOUT.hudSafePadding, this.menuBottomWorld + LAYOUT.hudSafePadding) - LAYOUT.scoreHeight - 36 * scale
+    const x = label.x - label.config.width * 0.5
+    const y = label.y - 22
     const barW = 128 * scale
     const barH = 6 * scale
     renderer.setColor('#050e17', 225)
@@ -2069,16 +2310,82 @@ export class GameApp {
 
   private drawGeom(renderer: VectorRenderer, geom: Geom): void {
     const blink = geom.life < 2 ? 0.35 + Math.abs(Math.sin(geom.phase * 2.2)) * 0.65 : 1
-    const alpha = Math.floor(blink * 245)
-    renderer.setColor(GEOM_ART.glow, Math.floor(blink * 120))
+    const alpha = (blink * 245) | 0
+    const repairing = this.world.hullDamaged
+    const salvage = !repairing && this.world.build?.refitCost
+    renderer.setColor(repairing ? COLORS.green : salvage ? BUILD_GOLD : GEOM_ART.glow, (blink * 120) | 0)
     renderer.glowOrb(geom.x, geom.y, GEOM_ART.radius * 2.4, 0.35, 0.8)
     renderer.setWidth(GEOM_ART.coreWidth * 1.35)
-    renderer.setColor(GEOM_ART.core, alpha)
-    renderer.neonPolygon(regularPolygon(4), geom.x, geom.y, GEOM_ART.radius, geom.phase * 0.65, 0.88)
+    renderer.setColor(salvage ? COLORS.white : GEOM_ART.core, alpha)
+    renderer.neonSquare(geom.x, geom.y, GEOM_ART.radius, geom.phase * 0.65, 0.88)
+  }
+
+  private renderHullGauge(renderer: VectorRenderer): void {
+    const label = this.labelOf('hull')
+    if (!label.visible) return
+    const { hull, maxHull, repairFragments } = this.world
+    const gap = 4
+    const width = (166 + gap) / maxHull - gap
+    const x = label.x - label.config.width * 0.5
+    const y = label.y - 21
+    const filledColor = hull <= 2 ? COLORS.red : COLORS.green
+    for (let segment = 0; segment < maxHull; segment++) {
+      const left = x + segment * (width + gap)
+      renderer.setColor(segment < hull ? filledColor : '#253441', 245)
+      renderer.rectFill(left, y, width, 8)
+      if (segment === hull && repairFragments > 0 && hull > 0) {
+        renderer.setColor(COLORS.green, 146)
+        renderer.rectFill(left, y, width * repairFragments / HULL_REPAIR_COST, 8)
+      }
+    }
+  }
+
+  private renderSalvageGauge(renderer: VectorRenderer): void {
+    const label = this.labelOf('salvage')
+    const build = this.world.build
+    if (!label.visible || !build?.refitCost) return
+    const width = 146
+    const x = label.x + label.config.width * 0.5 - width
+    const y = label.y - 20
+    renderer.setColor('#554635', 235)
+    renderer.rectFill(x, y, width, 4)
+    if (build.salvage > 0) {
+      renderer.setColor(BUILD_GOLD, this.world.hullDamaged ? 110 : 245)
+      renderer.rectFill(x, y, width * Math.min(1, build.salvage / build.refitCost), 4)
+    }
   }
 
   private drawPlayer(renderer: VectorRenderer): void {
     const player = this.world.player
+    const build = this.world.build
+    if (build?.frame) {
+      renderer.setBlendMode('alpha')
+      const slide = this.world.awaitingPilot ? -8 * (this.refitTimer / 0.35) ** 2 : 0
+      this.flightArt.gunOffset = this.refitSystem === 0 ? slide : 0
+      this.flightArt.armorOffset = this.refitSystem === 1 ? slide : 0
+      this.flightArt.modOffset = this.refitSystem === 2 ? slide : 0
+      this.flightArt.guardReady = build.guardReady
+      this.flightArt.bank = build.slipBankTime > 0 ? build.slipSide * Math.sin(Math.PI * build.slipBankTime / SLIP_BANK_TIME) : 0
+      this.flightArt.podAway = Boolean(build.pod)
+      this.flightArt.muzzleFlash = build.muzzleFlash > 0
+      drawAirframe(renderer, player.x, player.y, player.angle, COMBAT_ART_SCALE,
+        build.frame, build.fire, build.armor, build.plates, this.flightArt, build.mod)
+      renderer.setBlendMode('additive')
+      const nearby = player.radius * 5
+      if (this.world.expedition?.boss?.bullets.some(b => !b.dead && (b.x - player.x) ** 2 + (b.y - player.y) ** 2 < nearby * nearby)) {
+        renderer.setColor('#e8fffb', 224)
+        renderer.setWidth(1.1 * this.unitsPerCssPixel)
+        renderer.ring(player.x, player.y, player.radius)
+      }
+      if (build.pod) {
+        const pod = build.pod
+        renderer.setColor(pod.away ? BUILD_GOLD : BUILD_TEAL, 245)
+        renderer.setWidth(1.7)
+        renderer.neonPolygon(POLY_4, pod.x, pod.y, 7.5, Math.atan2(player.y-pod.y, player.x-pod.x), 0.8)
+        renderer.disc(pod.x, pod.y, 2.2, 8)
+      }
+      return
+    }
     renderer.setColor(FIGHTER_GLOW_COLOR, 95)
     renderer.glowOrb(player.x, player.y, 28 * COMBAT_ART_SCALE, 0.2, 0.6)
     renderer.setColor(FIGHTER_HULL_COLOR, 255)
@@ -2292,27 +2599,18 @@ export class GameApp {
     }
   }
 
-  private renderCharge(renderer: VectorRenderer): void {
-    if ((this.world.state !== 'playing' && this.world.state !== 'paused') || this.world.expedition?.choosing) return
+  private drawPlayerShields(renderer: VectorRenderer): void {
+    const { player, pickupShieldHits } = this.world
+    if (pickupShieldHits === 0) return
     const scale = this.unitsPerCssPixel
-    const x = -this.world.width * 0.5 + this.safeLeft + 14 * scale
-    const height = Math.min(130 * scale, this.world.height * 0.3)
-    const bottom = -height * 0.5
-    const fraction = this.chargeDisplay
-    const ready = this.world.supportCharge >= SUPPORT_CHARGE_REQUIRED
-    const color = ready ? COLORS.cyan : GEOM_ART.core
-    renderer.setColor('#050e17', 235)
-    renderer.rectFill(x - 5 * scale, bottom - 5 * scale, 10 * scale, height + 10 * scale)
-    renderer.setColor(GEOM_ART.core, 95)
-    renderer.setWidth(0.9 * scale)
-    renderer.rectStroke(x - 5 * scale, bottom - 5 * scale, 10 * scale, height + 10 * scale)
-    renderer.setColor(GEOM_ART.core, 26)
-    renderer.rectFill(x - 2 * scale, bottom, 4 * scale, height)
-    if (fraction > 0) {
-      renderer.setColor(color, 225)
-      renderer.rectFill(x - 2 * scale, bottom, 4 * scale, height * fraction)
-      renderer.setColor(COLORS.white, ready ? 245 : 175)
-      renderer.rectFill(x - 2 * scale, bottom + height * fraction - Math.min(scale, height * fraction), 4 * scale, Math.min(scale, height * fraction))
+    const radius = SUPPORT_ART.shieldRadius * scale
+    renderer.setColor(WEAPON_PICKUP_ART.shield, 75)
+    renderer.shockRing(player.x, player.y, radius, 4 * scale, 0.7)
+    renderer.setColor(WEAPON_PICKUP_ART.shield, 235)
+    renderer.setWidth(2.6 * scale)
+    for (let index = 0; index < pickupShieldHits; index += 1) {
+      const start = this.time * 1.4 + index * Math.PI
+      renderer.neonArc(player.x, player.y, radius, start, start + Math.PI * 0.85, 0.94)
     }
   }
 
@@ -2335,128 +2633,131 @@ export class GameApp {
 
   private drawEnemy(renderer: VectorRenderer, enemy: Enemy, alpha: number): void {
     const flashing = enemy.hitFlash > 0.035
-    const baseColor = enemy.mutated ? MUTATED_ART.color : this.world.enemyColor(enemy.kind)
-    const colorHex = flashing ? COLORS.white : baseColor
+    const packedColor = flashing ? PACKED_WHITE : enemy.mutated ? PACKED_MUTATED : PACKED_ENEMY_COLORS[enemy.kind]
     const radius = ENEMY_ART_RADIUS[enemy.kind] * COMBAT_ART_SCALE * enemy.childScale * (enemy.kind === 'blackhole' ? enemy.mass : 1)
-    const alphaValue = Math.floor(alpha * 252)
+    const alphaValue = (alpha * 252) | 0
     const stroke = (STROKES.enemyMain + enemy.hitFlash * 8) * COMBAT_ART_SCALE
     const coreMix = flashing ? 0.98 : 0.82
     renderer.setWidth(stroke)
-    renderer.setColor(colorHex, alphaValue)
+    renderer.setPackedColor(packedColor, alphaValue)
 
     if (enemy.kind === 'wanderer') {
-      // Canonical GW Violet 4-Blade Pinwheel + glowing center hub!
+      // Canonical GW Violet 4-Blade Pinwheel (2 trig calls total instead of 32!).
+      let cx = Math.cos(enemy.angle)
+      let cy = Math.sin(enemy.angle)
+      const path = this.pathScratch
+      path.length = 8
       for (let arm = 0; arm < 4; arm += 1) {
-        const angle = enemy.angle + arm * Math.PI * 0.5
-        const sideAngle = angle - Math.PI * 0.5
-        const path = this.pathScratch
-        path.length = 0
-        path.push(
-          enemy.x + Math.cos(angle) * 2, enemy.y + Math.sin(angle) * 2,
-          enemy.x + Math.cos(angle) * radius * 0.45 + Math.cos(sideAngle) * radius * 0.36,
-          enemy.y + Math.sin(angle) * radius * 0.45 + Math.sin(sideAngle) * radius * 0.36,
-          enemy.x + Math.cos(angle) * radius * 1.04 + Math.cos(sideAngle) * radius * 0.12,
-          enemy.y + Math.sin(angle) * radius * 1.04 + Math.sin(sideAngle) * radius * 0.12,
-          enemy.x + Math.cos(angle) * radius * 0.58 - Math.cos(sideAngle) * radius * 0.22,
-          enemy.y + Math.sin(angle) * radius * 0.58 - Math.sin(sideAngle) * radius * 0.22
-        )
+        // sideAngle = angle - PI/2 -> (cy, -cx)
+        const sx = cy
+        const sy = -cx
+        path[0] = enemy.x + cx * 2
+        path[1] = enemy.y + cy * 2
+        path[2] = enemy.x + (cx * 0.45 + sx * 0.36) * radius
+        path[3] = enemy.y + (cy * 0.45 + sy * 0.36) * radius
+        path[4] = enemy.x + (cx * 1.04 + sx * 0.12) * radius
+        path[5] = enemy.y + (cy * 1.04 + sy * 0.12) * radius
+        path[6] = enemy.x + (cx * 0.58 - sx * 0.22) * radius
+        path[7] = enemy.y + (cy * 0.58 - sy * 0.22) * radius
         renderer.neonPolyline(path, false, coreMix)
+        const nextCx = -cy
+        cy = cx
+        cx = nextCx
       }
       renderer.glowOrb(enemy.x, enemy.y, radius * 0.42, 0.35, 0.95)
     } else if (enemy.kind === 'grunt') {
-      // Canonical GW Electric Cyan Diamond with breathing squish-stretch animation!
       const squish = Math.sin(this.time * 7.5 + enemy.phase) * 0.14
       const rx = radius * (1 + squish)
       const ry = radius * (1 - squish)
-      const outer = this.pathScratch
-      outer.length = 0
-      outer.push(enemy.x, enemy.y + ry, enemy.x + rx, enemy.y, enemy.x, enemy.y - ry, enemy.x - rx, enemy.y)
-      renderer.neonPolyline(outer, true, coreMix)
-      renderer.setColor(colorHex, Math.floor(alphaValue * 0.55))
+      renderer.neonDiamond(enemy.x, enemy.y, rx, ry, coreMix)
+      renderer.setPackedColor(packedColor, (alphaValue * 0.55) | 0)
       renderer.setWidth(stroke * 0.62)
-      outer.length = 0
-      outer.push(enemy.x, enemy.y + ry * 0.5, enemy.x + rx * 0.5, enemy.y, enemy.x, enemy.y - ry * 0.5, enemy.x - rx * 0.5, enemy.y)
-      renderer.neonPolyline(outer, true, 0.65)
+      renderer.neonDiamond(enemy.x, enemy.y, rx * 0.5, ry * 0.5, 0.65)
     } else if (enemy.kind === 'weaver') {
-      // Canonical GW Neon Green Square-in-Square Jewel!
       const rot = Math.PI * 0.25 + Math.sin(enemy.age * 2.4) * 0.14
-      renderer.neonPolygon(regularPolygon(4), enemy.x, enemy.y, radius, rot, coreMix)
+      renderer.neonSquare(enemy.x, enemy.y, radius, rot, coreMix)
       renderer.setWidth(stroke * 0.68)
-      renderer.neonPolygon(regularPolygon(4), enemy.x, enemy.y, radius * 0.58, rot + Math.PI * 0.25, 0.78)
+      renderer.neonSquare(enemy.x, enemy.y, radius * 0.58, rot + Math.PI * 0.25, 0.78)
       renderer.glowOrb(enemy.x, enemy.y, radius * 0.34, 0.3, 0.92)
     } else if (enemy.kind === 'spinner') {
-      // Canonical GW Hot Pink Square with full vertex-to-vertex X diagonals + hot node!
-      renderer.neonPolygon(regularPolygon(4), enemy.x, enemy.y, radius, enemy.angle, coreMix)
-      const diagonalX = Math.cos(enemy.angle)
-      const diagonalY = Math.sin(enemy.angle)
-      const crossX = -diagonalY
-      const crossY = diagonalX
+      renderer.neonSquare(enemy.x, enemy.y, radius, enemy.angle, coreMix)
+      const diagonalX = Math.cos(enemy.angle) * radius
+      const diagonalY = Math.sin(enemy.angle) * radius
       renderer.setWidth(stroke * 0.76)
-      renderer.neonSegment(enemy.x - diagonalX * radius, enemy.y - diagonalY * radius, enemy.x + diagonalX * radius, enemy.y + diagonalY * radius, 0.88)
-      renderer.neonSegment(enemy.x - crossX * radius, enemy.y - crossY * radius, enemy.x + crossX * radius, enemy.y + crossY * radius, 0.88)
+      renderer.neonSegment(enemy.x - diagonalX, enemy.y - diagonalY, enemy.x + diagonalX, enemy.y + diagonalY, 0.88)
+      renderer.neonSegment(enemy.x + diagonalY, enemy.y - diagonalX, enemy.x - diagonalY, enemy.y + diagonalX, 0.88)
       renderer.glowOrb(enemy.x, enemy.y, radius * 0.36, 0.35, 0.95)
     } else if (enemy.kind === 'snake') {
-      // Canonical GW Golden-Orange Undulating Snake + Electric Cyan Sharp Arrowhead!
-      for (let index = enemy.segments.length - 1; index >= 0; index -= 1) {
+      const segColor = PACKED_ENEMY_COLORS.snake
+      const segLen = enemy.segments.length
+      const segStroke = stroke * 0.82
+      renderer.setWidth(segStroke)
+      for (let index = segLen - 1; index >= 0; index -= 1) {
         const segment = enemy.segments[index]
-        const segmentRadius = snakeSegmentRadius(enemy.segments.length, index)
-        renderer.setColor(this.world.enemyColor(enemy.kind), Math.floor(alphaValue * (0.58 + (enemy.segments.length - index) / enemy.segments.length * 0.42)))
-        renderer.setWidth(stroke * 0.82)
-        renderer.neonPolygon(regularPolygon(4), segment.x, segment.y, segmentRadius, segment.angle + Math.PI * 0.25, 0.76)
+        const segmentRadius = snakeSegmentRadius(segLen, index)
+        renderer.setPackedColor(segColor, (alphaValue * (0.58 + (segLen - index) / segLen * 0.42)) | 0)
+        renderer.neonSquare(segment.x, segment.y, segmentRadius, segment.angle + Math.PI * 0.25, 0.76)
       }
       renderer.setWidth(stroke * 1.15)
-      renderer.setColor(flashing ? COLORS.white : COLORS.cyan, alphaValue)
-      renderer.neonPolygon(regularPolygon(3), enemy.x, enemy.y, radius, enemy.angle, 0.94)
+      renderer.setPackedColor(flashing ? PACKED_WHITE : PACKED_CYAN, alphaValue)
+      renderer.neonTriangle(enemy.x, enemy.y, radius, enemy.angle, 0.94)
     } else if (enemy.kind === 'rocket') {
-      // Canonical GW2 Waves Orange Swept-Fin Rocket Arrow + blazing exhaust streak!
       const fx = Math.cos(enemy.angle)
       const fy = Math.sin(enemy.angle)
       if (enemy.spawnTimer <= 0) {
         const jet = radius * (1.7 + Math.sin(this.time * 52 + enemy.phase) * 0.45)
-        renderer.setColor(COLORS.gold, alphaValue)
+        renderer.setPackedColor(PACKED_GOLD, alphaValue)
         renderer.spark(enemy.x - fx * radius * 0.65, enemy.y - fy * radius * 0.65, enemy.x - fx * (radius * 0.65 + jet), enemy.y - fy * (radius * 0.65 + jet), 7.5, 0.94)
       }
-      renderer.setColor(colorHex, alphaValue)
-      renderer.neonPolyline(this.rotateFlat(ROCKET_HULL_FLAT, enemy.x, enemy.y, enemy.angle, radius), true, coreMix)
-      renderer.setColor(COLORS.white, Math.floor(alphaValue * 0.9))
+      renderer.setPackedColor(packedColor, alphaValue)
+      renderer.neonPolygon(ROCKET_HULL_FLAT, enemy.x, enemy.y, radius, enemy.angle, coreMix)
+      renderer.setPackedColor(PACKED_WHITE, (alphaValue * 0.9) | 0)
       renderer.glowOrb(enemy.x + fx * radius * 0.7, enemy.y + fy * radius * 0.7, radius * 0.38, 0.35, 0.96)
     } else if (enemy.kind === 'mutator') {
-      // Canonical GW2/3 Electric Blue Crackling Jagged Star!
+      // Precomputed 10-gon unit table + angle-addition jitter recurrence (4 trig calls total instead of 30!).
       const points = this.pathScratch
-      points.length = 0
-      const spikes = 10
-      const jitterTick = Math.floor(this.time * 18)
-      for (let i = 0; i < spikes; i += 1) {
-        const a = enemy.angle + i * Math.PI * 2 / spikes
-        const isTip = i % 2 === 0
-        const jitter = Math.sin(i * 4.7 + jitterTick * 2.3 + enemy.phase) * 0.16
-        const rr = radius * ((isTip ? 1.16 : 0.52) + jitter)
-        points.push(enemy.x + Math.cos(a) * rr, enemy.y + Math.sin(a) * rr)
+      points.length = 20
+      const cosA = Math.cos(enemy.angle)
+      const sinA = Math.sin(enemy.angle)
+      const jitterTick = (this.time * 18) | 0
+      const jPhase = jitterTick * 2.3 + enemy.phase
+      let jSin = Math.sin(jPhase)
+      let jCos = Math.cos(jPhase)
+      for (let i = 0; i < 10; i += 1) {
+        const uc = MUTATOR_UNIT_COS[i]
+        const us = MUTATOR_UNIT_SIN[i]
+        const rx = uc * cosA - us * sinA
+        const ry = uc * sinA + us * cosA
+        const rr = radius * (((i & 1) === 0 ? 1.16 : 0.52) + jSin * 0.16)
+        points[i * 2] = enemy.x + rx * rr
+        points[i * 2 + 1] = enemy.y + ry * rr
+        const nextSin = jSin * MUTATOR_JITTER_COS_STEP + jCos * MUTATOR_JITTER_SIN_STEP
+        jCos = jCos * MUTATOR_JITTER_COS_STEP - jSin * MUTATOR_JITTER_SIN_STEP
+        jSin = nextSin
       }
       renderer.neonPolyline(points, true, coreMix)
-      renderer.setColor(COLORS.cyan, Math.floor(alphaValue * 0.85))
+      renderer.setPackedColor(PACKED_CYAN, (alphaValue * 0.85) | 0)
       renderer.glowOrb(enemy.x, enemy.y, radius * 0.55, 0.6, 0.96)
     } else if (enemy.kind === 'proton') {
       const spin = this.time * 12 + enemy.phase
-      renderer.setColor(flashing ? COLORS.white : colorHex, alphaValue)
+      renderer.setPackedColor(packedColor, alphaValue)
       renderer.glowOrb(enemy.x, enemy.y, radius * 1.75, 0.75, 0.94)
-      renderer.neonPolygon(regularPolygon(4), enemy.x, enemy.y, radius, spin, 0.9)
+      renderer.neonSquare(enemy.x, enemy.y, radius, spin, 0.9)
     } else if (enemy.kind === 'repulsar') {
-      // Canonical GW Crimson Repulsor + blazing Electric Cyan-White Curved FRONT SHIELD ARC!
-      renderer.neonPolyline(this.rotateFlat(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, enemy.angle, radius), true, coreMix)
+      renderer.neonPolygon(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, radius, enemy.angle, coreMix)
       renderer.setWidth(stroke * 0.68)
-      renderer.neonPolyline(this.rotateFlat(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, enemy.angle, radius * 0.56), true, 0.65)
-      // Unmistakable glowing frontal force shield!
+      renderer.neonPolygon(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, radius * 0.56, enemy.angle, 0.65)
       const shieldRadius = radius * 1.18
       const halfArc = REPULSAR_SHIELD_ART.arcHalfAngle
       renderer.setWidth(stroke * 1.25)
-      renderer.setColor(REPULSAR_SHIELD_ART.color, alphaValue)
+      renderer.setPackedColor(PACKED_REPULSAR_SHIELD, alphaValue)
       renderer.neonArc(enemy.x, enemy.y, shieldRadius, enemy.angle - halfArc, enemy.angle + halfArc, 0.95)
       renderer.setWidth(stroke * 0.65)
-      renderer.setColor(REPULSAR_SHIELD_ART.core, Math.floor(alphaValue * 0.85))
+      renderer.setPackedColor(PACKED_REPULSAR_CORE, (alphaValue * 0.85) | 0)
       renderer.neonArc(enemy.x, enemy.y, shieldRadius * 1.14, enemy.angle - halfArc * 0.78, enemy.angle + halfArc * 0.78, 0.9)
     } else {
-      // Geometry Wars 2 Gravity Well (Black Hole) with swelling danger glow!
+      const baseColor = enemy.mutated ? MUTATED_ART.color : this.world.enemyColor(enemy.kind)
+      const colorHex = flashing ? COLORS.white : baseColor
       const danger = clamp((enemy.mass - 1) / (BLACKHOLE_ERUPT_MASS - 1), 0, 1)
       const pulse = Math.sin(this.time * (enemy.awake ? 7 + danger * 10 : 3) + enemy.phase) * (2.5 + danger * 4)
       const ringColor = danger > 0.65 ? COLORS.gold : enemy.awake ? colorHex : '#b03055'
@@ -2503,38 +2804,11 @@ export class GameApp {
 
   private renderControls(renderer: VectorRenderer): void {
     if (this.world.expedition?.choosing) return
-    if (this.world.state !== 'playing') return
+    if (this.world.state !== 'playing' || this.world.inDeathPause) return
     const scale = this.touchControls.unitsPerPixel
     const defaultY = -this.world.height * 0.5 + TOUCH.defaultBottom * scale
-    const defaultX = this.world.width * 0.5 - TOUCH.defaultSide * scale
-    const heading = this.touchControls.singleHanded && this.world.hasFireHeading ? this.world.fireHeading : null
-    this.drawStick(renderer, this.leftStick, this.touchControls.singleHanded ? 0 : -defaultX, defaultY, COLORS.cyan, heading, scale)
-    if (!this.touchControls.singleHanded) this.drawStick(renderer, this.rightStick, defaultX, defaultY, COLORS.magenta, null, scale)
-    this.drawBombControl(renderer, scale)
-  }
-
-  private drawBombControl(renderer: VectorRenderer, scale: number): void {
-    const bombs = this.world.bombs
-    const x = this.bombButton.x
-    const y = this.bombButton.y
-    renderer.setColor(COLORS.background, 214)
-    renderer.disc(x, y, BOMB_ART.radius * scale, 24)
-    for (let index = 0; index < MAX_BOMBS; index += 1) {
-      const radius = (BOMB_ART.radius - index * BOMB_ART.ringGap) * scale
-      if (index < bombs) {
-        renderer.setColor(BOMB_ART.core, index === 0 ? 235 : 190)
-        renderer.setWidth((index === 0 ? 2.4 : 1.5) * scale)
-      } else {
-        renderer.setColor(BOMB_ART.spent, index === 0 ? 200 : 70)
-        renderer.setWidth((index === 0 ? 2 : 1) * scale)
-      }
-      renderer.ring(x, y, radius, 24)
-    }
-    const label = this.labelOf('bomb')
-    label.x = x
-    label.y = y
-    label.setText(bombs > 0 ? `炸弹 ${bombs}` : '炸弹 0')
-    label.setColor(bombs > 0 ? BOMB_ART.core : BOMB_ART.spent)
+    const heading = this.world.hasFireHeading ? this.world.fireHeading : null
+    this.drawStick(renderer, this.leftStick, 0, defaultY, COLORS.cyan, heading, scale)
   }
 
   private drawStick(renderer: VectorRenderer, stick: StickState, defaultX: number, defaultY: number, hex: string, heading: number | null, scale: number): void {
@@ -2561,6 +2835,33 @@ export class GameApp {
     renderer.disc(knobX, knobY, TOUCH.knobRadius * scale, 14)
     renderer.setColor(hex, stick.active ? 155 : 58)
     renderer.ring(knobX, knobY, TOUCH.knobRadius * scale, 14)
+  }
+
+  private renderForgeCards(r: VectorRenderer): void {
+    const b = this.world.build!
+    r.setColor('#081721', 255)
+    r.rectFill(-this.world.width/2, -this.world.height/2, this.world.width, this.world.height)
+    r.setWidth(1)
+    r.setColor('#294653', 98)
+    const halfH = this.world.height / 2
+    for (let offset = -288; offset <= 288; offset += 96) r.segment(offset, -halfH, offset, halfH)
+    for (let y = Math.floor(-halfH / 96) * 96; y < halfH; y += 96) r.segment(-360, y, 360, y)
+    for (const [i, card] of refitCards(b).entries()) {
+      const accent = refitColor(b, i)
+      const left = -card.width / 2, bottom = card.y - card.height / 2
+      r.setColor(accent === BUILD_GOLD ? '#202a2e' : '#132d32', 255)
+      r.rectFill(left, bottom, card.width, card.height)
+      r.setWidth(1.6)
+      r.setColor(accent, 142)
+      r.rectStroke(left, bottom, card.width, card.height)
+      r.setColor(accent, 245)
+      r.rectFill(left, bottom + 17, 4, card.height - 34)
+      r.setColor(accent, 52)
+      r.setWidth(1)
+      r.segment(left + 162, bottom + 23, left + 162, bottom + card.height - 23)
+      drawAirframe(r, left + 86, card.y - 7, Math.PI * 0.43, b.frame ? 2.15 : 2.85, b.frame ?? b.starters[i],
+        b.fire + Number(i === 0), b.armor + Number(i === 1), b.plates + Number(i === 1), undefined, i === 2 ? b.offeredMod() : b.mod)
+    }
   }
 
   private renderModeCards(renderer: VectorRenderer): void {
@@ -2599,11 +2900,25 @@ export class GameApp {
   private updateInterface(dt: number): void {
     this.hudClock -= dt
     const world = this.world
-    const compact = world.height < 600
-    const state = `${world.state}:${world.mode}:${this.leaderboardPanel.visible ? 1 : 0}:${this.leaderboardPanel.reviveOffered ? 1 : 0}:${this.touchControls.singleHanded ? 1 : 0}:${world.width}x${world.height}`
-    if (this.hudClock > 0 && state === this.hudState) return
+    const panelVisible = this.leaderboardPanel.visible
+    const choosingNow = Boolean(world.expedition?.choosing)
+    const awaitingNow = world.awaitingPilot
+    if (
+      this.hudClock > 0 &&
+      world.state === this.hudWorldState &&
+      panelVisible === this.hudPanelVisible &&
+      choosingNow === this.hudChoosing &&
+      awaitingNow === this.hudAwaitingPilot &&
+      world.width === this.hudWorldWidth &&
+      world.height === this.hudWorldHeight
+    ) return
     this.hudClock = HUD_REFRESH_INTERVAL
-    this.hudState = state
+    this.hudWorldState = world.state
+    this.hudPanelVisible = panelVisible
+    this.hudChoosing = choosingNow
+    this.hudAwaitingPilot = awaitingNow
+    this.hudWorldWidth = world.width
+    this.hudWorldHeight = world.height
 
     const hud = hudLayout({
       viewport: { width: world.width, height: world.height },
@@ -2617,27 +2932,49 @@ export class GameApp {
       obstructionTop: this.menuBottomWorld
     })
     const fighting = world.state === 'playing' || world.state === 'paused'
-    const charge = this.labelOf('charge')
-    charge.visible = fighting && !world.expedition?.choosing && !this.leaderboardPanel.visible
-    charge.x = -world.width * 0.5 + this.safeLeft + 24 * this.unitsPerCssPixel
-    charge.y = -Math.min(130 * this.unitsPerCssPixel, world.height * 0.3) * 0.5 - 24 * this.unitsPerCssPixel
-    charge.setColor(world.supportCharge >= SUPPORT_CHARGE_REQUIRED ? COLORS.cyan : GEOM_ART.core)
-    charge.setText(world.supportCharge >= SUPPORT_CHARGE_REQUIRED ? '待命' : '充能')
-
+    const metersY = hud.y - LAYOUT.scoreHeight * 0.5 - 14 * this.unitsPerCssPixel
+    const hull = this.labelOf('hull')
+    hull.visible = fighting && !panelVisible && !choosingNow
+    if (hull.visible) {
+      hull.x = hud.leftX + hull.config.width * 0.5
+      hull.y = metersY
+      hull.setColor(world.hull <= 2 ? COLORS.red : COLORS.white)
+      const repair = world.hullDamaged && world.player.alive ? ` · 修复 ${world.repairFragments}/${HULL_REPAIR_COST}` : ''
+      hull.setText(`血量 ${world.hull}/${world.maxHull}${repair}`)
+    }
     const weaponLabel = this.labelOf('weapon')
     const activeWeapon = world.activeWeapon
     weaponLabel.visible = fighting && activeWeapon !== null && !world.expedition?.choosing && !this.leaderboardPanel.visible
-    if (activeWeapon) {
-      weaponLabel.x = -world.width * 0.5 + this.safeLeft + 18 * this.unitsPerCssPixel + weaponLabel.config.width * 0.5
-      weaponLabel.y = hud.y - LAYOUT.scoreHeight * 0.5 - 14 * this.unitsPerCssPixel
+    if (weaponLabel.visible && activeWeapon) {
+      weaponLabel.x = hud.leftX + weaponLabel.config.width * 0.5
+      weaponLabel.y = metersY - 48
       weaponLabel.setColor(WEAPON_PICKUP_ART[activeWeapon])
-      weaponLabel.setText(`${WEAPON_PICKUP_LABELS[activeWeapon]}  ${world.weaponTimer.toFixed(1)}s`)
+      weaponLabel.setText(`${WEAPON_PICKUP_LABELS[activeWeapon]}  ${world.weaponTimer.toFixed(1)} 秒`)
     }
 
+    const systems = this.labelOf('buildStatus')
+    const build = world.build
+    const salvage = this.labelOf('salvage')
+    salvage.visible = Boolean(fighting && !panelVisible && build && !choosingNow)
+    if (salvage.visible && build) {
+      salvage.x = hud.rightX - salvage.config.width * 0.5
+      salvage.y = metersY
+      salvage.setColor(world.hullDamaged && build.refitCost ? '#c5b49d' : BUILD_GOLD)
+      const progress = `改装碎片 ${Math.min(build.salvage, build.refitCost)}/${build.refitCost}`
+      salvage.setText(build.refitCost ? progress + (world.hullDamaged ? ' · 待满血' : '') : '改装完成')
+    }
+    systems.visible = Boolean(fighting && !panelVisible && build?.frame && !choosingNow)
+    if (systems.visible && build) {
+      systems.x = hud.leftX + systems.config.width / 2
+      systems.y = metersY - (weaponLabel.visible ? 96 : 48)
+      const slipping = build.slipCooldown > SLIP_COOLDOWN - 0.8
+      systems.setColor(slipping ? '#c4fff0' : BUILD_TEAL)
+      systems.setText(`火控 ${build.fire}   装甲 ${build.plates}/${build.armor}   ${slipping ? '擦弹反击' : build.modStatus()}`.trimEnd())
+    }
     const score = this.labelOf('score')
     score.x = hud.leftX + score.config.width * 0.5
     score.y = hud.y
-    score.setText(`SCORE  ${scoreText(world.score)}\nHIGH   ${scoreText(world.highScore)}`)
+    score.setText(`得分  ${scoreText(world.score)}\n最高  ${scoreText(world.highScore)}`)
     const status = this.labelOf('status')
     status.x = hud.rightX - status.config.width * 0.5
     status.y = hud.y
@@ -2646,74 +2983,57 @@ export class GameApp {
       const boss = run.boss
       const bossState = boss
         ? boss.phase === 'open'
-          ? ' · 核心开放'
+          ? ' · 核心暴露'
           : boss.livingParts > 0
             ? ` · 部件 ${boss.livingParts}`
             : boss.enraged
-              ? ' · 暴走'
+              ? ' · 狂暴'
               : ''
         : ''
       const countdown = Math.ceil(Math.max(0, run.approach))
-      const phase = boss
-        ? BOSS_NAMES[boss.kind] + bossState
-        : run.approach <= BOSS_WARNING_LEAD
-          ? `⚠ 首领降临 ${countdown}s`
-          : `清理敌群 · 首领 ${countdown}s`
-      status.setText('第 ' + Math.min(run.cleared + Number(!run.choosing), 3) + ' / 3 波   ×' + world.multiplier + '   ◇ ' + world.lives + '   ● ' + world.bombs + '\n' + (run.choosing ? '首领击破 · 选择改装' : phase))
-    } else if (world.mode === 'expedition') {
-      const highest = this.rankCollection.highestRank
-      const rankLine = highest ? `最高军衔 · ${highest.grade} ${highest.title}` : '波次清怪 · 准备就绪'
-      status.setText(`第 1 / 3 波   ◇ ${world.lives}   ● ${world.bombs}\n${rankLine}`)
+      const phase = run.celebrationTimer > 0
+        ? '★ 首领已击破 ★'
+        : boss
+          ? world.bossName(boss.kind) + bossState
+          : run.approach <= BOSS_WARNING_LEAD
+            ? `首领接近 · ${countdown} 秒`
+            : `清剿敌群 · 首领 ${countdown} 秒后到达`
+      const waveNumber = Math.min(world.wave, run.stages.length)
+      const wave = `波次 ${waveNumber}/3`
+      const next = '首领已击破 · 选择升级'
+      status.setText(`${wave}   ×${world.multiplier}\n${run.choosing && world.build ? '等待改装' : run.choosing ? next : phase}`)
     } else {
-      const vitals = [`×${world.multiplier}`, `◇ ${world.lives}`, `● ${world.bombs}`, `W${weaponTier(world.score)}`]
-      const specialStatus: string[] = []
-      if (world.turrets.length > 0) specialStatus.push(`炮塔 ${Math.ceil(world.superTimer)}s`)
-      if (world.missileTimer > 0) specialStatus.push(`蜂群导弹 ${Number.isFinite(world.missileTimer) ? Math.ceil(world.missileTimer) : '∞'}s`)
-      if (world.mines.length > 0) specialStatus.push(`感应雷 ×${world.mines.length}`)
-      if (world.singularities.length > 0) specialStatus.push(`友方奇点 ${Math.ceil(world.superTimer)}s`)
-      if (world.allies.length > 0) specialStatus.push(`双无人机 ${Math.ceil(world.superTimer)}s`)
-      if (world.overloadTimer > 0) specialStatus.push(`超频弹幕 ${Math.ceil(world.overloadTimer)}s`)
-      if (world.shieldCharges > 0) specialStatus.push(`电弧护盾 ${Math.ceil(world.superTimer)}s`)
-      const supply = world.supplies.find((candidate) => !candidate.dead)
-      const pressure = world.difficulty.phase === 'surge' ? '突袭' : world.difficulty.phase === 'breather' ? '喘息' : `威胁 ${world.wave}`
-      const supplyLine = supply ? `${SUPER_LABELS[supply.effect]} ${Math.ceil(supply.life)}s` : `${pressure} · 补给 ${Math.max(0, Math.ceil(world.supplyClock))}s`
-      const secondLine = (specialStatus.length > 0 ? `${specialStatus.join('  ')}\n` : '') + supplyLine
-      status.setText(`${vitals.join('   ')}\n${secondLine}`)
+      const highest = this.rankCollection.highestRank
+      const rankLine = highest ? `${highest.grade} · ${highest.title}` : '准备出击'
+      status.setText(`波次 1/3\n${rankLine}`)
     }
 
     const title = this.labelOf('title')
-    const subtitle = this.labelOf('subtitle')
     const prompt = this.labelOf('prompt')
-    title.y = compact ? 66 + this.compactMenuOffset() : LAYOUT.titleY
-    subtitle.y = compact ? -14 + this.compactMenuOffset() : LAYOUT.subtitleY
+    title.y = LAYOUT.titleY
     prompt.y = LAYOUT.promptY
-    this.labelOf('message').y = LAYOUT.messageY
     const showTitle = world.state === 'title' && !this.leaderboardPanel.visible
-    score.visible = status.visible = (!compact && world.state === 'title') || fighting
+    score.visible = status.visible = showTitle || fighting
     if (showTitle) this.labelOf('message').visible = false
-    title.visible = subtitle.visible = showTitle
-    prompt.visible = world.state === 'paused' || (showTitle && !compact)
+    title.visible = showTitle
+    prompt.visible = world.state === 'paused' || showTitle
 
-    for (const mode of GAME_MODES) this.labelOf(mode).visible = false
-    const cards = this.modeCardRects()
-    const captions: Readonly<Record<GameMode, string>> = {
-      expedition: compact ? '开始出击 · 首领远征\n清怪节奏 · 30秒首领' : '开始出击 · 首领远征\n波次清怪 · 30秒首领 · 道具武器',
-      survival: compact ? '经典进化\n3条命 · 炸弹' : '经典进化\n3 条命 · 弹幕升级 · 黑洞超新星'
-    }
-    for (const card of cards) {
+    for (const card of this.modeCardRects()) {
       const label = this.labelOf(card.mode)
       label.visible = showTitle
       label.x = card.x
       label.y = card.y
-      label.setText(captions[card.mode])
       label.setColor(MODE_COPY[card.mode].color)
+      label.setText(card.mode === 'forge'
+        ? `${MODE_COPY.forge.name}\n自由改装战机`
+        : `${MODE_COPY.expedition.name}\n经典闯关冲分`)
     }
 
     const ranking = this.labelOf('ranking')
     ranking.visible = showTitle
     ranking.x = this.rankingButton.x
     ranking.y = this.rankingButton.y
-    ranking.setText('排行榜 · L')
+    ranking.setText(this.platform.touchFirst ? '排行榜' : '排行榜 · L')
     ranking.setColor(COLORS.hud)
 
     const rankBook = this.labelOf('rankBook')
@@ -2721,23 +3041,49 @@ export class GameApp {
     rankBook.visible = showTitle
     rankBook.x = this.rankBookButton.x + (rankSnapshot.highestRank ? 12 : 0)
     rankBook.y = this.rankBookButton.y
-    rankBook.setText(`军衔册 ${rankSnapshot.unlockedCount}/${rankSnapshot.totalRanks} · M`)
+    rankBook.setText(`军衔 ${rankSnapshot.unlockedCount}/${rankSnapshot.totalRanks}${this.platform.touchFirst ? '' : ' · M'}`)
     rankBook.setColor(rankSnapshot.highestRank ? rankSnapshot.highestRank.color : COLORS.gold)
 
-    this.labelOf('bomb').visible = fighting && !run?.choosing && !this.leaderboardPanel.visible
     if (showTitle) {
-      title.setText('几何空战')
-      title.setColor(COLORS.white)
-      subtitle.setText(this.touchControls.singleHanded ? '单指走位智能锁敌 · 拾取僚机/闪电死光/追踪弹/分裂弹' : '左侧移动 · 右侧瞄准射击 · 拾取限定武器击破几何首领')
-      prompt.setText('点击开始出击 · 1/Enter 开战 · L 排行 · M 军衔册')
+      title.setText(GAME_NAME)
+      title.setColor('#b6f6ff')
+      prompt.setText(this.platform.touchFirst ? '点选模式出击' : '回车出击 · 拖动、方向键或 WASD 移动')
     } else if (world.state === 'paused') {
-      prompt.setText('已暂停 · 触摸继续  /  P TO RESUME')
+      prompt.setText(this.platform.touchFirst ? '已暂停 · 点击继续' : '已暂停 · 点击或按 P 继续')
     }
     const choosing = Boolean(run?.choosing && world.state === 'playing')
+    const forgeCards = choosing && build ? refitCards(build) : []
+    for (const [i, titleName] of REFIT_TITLES.entries()) {
+      const title = this.labelOf(titleName)
+      const caption = this.labelOf(REFIT_DETAILS[i])
+      const card = forgeCards[i]
+      title.visible = caption.visible = Boolean(card)
+      if (!card || !build) continue
+      const [name, detail] = build.card(i)
+      title.setText(name)
+      title.setColor(refitColor(build, i))
+      caption.setText(detail)
+      caption.setColor('#dee9e8')
+      title.x = caption.x = 76
+      title.y = card.y + (i === 2 ? 35 : 20)
+      caption.y = card.y - (i === 2 ? 3 : 22)
+    }
+    const modNote = this.labelOf('modNote')
+    const modCard = forgeCards[2]
+    modNote.visible = Boolean(modCard)
+    if (modCard && build) {
+      const mod = build.offeredMod()!
+      const note = mod === 'guard' ? '冷却 8 秒后拾取 6 枚碎片' : mod === 'recoil' ? '冷却 8 秒后拾取 3 枚碎片' : '延迟 0.32 秒'
+      const next = build.refits === 1 ? ' · 下次可升级为' + (mod === 'echo' ? FLIGHT_MODS.split.name : FLIGHT_MODS.recoil.name) : ''
+      modNote.setText(note + next)
+      modNote.setColor('#bfcecc')
+      modNote.x = 76
+      modNote.y = modCard.y - 39
+    }
     for (const [i, name] of (['leftUpgrade', 'rightUpgrade'] as const).entries()) {
       const label = this.labelOf(name)
-      label.visible = choosing
-      if (choosing && run) {
+      label.visible = choosing && !world.build
+      if (label.visible && run) {
         const [upgrade, detail] = UPGRADES[run.stages[run.cleared - 1].choices[i]]
         label.setText((i + 1) + ' · ' + upgrade + '\n' + detail)
         label.setColor(i === 0 ? COLORS.cyan : COLORS.violet)
@@ -2749,9 +3095,28 @@ export class GameApp {
       this.labelOf('message').visible = false
       prompt.visible = true
       prompt.y = 54
-      prompt.setText('选择本局改装')
+      prompt.setText('选择战机升级')
     }
-    const stripY = hud.y - 84
+    const heading = this.labelOf('refitTitle')
+    const briefing = this.labelOf('refitHint')
+    heading.visible = briefing.visible = Boolean(choosing && world.build)
+    if (choosing && world.build && run) {
+      prompt.visible = false
+      heading.y = 227
+      heading.setColor(COLORS.white)
+      const name = world.build.frame ? FRAME_NAMES[world.build.frame] : ''
+      heading.setText(name ? name + ' · 改装' : '首次改装')
+      briefing.y = world.build.frame ? -306 : -278
+      const next = run.stages[run.cleared].kind
+      briefing.setText(`${world.build.refitCost} 枚碎片 · ${BOSS_TACTICS[next]}`)
+      briefing.setColor('#b5c8c9')
+    }
+    if (world.awaitingPilot && world.state === 'playing') {
+      prompt.visible = true
+      prompt.y = -105
+      prompt.setText(this.platform.touchFirst ? '拖动下半屏出击' : '拖动或按方向键出击')
+    }
+    const stripY = metersY - (systems.visible ? 86 : 40) - (weaponLabel.visible ? 48 : 0)
     this.social.placeTarget(0, stripY)
     const challenge = this.labelOf('challenge')
     const challenged = this.challenge !== null && this.challenge.mode === world.mode && fighting && !this.challengePassed
@@ -2759,12 +3124,36 @@ export class GameApp {
     if (challenged) {
       challenge.x = 0
       challenge.y = stripY - 44
-      challenge.setText(`挑战目标 ${scoreText(this.challenge?.score ?? 0)}`)
+      challenge.setText(`挑战目标 ${scoreText(this.challenge?.score ?? 0)} 分`)
       challenge.setColor(COLORS.hud)
     }
     if (this.leaderboardPanel.visible) {
       for (const label of this.labelsByName.values()) label.visible = false
     }
+  }
+
+  private updateHighScoreFlash(dt: number): void {
+    if (!this.runTracked || this.world.state !== 'playing') return
+    this.highScoreFlash = Math.max(0, this.highScoreFlash - dt)
+    if (this.scoreToBeat === null || this.world.score <= this.scoreToBeat) return
+    this.scoreToBeat = null
+    this.highScoreFlash = HIGH_SCORE_FLASH_SECONDS
+    this.hudClock = 0
+  }
+
+  private renderHighScoreFlash(renderer: VectorRenderer): void {
+    const score = this.labelOf('score')
+    if (this.highScoreFlash <= 0 || !score.visible || this.leaderboardPanel.visible || this.world.state === 'title') return
+    const alpha = this.highScoreFlash / HIGH_SCORE_FLASH_SECONDS
+    const x = score.x - score.config.width * 0.5 - 6
+    const y = score.y - score.config.height * 0.5 - 4
+    const width = score.config.width + 12
+    const height = score.config.height + 8
+    renderer.setColor(COLORS.gold, Math.round(124 * alpha))
+    renderer.rectFill(x, y, width, height)
+    renderer.setColor(COLORS.gold, Math.round(240 * alpha))
+    renderer.setWidth(2)
+    renderer.rectStroke(x, y, width, height)
   }
 
   private persistHighScore(dt: number, flush = false): void {

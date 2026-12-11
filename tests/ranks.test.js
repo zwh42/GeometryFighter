@@ -141,8 +141,7 @@ test('settlement rank card and honor collection view stay inside safe areas with
     ['settlement with rank award', () => {
       const panel = new LeaderboardPanel((w, h) => ({ width: w, height: h }))
       panel.show(makeSnapshot(340000), 'expedition', {
-        message: '远征凯旋\nEXPEDITION CLEAR',
-        revive: false,
+        message: '远征通关\n已击破全部首领',
         rankAward: award,
         rankCollection: rankSnap
       })
@@ -151,8 +150,7 @@ test('settlement rank card and honor collection view stay inside safe areas with
     ['honor collection from settlement', () => {
       const panel = new LeaderboardPanel((w, h) => ({ width: w, height: h }))
       panel.show(makeSnapshot(340000), 'expedition', {
-        message: '远征凯旋\nEXPEDITION CLEAR',
-        revive: false,
+        message: '远征通关\n已击破全部首领',
         rankAward: award,
         rankCollection: rankSnap
       })
@@ -231,7 +229,7 @@ test('GameApp awards and persists military ranks at settlement, opens the honor 
   app.start()
   app.startMode('expedition')
   app.world.score = 185000
-  app.world.lives = 0
+  app.world.hull = 0
   app.world.player.alive = false
   app.world.state = 'gameover'
   app.update(1 / 60)
@@ -240,23 +238,23 @@ test('GameApp awards and persists military ranks at settlement, opens the honor 
   assert.equal(app.rankCollection.highestRank.id, 'captain')
   assert.equal(app.rankCollection.unlockedCount, 1)
   const settlementTexts = app.leaderboardPanel.labels.filter((l) => l.visible).map((l) => l.string)
-  assert.ok(settlementTexts.some((t) => t.includes('A+ · 裂相上尉') && t.includes('首次收藏')), 'settlement shows awarded rank and first-unlock badge')
+  assert.ok(settlementTexts.some((t) => t.includes('A+ · 裂隙上尉') && t.includes('★ 新解锁')), 'settlement shows awarded rank and first-unlock badge')
 
   // Opening the Honor Cabinet from settlement switches cleanly to the 8-medal view.
   app.leaderboardInputDelay = 0
   app.handleLeaderboardAction('ranks')
   assert.equal(app.leaderboardPanel.isViewingRanks, true)
   const medalTexts = app.leaderboardPanel.labels.filter((l) => l.visible).map((l) => l.string)
-  assert.ok(medalTexts.some((t) => t.includes('荣誉军衔册')))
-  assert.ok(medalTexts.some((t) => t.includes('A+ · 裂相上尉') && t.includes('收藏 ×1')))
-  assert.ok(medalTexts.some((t) => t.includes('SSS · 几何元帅') && t.includes('未解锁')))
+  assert.ok(medalTexts.some((t) => t.includes('军衔图鉴')))
+  assert.ok(medalTexts.some((t) => t.includes('裂隙上尉') && t.includes('A+ · 获得 ×1')))
+  assert.ok(medalTexts.some((t) => t.includes('几何元帅') && t.includes('SSS · 未解锁')))
 
   // Returning to title shows the player's highest rank and collection counter!
   app.handleLeaderboardAction('standings')
   assert.equal(app.leaderboardPanel.isViewingRanks, false)
   app.handleLeaderboardAction('menu')
   app.update(1 / 60)
-  assert.ok(app.labelOf('status').string.includes('A+ 裂相上尉'))
+  assert.ok(app.labelOf('status').string.includes('A+ · 裂隙上尉'))
   assert.ok(app.labelOf('rankBook').string.includes('1/8'))
 
   // Relaunching a brand new GameApp instance loads the saved collection!
@@ -265,6 +263,10 @@ test('GameApp awards and persists military ranks at settlement, opens the honor 
   relaunched.start()
   assert.equal(relaunched.rankCollection.highestRank.id, 'captain')
   assert.equal(relaunched.rankCollection.unlockedCount, 1)
+  relaunched.world.state = 'gameover'
+  relaunched.update(0)
+  relaunched.update(0.31)
+  relaunched.handleLeaderboardAction('menu')
   relaunched.onKeyDown('m')
   assert.equal(relaunched.leaderboardPanel.visible, true)
   assert.equal(relaunched.leaderboardPanel.isViewingRanks, true)

@@ -3,14 +3,9 @@ import type { GameMode } from './simulation.ts'
 
 export const LEADERBOARD_KEY = 'geometry-fighter-leaderboard-v1'
 
-// Each active mode keeps its own persistent best score key.
-const HIGH_SCORE_KEYS: Readonly<Record<GameMode, string>> = {
-  expedition: 'geometry-fighter-expedition-high-score',
-  survival: 'geometry-fighter-high-score'
-}
-
+// Retain the persisted expedition high-score key across releases.
 export function highScoreKey(mode: GameMode): string {
-  return HIGH_SCORE_KEYS[mode]
+  return `geometry-fighter-${mode}-high-score`
 }
 
 export interface LeaderboardStorage {

@@ -1,27 +1,29 @@
 import { COLORS } from './design-tokens.ts'
 import type { Vector } from './simulation.ts'
 
-export const BOSS_NAMES = { rift: '裂相核心', orbit: '轨道织机', mine: '星簇熔炉', lance: '折线猎手' } as const
+export const BOSS_NAMES = {
+  rift: '裂相核心',
+  orbit: '轨道织机',
+  mine: '星簇熔炉',
+  lance: '折线猎手',
+  prism: '棱镜极光',
+  vortex: '奇点吞噬者',
+  twin: '双子星枢',
+  spiral: '万花弹幕塔'
+} as const
 export type BossKind = keyof typeof BOSS_NAMES
-
-export const BOSS_TITLES: Readonly<Record<BossKind, string>> = {
-  rift: 'OCTA-RIFT CORE',
-  orbit: 'GYRO-LOOM MATRIX',
-  mine: 'HEX-STAR FORGE',
-  lance: 'VECTOR LANCE'
-}
 
 export const UPGRADES = {
   rapid: ['脉冲线圈', '射速 +20%'],
   engine: ['矢量引擎', '移速 +18%'],
-  impact: ['破甲弹芯', '闭壳与部件伤害 +100%'],
-  reserve: ['应急机库', '生命与炸弹各 +1'],
-  salvo: ['多联弹舱', '主炮弹道 +1 档'],
-  overclock: ['超频电容', '武器道具续航 +40%']
+  impact: ['破甲弹芯', '闭壳伤害 +100%'],
+  reserve: ['机体扩容', '上限 +1 · 恢复 1 点'],
+  salvo: ['多联弹舱', '主炮升 1 级'],
+  overclock: ['超频电容', '弹速 +20%']
 } as const
 export type Upgrade = keyof typeof UPGRADES
 
-export type BossPartKind = 'pylon' | 'satellite' | 'forge' | 'thruster'
+export type BossPartKind = 'pylon' | 'satellite' | 'forge' | 'thruster' | 'mirror' | 'anchor' | 'twin' | 'petal'
 
 export interface BossPart {
   readonly id: number
@@ -43,6 +45,9 @@ export type BossBulletShape = 'diamond' | 'orb' | 'hex' | 'dart'
 export interface BossBullet {
   x: number
   y: number
+  previousX?: number
+  previousY?: number
+  skimmed?: boolean
   vx: number
   vy: number
   radius: number
@@ -53,9 +58,12 @@ export interface BossBullet {
   dead: boolean
 }
 
-export const MAX_BOSS_BULLETS = 28
+export const MAX_BOSS_BULLETS = 32
+export const BOSS_BULLET_HIT_SCALE = 0.68
 export const BOSS_WAVE_INTERVAL = 30
 export const BOSS_WARNING_LEAD = 3
+export const BOSS_CELEBRATION_DURATION = 2.2
+export const BOSS_FINAL_CELEBRATION_DURATION = 2.6
 
 function shuffled<T>(values: readonly T[], random: () => number): T[] {
   const result = [...values]
@@ -100,6 +108,10 @@ export class BossFight {
   private previousX = 0
   private previousY = 0
   private unitsPerPixel = 1
+  private sweepBaseAngle = 0
+  private sweepReach = 600
+  private sweepBandRadius = 18
+  private sweepSpokes = 3
   hazards: Hazard[] = []
   parts: BossPart[] = []
   bullets: BossBullet[] = []
@@ -123,6 +135,13 @@ export class BossFight {
     let count = 0
     for (const part of this.parts) if (!part.dead) count += 1
     return count
+  }
+
+  // Optional gentle gravitational pull exerted on the player by the Singularity Vortex boss.
+  gravityPullStrength(): number {
+    if (this.kind !== 'vortex' || this.phase === 'arrival' || this.phase === 'open' || this.health <= 0) return 0
+    const anchorFactor = 0.45 + this.livingParts * 0.275
+    return (this.enraged ? 78 : 58) * anchorFactor * this.unitsPerPixel
   }
 
   private initParts(): void {
@@ -158,13 +177,54 @@ export class BossFight {
           health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
         })
       }
-    } else {
+    } else if (this.kind === 'lance') {
       const hp = 36 + s * 15
       for (let i = 0; i < 2; i += 1) {
         this.parts.push({
           id: i, kind: 'thruster', x: 0, y: 0,
           offsetAngle: i === 0 ? 2.15 : -2.15,
           orbitRadius: 1.72, radius: 11.5,
+          health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
+        })
+      }
+    } else if (this.kind === 'prism') {
+      const hp = 34 + s * 14
+      for (let i = 0; i < 3; i += 1) {
+        this.parts.push({
+          id: i, kind: 'mirror', x: 0, y: 0,
+          offsetAngle: -Math.PI * 0.5 + i * Math.PI * 2 / 3,
+          orbitRadius: 1.92, radius: 12,
+          health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
+        })
+      }
+    } else if (this.kind === 'vortex') {
+      const hp = 40 + s * 16
+      for (let i = 0; i < 2; i += 1) {
+        this.parts.push({
+          id: i, kind: 'anchor', x: 0, y: 0,
+          offsetAngle: i * Math.PI,
+          orbitRadius: 2.02, radius: 12.5,
+          health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
+        })
+      }
+    } else if (this.kind === 'twin') {
+      const hp = 44 + s * 17
+      for (let i = 0; i < 2; i += 1) {
+        this.parts.push({
+          id: i, kind: 'twin', x: 0, y: 0,
+          offsetAngle: i === 0 ? 0 : Math.PI,
+          orbitRadius: 2.28, radius: 13.5,
+          health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
+        })
+      }
+    } else {
+      // spiral — Lotus Danmaku Spire with 4 orbiting shield petals
+      const hp = 28 + s * 12
+      for (let i = 0; i < 4; i += 1) {
+        this.parts.push({
+          id: i, kind: 'petal', x: 0, y: 0,
+          offsetAngle: i * Math.PI * 0.5 + Math.PI * 0.25,
+          orbitRadius: 1.84, radius: 11,
           health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
         })
       }
@@ -177,7 +237,8 @@ export class BossFight {
     this.x = Math.sin(this.turn * 1.7) * width * 0.19
     this.y = Math.min(height * 0.21, 220)
     for (const part of this.parts) {
-      part.radius = this.radius * (part.kind === 'pylon' ? 0.42 : 0.37)
+      const factor = part.kind === 'pylon' || part.kind === 'twin' ? 0.43 : part.kind === 'petal' ? 0.35 : 0.38
+      part.radius = this.radius * factor
     }
     this.syncParts()
     this.interrupt()
@@ -248,6 +309,20 @@ export class BossFight {
       } else if (this.kind === 'lance') {
         a = this.heading + part.offsetAngle
         part.angle = this.heading
+      } else if (this.kind === 'prism') {
+        a = part.offsetAngle + this.age * (this.enraged ? 1.1 : 0.65)
+        part.angle = a
+      } else if (this.kind === 'vortex') {
+        a = part.offsetAngle - this.age * (this.enraged ? 1.65 : 1.05)
+        part.angle = a + Math.PI * 0.5
+      } else if (this.kind === 'twin') {
+        const wingSway = Math.sin(this.age * 1.9) * 0.24
+        a = part.offsetAngle + (part.id === 0 ? wingSway : -wingSway)
+        part.angle = this.age * (part.id === 0 ? 1.8 : -1.8)
+      } else if (this.kind === 'spiral') {
+        const dir = this.turn % 2 === 0 ? 1 : -1
+        a = part.offsetAngle + this.age * dir * (this.enraged ? 1.35 : 0.82)
+        part.angle = a
       } else {
         // Rift pylons hover laterally with subtle harmonic oscillation.
         const sway = Math.sin(this.age * 2.4 + part.id * Math.PI) * 0.18
@@ -307,7 +382,7 @@ export class BossFight {
           this.spawnBullet(part.x, part.y, a, 160, 'hex', COLORS.orange, 2.0)
         }
       }
-    } else {
+    } else if (this.kind === 'lance') {
       // Lance: thruster pods fire flanking geometric darts perpendicular to the dash line.
       for (const part of this.parts) {
         if (part.dead) continue
@@ -315,6 +390,64 @@ export class BossFight {
         const dartAngle = this.heading + side * Math.PI * 0.46
         this.spawnBullet(part.x, part.y, dartAngle, 205, 'dart', COLORS.cyan, 1.8)
       }
+    } else if (this.kind === 'prism') {
+      // Prism: fires refractive crystal bolts from surviving mirrors toward safe-pocket edges, keeping wedge centers readable.
+      const spokes = this.sweepSpokes
+      for (let i = 0; i < spokes; i += 1) {
+        const a = this.sweepBaseAngle + i * Math.PI * 2 / spokes
+        this.spawnBullet(this.x + Math.cos(a) * this.radius, this.y + Math.sin(a) * this.radius, a, enraged ? 180 : 155, 'diamond', COLORS.cyan, 2.0)
+      }
+    } else if (this.kind === 'vortex') {
+      // Vortex: Touhou-inspired swirling multi-arm spiral petals.
+      const arms = (enraged ? 8 : 6) + this.livingParts
+      const spinBase = this.age * 1.4 + this.turn * 0.55
+      const speed = (enraged ? 172 : 148) * (0.82 + this.livingParts * 0.09)
+      for (let i = 0; i < arms; i += 1) {
+        const a = spinBase + i * Math.PI * 2 / arms
+        this.spawnBullet(this.x + Math.cos(a) * this.radius * 0.85, this.y + Math.sin(a) * this.radius * 0.85, a, speed, 'orb', i % 2 === 0 ? this.color : COLORS.violet, 2.4)
+      }
+    } else if (this.kind === 'twin') {
+      // Twin: asymmetric synergy — Alpha fires aimed darts, Beta fires spread orbs!
+      for (const part of this.parts) {
+        if (part.dead) continue
+        const aim = Math.atan2(player.y - part.y, player.x - part.x)
+        if (part.id === 0) {
+          const offsets = enraged ? [-0.22, 0, 0.22] : [-0.14, 0.14]
+          for (const off of offsets) this.spawnBullet(part.x, part.y, aim + off, 215, 'dart', COLORS.cyan, 2.0)
+        } else {
+          const offsets = enraged ? [-0.42, -0.14, 0.14, 0.42] : [-0.28, 0, 0.28]
+          for (const off of offsets) this.spawnBullet(part.x, part.y, aim + off, 170, 'orb', COLORS.magenta, 2.2)
+        }
+      }
+      if (this.livingParts === 0) {
+        const aim = Math.atan2(player.y - this.y, player.x - this.x)
+        this.spawnBullet(this.x, this.y, aim, 200, 'diamond', this.color, 2.0)
+      }
+    } else {
+      // Spiral (Lotus Danmaku Spire): blooming radial flower ring with readable gaps.
+      const petals = (enraged ? 10 : 8) + Math.min(2, this.livingParts)
+      const offset = this.turn * 0.48
+      for (let i = 0; i < petals; i += 1) {
+        const a = offset + i * Math.PI * 2 / petals
+        const speed = i % 2 === 0 ? 175 : 140
+        this.spawnBullet(this.x + Math.cos(a) * this.radius, this.y + Math.sin(a) * this.radius, a, speed, i % 2 === 0 ? 'hex' : 'orb', i % 2 === 0 ? this.color : COLORS.gold, 2.5)
+      }
+    }
+  }
+
+  private updatePrismSweep(progress: number): void {
+    const dir = this.turn % 2 === 0 ? 1 : -1
+    const sweepSpan = this.enraged ? 0.34 : 0.24
+    const currentBase = this.sweepBaseAngle + dir * sweepSpan * progress
+    const spokes = this.sweepSpokes
+    const h = this.hazards
+    for (let i = 0; i < spokes && i < h.length; i += 1) {
+      const a = currentBase + i * Math.PI * 2 / spokes
+      h[i].ax = this.x
+      h[i].ay = this.y
+      h[i].bx = this.x + Math.cos(a) * this.sweepReach
+      h[i].by = this.y + Math.sin(a) * this.sweepReach
+      h[i].radius = this.sweepBandRadius
     }
   }
 
@@ -331,6 +464,8 @@ export class BossFight {
     let aliveBullets = 0
     for (const b of this.bullets) {
       if (b.dead) continue
+      b.previousX = b.x
+      b.previousY = b.y
       b.x += b.vx * dt
       b.y += b.vy * dt
       b.life -= dt
@@ -361,6 +496,9 @@ export class BossFight {
         this.strikeBurstFired = true
         this.fireStrikeVolley(player)
       }
+    } else if (this.kind === 'prism' && this.phase === 'strike' && this.hazards.length > 0) {
+      const progress = Math.max(0, Math.min(1, 1 - this.timer / Math.max(0.05, this.phaseDuration)))
+      this.updatePrismSweep(progress)
     }
     this.syncParts()
 
@@ -369,7 +507,7 @@ export class BossFight {
     if (this.phase === 'warning') {
       this.phase = 'strike'
       this.strikeBurstFired = false
-      this.timer = this.phaseDuration = this.kind === 'lance' ? 0.65 : 0.44
+      this.timer = this.phaseDuration = this.kind === 'lance' ? 0.65 : this.kind === 'prism' ? 0.52 : 0.44
       if (this.kind !== 'lance') {
         this.strikeBurstFired = true
         this.fireStrikeVolley(player)
@@ -398,27 +536,27 @@ export class BossFight {
     this.syncParts()
   }
 
-  strikes(point: Vector, radius: number): boolean {
+  hitDamage(point: Vector, radius: number): 0 | 1 | 2 {
     if (this.phase === 'strike') {
       if (this.kind === 'lance') {
         if (hazardTouches({ ax: this.previousX, ay: this.previousY, bx: this.x, by: this.y, radius: this.radius }, point, radius)) {
-          return true
+          return 2
         }
       } else if (this.hazards.some((h) => hazardTouches(h, point, radius))) {
-        return true
+        return 2
       }
     }
     for (const b of this.bullets) {
       if (b.dead) continue
       const dx = point.x - b.x
       const dy = point.y - b.y
-      const hitR = radius + b.radius * 0.68
+      const hitR = radius + b.radius * BOSS_BULLET_HIT_SCALE
       if (dx * dx + dy * dy <= hitR * hitR) {
         b.dead = true
-        return true
+        return 1
       }
     }
-    return false
+    return 0
   }
 
   private pattern(p: Vector & { vx: number; vy: number }, width: number, height: number): void {
@@ -456,6 +594,79 @@ export class BossFight {
       const roomY = Math.abs(uy) < 1e-6 ? Infinity : (Math.sign(uy) * (height / 2 - this.radius) - this.y) / uy
       const reach = Math.min(roomX, roomY, Math.hypot(p.x - this.x, p.y - this.y) + size * 0.22)
       h.push({ ax: this.x, ay: this.y, bx: this.x + ux * reach, by: this.y + uy * reach, radius: this.radius, shape: 'lane' })
+    } else if (this.kind === 'prism') {
+      // Sweeping radial laser prism spokes; first spoke locks through player so dodging requires orbiting or stepping aside.
+      this.sweepBaseAngle = Math.atan2(p.y - this.y, p.x - this.x)
+      this.sweepReach = Math.hypot(width, height) * 0.92
+      this.sweepBandRadius = size * (this.livingParts > 0 ? 0.026 : 0.021)
+      this.sweepSpokes = Math.max(2, (enraged ? 4 : 3) - (this.livingParts === 0 ? 1 : 0))
+      for (let i = 0; i < this.sweepSpokes; i += 1) {
+        const a = this.sweepBaseAngle + i * Math.PI * 2 / this.sweepSpokes
+        h.push({
+          ax: this.x, ay: this.y,
+          bx: this.x + Math.cos(a) * this.sweepReach,
+          by: this.y + Math.sin(a) * this.sweepReach,
+          radius: this.sweepBandRadius, shape: 'band'
+        })
+      }
+    } else if (this.kind === 'vortex') {
+      // Gravity collapse well locked at player's position + secondary flanking wells in Phase 2.
+      const collapseRadius = size * (0.074 + this.livingParts * 0.008)
+      h.push({ ax: p.x, bx: p.x, ay: p.y, by: p.y, radius: collapseRadius, shape: 'hex' })
+      if (enraged) {
+        const base = Math.atan2(p.y - this.y, p.x - this.x)
+        const dist = Math.max(size * 0.2, Math.hypot(p.x - this.x, p.y - this.y))
+        for (const side of [-0.62, 0.62]) {
+          const ax = this.x + Math.cos(base + side) * dist
+          const ay = this.y + Math.sin(base + side) * dist
+          h.push({ ax, bx: ax, ay, by: ay, radius: collapseRadius * 0.78, shape: 'hex' })
+        }
+      }
+    } else if (this.kind === 'twin') {
+      // Pincer crossfire beams projected from each surviving twin core through the player!
+      const reach = Math.hypot(width, height) * 0.92
+      const bandRadius = size * 0.044
+      let emitted = 0
+      for (const part of this.parts) {
+        if (part.dead) continue
+        const aim = Math.atan2(p.y - part.y, p.x - part.x)
+        h.push({
+          ax: part.x, ay: part.y,
+          bx: part.x + Math.cos(aim) * reach,
+          by: part.y + Math.sin(aim) * reach,
+          radius: bandRadius, shape: 'band'
+        })
+        emitted += 1
+      }
+      if (emitted === 0) {
+        const aim = Math.atan2(p.y - this.y, p.x - this.x)
+        h.push({
+          ax: this.x, ay: this.y,
+          bx: this.x + Math.cos(aim) * reach,
+          by: this.y + Math.sin(aim) * reach,
+          radius: bandRadius * 0.9, shape: 'band'
+        })
+      } else if (enraged && emitted === 2) {
+        // Phase 2 energizes the horizontal plasma tether linking the twin cores.
+        h.push({
+          ax: this.parts[0].x, ay: this.parts[0].y,
+          bx: this.parts[1].x, by: this.parts[1].y,
+          radius: bandRadius * 0.68, shape: 'band'
+        })
+      }
+    } else if (this.kind === 'spiral') {
+      // Lotus Danmaku Spire: symmetrical lotus bloom danger petal on player + radial flanking petals.
+      const petalRadius = size * 0.068
+      h.push({ ax: p.x, bx: p.x, ay: p.y, by: p.y, radius: petalRadius, shape: 'hex' })
+      const ringDist = Math.max(size * 0.18, Math.hypot(p.x - this.x, p.y - this.y))
+      const baseAngle = Math.atan2(p.y - this.y, p.x - this.x)
+      const petals = enraged ? 4 : 3
+      for (let i = 1; i < petals; i += 1) {
+        const a = baseAngle + i * Math.PI * 2 / petals
+        const px = this.x + Math.cos(a) * ringDist
+        const py = this.y + Math.sin(a) * ringDist
+        h.push({ ax: px, bx: px, ay: py, by: py, radius: petalRadius * 0.85, shape: 'hex' })
+      }
     } else {
       const radius = Math.max(size * 0.16, Math.hypot(p.x - this.x, p.y - this.y))
       const facing = Math.atan2(p.y - this.y, p.x - this.x)
@@ -483,6 +694,10 @@ export class BossRun {
   bossElapsed = 0
   warningTriggered = false
   choosing = false
+  celebrationTimer = 0
+  celebrationBurstClock = 0
+  celebrationBurstIndex = 0
+  celebrationFinal = false
   boss: BossFight | null = null
   constructor(random: () => number) {
     const colors = shuffled([COLORS.magenta, COLORS.violet, COLORS.orange, COLORS.red, COLORS.gridHot], random)

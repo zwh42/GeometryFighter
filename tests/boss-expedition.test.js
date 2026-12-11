@@ -2,21 +2,23 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { GeometryWorld } = require('../assets/scripts/simulation.ts')
-const { BOSS_NAMES, BOSS_WAVE_INTERVAL, BOSS_WARNING_LEAD, BossFight, hazardTouches } = require('../assets/scripts/boss-run.ts')
+const { GeometryWorld, MAX_HULL, START_HULL } = require('../assets/scripts/simulation.ts')
+const { BOSS_CELEBRATION_DURATION, BOSS_NAMES, BOSS_WAVE_INTERVAL, BOSS_WARNING_LEAD, BossFight, hazardTouches } = require('../assets/scripts/boss-run.ts')
 const idle = { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, engaged: false, independentAim: false }
 
 function start(seed = 47) {
   const world = new GeometryWorld()
   world.resize(720, 844 * 720 / 390, 720 / 390)
-  world.reset('expedition', seed)
+  world.reset(seed)
   return world
 }
 
 test('each expedition draws distinct bosses, colors and upgrade pairs, and a seed reproduces its route', () => {
   const routes = new Set()
   const colors = new Map()
-  for (let seed = 1; seed <= 256; seed++) {
+  const bossKinds = Object.keys(BOSS_NAMES)
+  assert.equal(bossKinds.length, 8, 'expedition roster includes all 8 boss archetypes')
+  for (let seed = 1; seed <= 512; seed++) {
     const { stages } = start(Math.imul(seed, 2654435761) >>> 0).expedition
     assert.equal(new Set(stages.map(s => s.kind)).size, 3)
     assert.equal(new Set(stages.map(s => s.color)).size, 3)
@@ -27,12 +29,13 @@ test('each expedition draws distinct bosses, colors and upgrade pairs, and a see
     }
     routes.add(stages.map(s => s.kind).join('/'))
   }
-  assert.equal(routes.size, 24)
-  assert.deepEqual([...colors.values()].map(set => set.size), [5, 5, 5, 5])
+  assert.ok(routes.size > 150, `8 bosses produce rich route variety (${routes.size})`)
+  assert.equal(colors.size, 8)
+  assert.deepEqual([...colors.values()].map(set => set.size), [5, 5, 5, 5, 5, 5, 5, 5])
   assert.deepEqual(start().expedition.stages, start().expedition.stages)
 })
 
-test('every boss telegraphs the attack and a bomb or resize gives a fresh warning without erasing its health', () => {
+test('every boss telegraphs the attack and a resize gives a fresh warning without erasing its health', () => {
   for (const kind of Object.keys(BOSS_NAMES)) {
     const world = start()
     const boss = world.expedition.boss = new BossFight(kind, '#ff48ed', 1)
@@ -40,20 +43,19 @@ test('every boss telegraphs the attack and a bomb or resize gives a fresh warnin
     for (let i = 0; i < 75; i++) world.update(1 / 60, idle)
     assert.equal(boss.phase, 'warning')
     assert.ok(boss.hazards.length > 0)
-    assert.equal(boss.strikes(world.player, world.player.radius), false)
+    assert.equal(boss.hitDamage(world.player, world.player.radius), 0)
     boss.health -= 12
     const health = boss.health
-    assert.equal(world.useBomb(), true)
+    world.resize(720, 360, 1)
     assert.equal(boss.hazards.length, 0)
     assert.equal(boss.health, health)
-    world.resize(720, 360, 1)
     assert.equal(boss.phase, 'arrival')
     world.state = 'paused'
     world.update(1, idle)
     assert.equal(boss.timer, 1.2)
     world.state = 'playing'
     for (let i = 0; i < 180; i++) world.update(1 / 60, idle)
-    assert.equal(world.lives, 2, kind + ' can damage a stationary unprotected ship')
+    assert.ok(world.hull < START_HULL, kind + ' can damage a stationary unprotected ship')
     assert.equal(boss.health, health)
   }
   assert.equal(hazardTouches({ ax: 0, ay: 0, bx: 0, by: 0, radius: 12 }, { x: 18, y: 0 }, 6), true)
@@ -61,7 +63,7 @@ test('every boss telegraphs the attack and a bomb or resize gives a fresh warnin
 
 test('a single-thumb run can clear all stages and choose exactly one upgrade at each stop', () => {
   for (const fps of [30, 60, 120]) {
-    const world = start(5)
+    const world = start(3)
     const run = world.expedition
     const choices = []
     for (let frame = 0; frame < fps * 240 && world.state === 'playing'; frame++) {
@@ -69,13 +71,12 @@ test('a single-thumb run can clear all stages and choose exactly one upgrade at 
         const time = world.elapsed
         world.update(1, idle)
         assert.equal(world.elapsed, time)
-        assert.equal(world.useBomb(), false)
         assert.equal(world.chooseUpgrade(2), false)
         choices.push(run.stages[run.cleared - 1].choices[0])
         assert.equal(world.chooseUpgrade(0), true)
         assert.equal(world.chooseUpgrade(0), false)
       }
-      const angle = frame / fps * 1.3
+      const angle = world.elapsed * 1.3
       world.update(1 / fps, { ...idle, engaged: true, move: { x: Math.cos(angle), y: Math.sin(angle) } })
       world.consumeEvents()
     }
@@ -84,11 +85,9 @@ test('a single-thumb run can clear all stages and choose exactly one upgrade at 
     assert.equal(choices.length, 2)
     assert.equal(Object.values(run.upgrades).reduce((a, b) => a + b), 2)
     assert.ok(world.score >= 72000)
-    world.reset('expedition', 5)
+    world.reset(1)
     assert.equal(world.expedition.cleared, 0)
     assert.equal(world.expedition.upgrades[choices[0]], 0)
-    world.reset('survival')
-    assert.equal(world.expedition, null)
   }
 })
 
@@ -134,35 +133,71 @@ test('expedition starts with ~30s of normal enemy waves, warns before arrival, s
   assert.ok(run.boss, 'first boss spawns right after the 30s wave phase')
   assert.equal(run.boss.stage, 0)
 
-  // Defeat Boss 1 and pick an upgrade -> returns to a fresh 30s wave phase before Boss 2!
+  // Defeat Boss 1 -> launches full-screen firework celebration before opening upgrade choice!
   run.boss.health = 0
   world.update(1 / 60, idle)
-  assert.equal(run.choosing, true)
   assert.equal(run.boss, null)
+  assert.equal(run.choosing, false, 'celebration fireworks play before upgrade modal opens')
+  assert.ok(run.celebrationTimer > 0 && run.celebrationTimer <= BOSS_CELEBRATION_DURATION)
+  const defeatEvents = world.consumeEvents()
+  assert.ok(defeatEvents.some((e) => e.kind === 'boss_defeat'), 'emits boss_defeat centerpiece firework')
+
+  // Step through the firework celebration -> spawns multiple aerial firework bursts, no enemies, then opens upgrade choice.
+  let fireworkCount = 0
+  for (let frame = 0; frame < 180 && !run.choosing; frame += 1) {
+    world.update(1 / 60, idle)
+    for (const event of world.consumeEvents()) {
+      if (event.kind === 'boss_firework') fireworkCount += 1
+    }
+  }
+  assert.ok(fireworkCount >= 5, `celebration fires multi-burst screen fireworks (got ${fireworkCount})`)
+  assert.equal(run.choosing, true, 'opens upgrade selection once fireworks finish')
+  assert.equal(world.enemies.length, 0, 'no enemies spawn during firework celebration')
   assert.equal(world.chooseUpgrade(0), true)
   assert.equal(run.approach, BOSS_WAVE_INTERVAL)
   assert.equal(run.warningTriggered, false)
   assert.equal(run.boss, null)
 })
 
-test('the last expedition life ends the run and repeated updates cannot award another boss clear', () => {
+test('zero hull ends the expedition and repeated updates cannot award another boss clear', () => {
   const world = start()
-  world.lives = 1
+  world.hull = 1
   world.player.invulnerable = 0
-  world.loseLife()
+  world.takePlayerHit()
   for (let frame = 0; frame < 100; frame++) world.update(1 / 60, idle)
   assert.equal(world.state, 'gameover')
   assert.equal(world.expedition.cleared, 0)
   assert.equal(world.score, 0)
 })
 
-test('drafted upgrades change thrust, firing cadence, shell damage and reserves within their promised scope', () => {
-  function withUpgrade(upgrade) {
+test('boss rounds deal one hull point and a telegraphed strike deals two without draining hull every frame', () => {
+  for (const strike of [false, true]) {
+    const world = start(1)
+    const boss = world.expedition.boss = new BossFight('rift', '#fff', 0)
+    boss.layout(world.width, world.height, 1)
+    boss.phase = strike ? 'strike' : 'warning'
+    boss.timer = 10
+    world.player.invulnerable = 0
+    if (strike) boss.hazards.push({ ax: -100, ay: 0, bx: 100, by: 0, radius: 15, shape: 'band' })
+    boss.bullets.push({ x: 0, y: 0, vx: 0, vy: 0, radius: 5, angle: 0, life: 5, shape: 'orb', color: '#fff', dead: false })
+    world.update(1 / 60, idle)
+    assert.equal(world.hull, START_HULL - (strike ? 2 : 1))
+    assert.equal(boss.phase, strike ? 'strike' : 'warning')
+    assert.equal(world.player.alive, true)
+    for (let i = 0; i < 60; i++) world.update(1 / 60, idle)
+    assert.equal(world.hull, START_HULL - (strike ? 2 : 1))
+  }
+})
+
+test('drafted upgrades change thrust, firing cadence, shell damage and hull capacity within their promised scope', () => {
+  function withUpgrade(upgrade, hull = START_HULL, maxHull = START_HULL) {
     const world = start()
     const run = world.expedition
     run.cleared = 1
     run.choosing = true
     run.stages[0].choices = [upgrade]
+    world.hull = hull
+    world.maxHull = maxHull
     assert.ok(world.chooseUpgrade(0))
     return world
   }
@@ -178,8 +213,12 @@ test('drafted upgrades change thrust, firing cadence, shell damage and reserves 
   rapid.fire(0)
   assert.ok(Math.abs(normal.fireClock / rapid.fireClock - 1.2) < 1e-8)
   const reserve = withUpgrade('reserve')
-  assert.equal(reserve.lives, normal.lives + 1)
-  assert.equal(reserve.bombs, normal.bombs + 1)
+  assert.equal(reserve.hull, normal.hull + 1)
+  assert.equal(reserve.maxHull, normal.maxHull + 1)
+  assert.equal(withUpgrade('reserve', MAX_HULL, MAX_HULL).hull, MAX_HULL)
+  const damaged = withUpgrade('reserve', 2, MAX_HULL)
+  assert.equal(damaged.hull, 3)
+  assert.equal(damaged.maxHull, MAX_HULL)
   const impact = withUpgrade('impact')
   const boss = impact.expedition.boss = new BossFight('rift', '#ff48ed', 1)
   function hit(phase) {
@@ -194,10 +233,9 @@ test('drafted upgrades change thrust, firing cadence, shell damage and reserves 
   assert.equal(hit('open'), 1)
 
   const overclock = withUpgrade('overclock')
-  overclock.activateWeapon('lightning')
-  const base = start()
-  base.activateWeapon('lightning')
-  assert.ok(Math.abs(overclock.weaponTimer / base.weaponTimer - 1.4) < 1e-8)
+  overclock.fire(0)
+  assert.ok(Math.abs(overclock.bullets[0].vx / normal.bullets[0].vx - 1.2) < 1e-8)
+  assert.equal(overclock.fireClock, normal.fireClock)
 
   const salvo = withUpgrade('salvo')
   salvo.fire(0)
@@ -222,7 +260,7 @@ test('geometric bosses construct destructible sub-parts, stagger on armor break,
     for (let i = 0; i < 25; i++) world.update(1 / 60, idle)
     assert.ok(boss.bullets.length > 0 || kind === 'lance', `${kind} fires geometric projectiles`)
 
-    // Destroying all sub-parts drops weapon pickups and staggers the boss core open.
+    // Destroying all sub-parts releases salvage and staggers the boss core open.
     boss.phase = 'warning'
     boss.timer = 1.2
     const initialCore = boss.health
@@ -235,7 +273,8 @@ test('geometric bosses construct destructible sub-parts, stagger on armor break,
     assert.equal(boss.phase, 'open')
     assert.equal(boss.armorBroken, true)
     assert.ok(boss.health < initialCore, 'breaking parts splashes damage into core HP')
-    assert.ok(world.weaponPickups.some((p) => !p.dead), 'destroying boss parts drops a weapon pickup')
+    assert.equal(world.geoms.length, boss.parts.length * 5)
+    assert.equal(world.weaponPickups.length, 0)
 
     // Rendering every geometric boss in instanced & direct modes succeeds cleanly.
     const r = new VectorRenderer(8192, true)

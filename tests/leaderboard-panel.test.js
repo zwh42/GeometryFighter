@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const { LeaderboardPanel } = require('../assets/scripts/leaderboard-panel.ts')
 const { VectorRenderer } = require('../assets/scripts/renderer.ts')
 
-const MESSAGE = '星火未灭\nSPARKS REMAIN'
+const MESSAGE = 'SHIP LOST\nSPARKS REMAIN'
 
 function snapshot(currentRank = null) {
   const entries = Array.from({ length: 5 }, (_, index) => ({ id: `run-${index}`, score: 5000 - index * 1000, rank: index + 1, current: index + 1 === currentRank, legacy: false }))
@@ -15,7 +15,7 @@ function snapshot(currentRank = null) {
 
 function result(currentRank, offers = {}) {
   const panel = new LeaderboardPanel((width, height) => ({ width, height }))
-  panel.show(snapshot(currentRank), 'survival', { message: MESSAGE, revive: offers.revive ?? false, share: offers.share ?? false })
+  panel.show(snapshot(currentRank), 'expedition', { message: MESSAGE, share: offers.share ?? false })
   return panel
 }
 
@@ -55,7 +55,7 @@ function labelFor(panel, part) {
 
 const EVERY_PANEL = [
   ['a result', () => result(3)],
-  ['a result offering a revive and a share', () => result(3, { revive: true, share: true })],
+  ['a result offering a share', () => result(3, { share: true })],
   ['a first-place result', () => result(1)],
   ['a ranking browser', browser]
 ]
@@ -99,138 +99,126 @@ test('only the portrait panel has room for the friend picture, and nothing is pr
 
     layout(panel, LANDSCAPE)
     assert.equal(panel.showsFriendArea, false, `${name} in landscape`)
-    assert.ok(!strings(panel).some((text) => text.includes('好友排行')), 'and its heading goes with it')
+    assert.ok(!strings(panel).some((text) => text.includes('FRIENDS')), 'and its heading goes with it')
   }
 })
 
 test('the friend heading says when the platform has no friend rankings', () => {
   const panel = result(3)
   layout(panel, PORTRAIT)
-  assert.ok(strings(panel).some((text) => text.includes('只显示同样玩过的微信好友')))
+  assert.ok(strings(panel).some((text) => text.includes('微信好友榜 · 点击刷新')))
   panel.setFriendsAvailable(false)
-  assert.ok(strings(panel).some((text) => text.includes('仅在微信小游戏内可用')))
-  assert.ok(!strings(panel).some((text) => text.includes('只显示同样玩过的微信好友')))
+  assert.ok(strings(panel).some((text) => text.includes('请在微信中查看')))
+  assert.ok(!strings(panel).some((text) => text.includes('微信好友榜 · 点击刷新')))
 })
 
 test('a result shows the defeat title, the exact historical rank and the score', () => {
   const portrait = result(87)
   layout(portrait, PORTRAIT)
   const wide = strings(portrait)
-  assert.ok(wide.includes('星火未灭'))
+  assert.ok(wide.includes('SHIP LOST'))
   assert.ok(wide.includes('SPARKS REMAIN'))
-  assert.ok(wide.includes('NO. 87 · 历史第 87 名'))
-  assert.ok(wide.includes('YOU 00000050'))
-  assert.ok(wide.some((text) => text.includes('本机 TOP 5')))
+  assert.ok(wide.includes('本机第 87 名'))
+  assert.ok(wide.includes('本局 00000050'))
+  assert.ok(wide.some((text) => text.includes('本机前五')))
 
   const sideways = result(87)
   layout(sideways, LANDSCAPE)
   const narrow = strings(sideways)
-  assert.ok(narrow.includes('NO. 87'), 'the narrow column keeps the rank number')
-  assert.ok(narrow.some((text) => text.includes('历史第 87 名')), 'and moves its context onto its own line')
-  assert.ok(narrow.includes('YOU 00000050'))
-  assert.ok(!narrow.includes('NO. 87 · 历史第 87 名'))
+  assert.ok(narrow.includes('第 87 名'), 'the narrow column keeps the rank number')
+  assert.ok(narrow.some((text) => text.includes('本机第 87 名')), 'and moves its context onto its own line')
+  assert.ok(narrow.includes('本局 00000050'))
+  assert.deepEqual(narrow.filter(text => text.endsWith('第 87 名')), ['第 87 名', '本机第 87 名'])
 })
 
-test('each mode is named on its own result', () => {
-  for (const [mode, name] of [['expedition', '首领远征'], ['survival', '经典进化']]) {
-    const panel = new LeaderboardPanel((width, height) => ({ width, height }))
-    panel.show(snapshot(2), mode, { message: '本局落幕\nGAME OVER', revive: false })
-    layout(panel, PORTRAIT)
-    assert.ok(strings(panel).some((text) => text.includes(name)), mode)
-    assert.ok(strings(panel).includes('NO. 02 · 历史第 2 名'))
-  }
+test('results show the expedition name with the local rank', () => {
+  const panel = result(2)
+  layout(panel, PORTRAIT)
+  assert.ok(strings(panel).some(text => text.includes('首领远征')))
+  assert.ok(strings(panel).includes('本机第 2 名'))
 })
 
 test('large valid scores stay exact while empty rows stay visibly empty', () => {
   const panel = result(1)
   const entry = { id: 'current', score: Number.MAX_SAFE_INTEGER, rank: 1, current: true, legacy: false }
-  panel.show({ entries: [entry], current: entry, total: 1, persistence: 'saved' }, 'expedition', { message: '本局落幕\nGAME OVER', revive: false })
+  panel.show({ entries: [entry], current: entry, total: 1, persistence: 'saved' }, 'expedition', { message: '远征结束\n任务结束' })
   layout(panel, PORTRAIT)
   const texts = strings(panel)
   assert.equal(texts.filter((text) => text.includes(String(Number.MAX_SAFE_INTEGER))).length, 2)
   assert.equal(texts.filter((text) => text.includes('--------')).length, 4)
   assert.ok(texts.some((text) => text.includes('首领远征')))
-  assert.ok(texts.includes('共 1 位上榜 · 绿色是你') === false, 'the friend picture owns its own footer')
+  assert.ok(texts.includes('共 1 位玩家 · 绿色为你的成绩') === false, 'the friend picture owns its own footer')
 })
 
 test('only the buttons a result offers respond, at their own hit areas', () => {
   const plain = result(3)
   layout(plain, PORTRAIT)
-  assert.equal(plain.actionAt(labelFor(plain, 'RETRY').x, labelFor(plain, 'RETRY').y), 'retry')
-  assert.equal(plain.actionAt(labelFor(plain, 'MENU').x, labelFor(plain, 'MENU').y), 'menu')
-  assert.equal(plain.reviveOffered, false)
+  assert.equal(plain.actionAt(labelFor(plain, '再战').x, labelFor(plain, '再战').y), 'retry')
+  assert.equal(plain.actionAt(labelFor(plain, '回主页').x, labelFor(plain, '回主页').y), 'menu')
   assert.ok(!strings(plain).some((text) => text.includes('WATCH AD')))
-  assert.ok(!strings(plain).some((text) => text.includes('CHALLENGE')))
-  // The empty upper row and the friend picture are not buttons.
+  assert.ok(!strings(plain).some((text) => text.includes('邀请挑战')))
+  // The table itself also accepts the advertised refresh gesture.
   assert.equal(plain.actionAt(0, PORTRAIT.height / 2 - PORTRAIT.menu - 884), null)
-  assert.equal(plain.actionAt(plain.friendArea.x, plain.friendArea.y), null)
+  assert.equal(plain.actionAt(plain.friendArea.x, plain.friendArea.y), 'refresh')
   assert.equal(plain.actionAt(0, -700), null)
 
-  const offered = result(3, { revive: true, share: true })
+  const offered = result(3, { share: true })
   layout(offered, PORTRAIT)
-  assert.equal(offered.reviveOffered, true)
-  assert.equal(offered.actionAt(labelFor(offered, 'WATCH AD').x, labelFor(offered, 'WATCH AD').y), 'revive')
-  assert.equal(offered.actionAt(labelFor(offered, 'CHALLENGE').x, labelFor(offered, 'CHALLENGE').y), 'share')
-  assert.equal(offered.actionAt(labelFor(offered, 'RETRY').x, labelFor(offered, 'RETRY').y), 'retry')
-  assert.equal(offered.actionAt(labelFor(offered, 'MENU').x, labelFor(offered, 'MENU').y), 'menu')
+  assert.equal(offered.actionAt(labelFor(offered, '邀请挑战').x, labelFor(offered, '邀请挑战').y), 'share')
+  assert.equal(offered.actionAt(labelFor(offered, '再战').x, labelFor(offered, '再战').y), 'retry')
+  assert.equal(offered.actionAt(labelFor(offered, '回主页').x, labelFor(offered, '回主页').y), 'menu')
   // The three lower buttons sit side by side without sharing space.
-  const lower = ['RETRY', 'CHALLENGE', 'MENU'].map((part) => box(labelFor(offered, part)))
+  const lower = ['再战', '邀请挑战', '回主页'].map((part) => box(labelFor(offered, part)))
   assert.ok(lower[0].x + lower[0].width / 2 < lower[1].x - lower[1].width / 2)
   assert.ok(lower[1].x + lower[1].width / 2 < lower[2].x - lower[2].width / 2)
 
-  // A short panel offers the revive on the same single row as retry and menu.
-  const sideways = result(3, { revive: true, share: true })
+  // A short panel puts retry and menu on one row.
+  const sideways = result(3, { share: true })
   layout(sideways, LANDSCAPE)
-  assert.equal(sideways.actionAt(labelFor(sideways, 'REVIVE').x, labelFor(sideways, 'REVIVE').y), 'revive')
-  assert.equal(sideways.actionAt(labelFor(sideways, 'RETRY').x, labelFor(sideways, 'RETRY').y), 'retry')
-  assert.equal(sideways.actionAt(labelFor(sideways, 'MENU').x, labelFor(sideways, 'MENU').y), 'menu')
-  assert.ok(!strings(sideways).some((text) => text.includes('CHALLENGE')), 'sharing needs a layout with room for its button')
+  assert.equal(sideways.actionAt(labelFor(sideways, '再战').x, labelFor(sideways, '再战').y), 'retry')
+  assert.equal(sideways.actionAt(labelFor(sideways, '回主页').x, labelFor(sideways, '回主页').y), 'menu')
+  assert.ok(!strings(sideways).some((text) => text.includes('邀请挑战')), 'sharing needs a layout with room for its button')
 })
 
 test('the ranking browser shows expedition standings cleanly and never offers a run action', () => {
   const panel = browser()
   layout(panel, PORTRAIT)
   assert.equal(panel.isBrowsing, true)
-  assert.equal(panel.reviveOffered, false)
+  assert.ok(strings(panel).includes('排行榜'))
   assert.ok(strings(panel).includes('首领远征'))
-  assert.ok(strings(panel).includes('BOSS EXPEDITION'))
-  assert.equal(panel.actionAt(labelFor(panel, 'BACK').x, labelFor(panel, 'BACK').y), 'close')
-  assert.ok(strings(panel).includes('本机最高 00005000'))
-  assert.ok(strings(panel).includes('共 5 局'))
-  for (const part of ['RETRY', 'MENU', 'WATCH AD', 'YOU ']) assert.ok(!strings(panel).some((text) => text.includes(part)), part)
+  assert.equal(panel.actionAt(labelFor(panel, '返回').x, labelFor(panel, '返回').y), 'close')
+  assert.ok(strings(panel).includes('最高 00005000'))
+  assert.ok(strings(panel).includes('已出击 5 局'))
+  for (const part of ['再战', '回主页', 'WATCH AD', '本局 ']) assert.ok(!strings(panel).some((text) => text.includes(part)), part)
 
-  panel.browse(snapshot(), 'survival')
-  assert.ok(strings(panel).includes('经典进化'))
-  assert.ok(strings(panel).includes('EVOLVED'))
 })
 
-test('keys map to what the panel offers: straight back in, out, visible modes, the revive, a share', () => {
+test('keys map to what the panel offers: retry, back, and share', () => {
   const plain = result(3)
   assert.equal(plain.keyAction('enter'), 'retry')
   assert.equal(plain.keyAction('escape'), 'menu')
-  assert.equal(plain.keyAction('1'), 'expedition')
+  assert.equal(plain.keyAction('1'), null)
   assert.equal(plain.keyAction('2'), null)
   assert.equal(plain.keyAction('3'), null)
   assert.equal(plain.keyAction('v'), null, 'no revive is offered')
   assert.equal(plain.keyAction('s'), null, 'no share is offered')
   assert.equal(plain.keyAction('q'), null)
 
-  const offered = result(3, { revive: true, share: true })
-  assert.equal(offered.keyAction('v'), 'revive')
+  const offered = result(3, { share: true })
   assert.equal(offered.keyAction('s'), 'share')
 
   const browsing = browser()
   assert.equal(browsing.keyAction('enter'), 'close')
   assert.equal(browsing.keyAction('escape'), 'close')
-  assert.equal(browsing.keyAction('1'), 'expedition')
+  assert.equal(browsing.keyAction('1'), null)
   assert.equal(browsing.keyAction('v'), null)
   assert.equal(browsing.keyAction('s'), null)
 })
 
 test('a hidden panel shows nothing and responds to nothing', () => {
-  const panel = result(3, { revive: true })
+  const panel = result(3)
   layout(panel, PORTRAIT)
-  const button = labelFor(panel, 'WATCH AD')
+  const button = labelFor(panel, '再战')
   panel.hide()
   assert.equal(panel.visible, false)
   assert.equal(panel.actionAt(button.x, button.y), null)
@@ -242,15 +230,15 @@ test('a panel that is squeezed gives up rows and lines instead of overlapping th
   const roomy = result(3)
   layout(roomy, LANDSCAPE)
   assert.equal(strings(roomy).filter((text) => /^[> ]\s\d\d\s+\d{8}/.test(text)).length, 5, 'five rows when they fit')
-  assert.ok(strings(roomy).includes('YOU 00003000'), 'the score line fits too')
-  assert.ok(strings(roomy).some((text) => text.includes('历史第 3 名')))
+  assert.ok(strings(roomy).includes('本局 00003000'), 'the score line fits too')
+  assert.ok(strings(roomy).some((text) => text.includes('本机第 3 名')))
 
   const squeezed = result(3)
   layout(squeezed, CRAMPED)
   const rows = strings(squeezed).filter((text) => /^[> ]\s\d\d\s+\d{8}/.test(text))
   assert.ok(rows.length >= 1 && rows.length < 5, `${rows.length} rows when the panel is short`)
-  assert.ok(strings(squeezed).includes('星火未灭'), 'the defeat title is the last thing to go')
-  assert.ok(!strings(squeezed).includes('YOU 00003000'), 'the score line yields to the buttons')
+  assert.ok(strings(squeezed).includes('SHIP LOST'), 'the defeat title is the last thing to go')
+  assert.ok(!strings(squeezed).includes('本局 00003000'), 'the score line yields to the buttons')
   for (let first = 0; first < shown(squeezed).length; first += 1) {
     for (let second = first + 1; second < shown(squeezed).length; second += 1) {
       assert.ok(!overlaps(box(shown(squeezed)[first]), box(shown(squeezed)[second])), `${shown(squeezed)[first].string} / ${shown(squeezed)[second].string}`)
@@ -259,7 +247,7 @@ test('a panel that is squeezed gives up rows and lines instead of overlapping th
 })
 
 test('panel rendering stays small and a hidden panel adds no geometry', () => {
-  const panel = result(3, { revive: true, share: true })
+  const panel = result(3, { share: true })
   layout(panel, PORTRAIT)
   const renderer = new VectorRenderer()
   panel.render(renderer)
@@ -282,4 +270,34 @@ test('the compact labels are built only when a short viewport first appears', ()
   assert.ok(compactCount > portraitCount)
   layout(panel, LANDSCAPE)
   assert.equal(made.length, compactCount, 'and the compact set is built once')
+})
+
+test('forge airframe silhouette hides when switching a result screen to the pilot ranks view', () => {
+  const { RankCollection } = require('../assets/scripts/ranks.ts')
+  const storage = new Map()
+  const rankCollection = new RankCollection({ storageGet: k => storage.get(k) || '', storageSet: (k, v) => storage.set(k, v) }).snapshot()
+  const panel = new LeaderboardPanel((width, height) => ({ width, height }))
+  panel.show(snapshot(2), 'forge', {
+    message: MESSAGE,
+    airframe: { frame: 'lance', fire: 2, armor: 1, plates: 1, mod: null },
+    rankCollection
+  })
+  layout(panel, PORTRAIT)
+  const standingsRenderer = new VectorRenderer()
+  panel.render(standingsRenderer)
+
+  const panelWithoutFrame = new LeaderboardPanel((width, height) => ({ width, height }))
+  panelWithoutFrame.show(snapshot(2), 'forge', { message: MESSAGE, rankCollection })
+  layout(panelWithoutFrame, PORTRAIT)
+  const plainRenderer = new VectorRenderer()
+  panelWithoutFrame.render(plainRenderer)
+  assert.ok(standingsRenderer.vertexCount > plainRenderer.vertexCount, 'standings renders the airframe silhouette')
+
+  panel.setViewingRanks(true)
+  panelWithoutFrame.setViewingRanks(true)
+  const ranksWithFrame = new VectorRenderer()
+  const ranksPlain = new VectorRenderer()
+  panel.render(ranksWithFrame)
+  panelWithoutFrame.render(ranksPlain)
+  assert.equal(ranksWithFrame.vertexCount, ranksPlain.vertexCount, 'ranks view hides the forge airframe silhouette')
 })

@@ -3,7 +3,7 @@
   "modules": {
     "configs": {
       "defaultConfig": {
-        "name": "Geometry Fighter",
+        "name": "几何空战",
         "cache": {
           "base": {
             "_value": true

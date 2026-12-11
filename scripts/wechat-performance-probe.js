@@ -5,7 +5,7 @@
  * Does not represent natural gameplay or actual phone performance.
  */
 (() => {
-  const app = globalThis.__geometryFighter
+  const app = globalThis.__novaBreach
   if (!app) throw new Error('Select gameContext first')
   const gl = app.sink.gl
   const extension = gl.getExtension('EXT_disjoint_timer_query')

@@ -6,9 +6,8 @@
 
 import { cloudScoreValue, createOpenDataRuntime } from './open-data.ts'
 import type { OpenDataApi, SharedCanvas } from './open-data.ts'
-import { highScoreKey } from './leaderboard.ts'
 import type { RankingHost } from './platform.ts'
-import { GAME_MODES } from './simulation.ts'
+import { LocalLeaderboard } from './leaderboard.ts'
 
 export interface PreviewDocument {
   createElement(tag: 'canvas'): unknown
@@ -26,15 +25,13 @@ export const PREVIEW_VIEWER_KEY = 'geometry-fighter-viewer-token'
 
 const REPLY_MS = 150
 
-type GameModeName = (typeof GAME_MODES)[number]
-
-// Sample friends and their best score on each board, in GAME_MODES order.
-const SAMPLE_FRIENDS: readonly (readonly [string, ...number[]])[] = [
-  ['阿明', 1250, 2400, 3200],
-  ['小北', 8400, 15200, 21000],
-  ['老K', 36000, 98000, 88000],
-  ['橙子', 125000, 310000, 260000],
-  ['机器猫', 980000, 1400000, 1150000]
+// Sample friends and their expedition bests.
+const SAMPLE_FRIENDS: readonly (readonly [string, number, number])[] = [
+  ['小皮', 1250, 2750],
+  ['米拉', 8400, 9100],
+  ['红隼', 36000, 48500],
+  ['余烬', 125000, 78000],
+  ['像素', 980000, 640000]
 ]
 
 interface PreviewFriend {
@@ -68,18 +65,19 @@ export function createPreviewRanking(doc: PreviewDocument, storage: PreviewStora
     onMessage(handler) { listener = handler },
     getFriendCloudStorage({ keyList, success }) {
       const key = keyList[0]
-      const board = GAME_MODES.indexOf(key as GameModeName)
-      const data = friends.map((friend) => ({
+      const scoreSlot = key === 'forge' ? 1 : 0
+      const data = friends.filter(friend => friend.scores[scoreSlot] !== undefined).map((friend) => ({
         nickname: friend.nickname,
         avatarUrl: '',
-        KVDataList: [{ key, value: cloudScoreValue(friend.scores[board] ?? 0, '', Date.now() / 1000) }]
+        KVDataList: [{ key, value: cloudScoreValue(friend.scores[scoreSlot], '', Date.now() / 1000) }]
       }))
       // The viewer appears the way the real domain shows them: a row holding
       // their own stored best and their install token.
-      const best = Number(storage.getItem(highScoreKey(key as GameModeName)) ?? 0)
+      const records = new LocalLeaderboard({ storageGet: k => storage.getItem(k) ?? '', storageSet: (k, value) => storage.setItem(k, value) })
+      const best = records.snapshot(key === 'forge' ? 'forge' : 'expedition').entries[0]
       const viewer = storage.getItem(PREVIEW_VIEWER_KEY) ?? ''
-      if (Number.isSafeInteger(best) && best > 0) {
-        data.push({ nickname: '你', avatarUrl: '', KVDataList: [{ key, value: cloudScoreValue(best, viewer, Date.now() / 1000) }] })
+      if (best) {
+        data.push({ nickname: '你', avatarUrl: '', KVDataList: [{ key, value: cloudScoreValue(best.score, viewer, Date.now() / 1000) }] })
       }
       setTimeout(() => success({ data }), REPLY_MS)
     },

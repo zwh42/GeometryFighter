@@ -11,6 +11,8 @@ export interface LabelConfig {
   readonly align: 'left' | 'center' | 'right'
   readonly monospace: boolean
   readonly display?: boolean
+  readonly wordmark?: boolean
+  readonly fitText?: boolean
 }
 
 export type RasterHandle = unknown

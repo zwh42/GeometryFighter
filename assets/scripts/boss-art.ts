@@ -20,12 +20,20 @@ const RIFT_RIGHT_HALF: readonly number[] = [0.06, 1.05, 0.96, 0.42, 0.56, 0, 0.9
 const RIFT_LEFT_HALF: readonly number[] = [-0.06, 1.05, -0.96, 0.42, -0.56, 0, -0.96, -0.42, -0.06, -1.05, -0.3, -0.34, -0.14, 0, -0.3, 0.34]
 const MINE_CHASSIS: readonly number[] = [
   0, 1.08, 0.36, 0.62, 0.94, 0.54, 0.72, 0, 0.94, -0.54, 0.36, -0.62,
-  0, -1.08, -0.36, -0.62, -0.94, -0.54, -0.72, 0, -0.94, 0.54, -0.36, 0.62
+  0, -1.08, -0.36, -0.62, -0.94, -0.54, -0.72, 0, -0.94, 0.54, -0.36, 0.62,
 ]
 const LANCE_HULL: readonly number[] = [1.26, 0, 0.22, 0.46, -0.68, 0.88, -0.34, 0.22, -0.96, 0, -0.34, -0.22, -0.68, -0.88, 0.22, -0.46]
 const LANCE_CHEVRON: readonly number[] = [0.42, 0, -0.36, 0.46, -0.1, 0, -0.36, -0.46]
 const PYLON_HULL: readonly number[] = [0, 1.18, 0.68, 0.28, 0.42, -0.92, 0, -0.56, -0.42, -0.92, -0.68, 0.28]
 const THRUSTER_HULL: readonly number[] = [1.05, 0, -0.45, 0.68, -0.85, 0.24, -0.62, 0, -0.85, -0.24, -0.45, -0.68]
+const PRISM_CHASSIS: readonly number[] = [0, 1.18, 0.48, 0.32, 1.04, -0.6, 0, -0.48, -1.04, -0.6, -0.48, 0.32]
+const MIRROR_HULL: readonly number[] = [1.12, 0, 0.28, 0.72, -0.72, 0.44, -0.38, 0, -0.72, -0.44, 0.28, -0.72]
+const PETAL_HULL: readonly number[] = [1.22, 0, 0.44, 0.58, -0.48, 0.46, -0.86, 0, -0.48, -0.46, 0.44, -0.58]
+const LOTUS_STAR: readonly number[] = [
+  1.15, 0, 0.52, 0.24, 0.82, 0.82, 0.24, 0.52, 0, 1.15, -0.24, 0.52,
+  -0.82, 0.82, -0.52, 0.24, -1.15, 0, -0.52, -0.24, -0.82, -0.82, -0.24, -0.52,
+  0, -1.15, 0.24, -0.52, 0.82, -0.82, 0.52, -0.24
+]
 
 function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void {
   const active = boss.phase === 'strike' && boss.kind !== 'lance'
@@ -49,7 +57,6 @@ function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void 
         r.setWidth(1.8)
         r.setColor(COLORS.white, Math.floor(135 + (1 - countdown) * 115))
         r.neonPolygon(HEX_POLY, h.ax, h.ay, h.radius * countdown, -elapsed * 0.7, 0.85)
-        // Crosshair geometry ticks inside hex
         const tick = h.radius * 0.35
         r.neonSegment(h.ax - tick, h.ay, h.ax + tick, h.ay, 0.55)
         r.neonSegment(h.ax, h.ay - tick, h.ax, h.ay + tick, 0.55)
@@ -74,7 +81,6 @@ function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void 
     r.neonSegment(h.ax - nx, h.ay - ny, h.bx - nx, h.by - ny, active ? 0.95 : 0.72)
 
     if (shape === 'lane' && !active) {
-      // Animated geometric vector chevrons showing the lance dash direction.
       const step = Math.max(46, h.radius * 1.5)
       const count = Math.min(8, Math.max(2, Math.floor(length / step)))
       const slide = (elapsed * 3.6) % 1
@@ -94,7 +100,6 @@ function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void 
         r.neonSegment(backX + uy * wing, backY - ux * wing, tipX, tipY, 0.85)
       }
     } else if (shape === 'band') {
-      // Centerline converges visually as strike approaches.
       r.setWidth(active ? h.radius * 0.52 : 1.6 + (1 - countdown) * 3.2)
       r.setColor(active ? COLORS.white : COLORS.cyan, active ? 245 : Math.floor(85 + (1 - countdown) * 145))
       r.neonSegment(h.ax, h.ay, h.bx, h.by, active ? 0.98 : 0.78)
@@ -128,18 +133,19 @@ export function drawBossOpaqueMasks(r: VectorRenderer, boss: BossFight): void {
     r.disc(part.x, part.y, part.radius * 0.82, 8)
   }
   const opening = boss.phase === 'open'
-  r.setColor(COLORS.background, 245)
-  r.disc(boss.x, boss.y, boss.radius * (opening ? 0.96 : 1.04), boss.kind === 'mine' ? 6 : 8)
+  r.setColor(boss.kind === 'vortex' ? '#070214' : COLORS.background, 248)
+  r.disc(boss.x, boss.y, boss.radius * (opening ? 0.96 : 1.04), boss.kind === 'mine' || boss.kind === 'prism' ? 6 : 8)
 }
 
 function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qualityTier: number): void {
   for (const part of boss.parts) {
     if (part.dead) continue
     const flashing = part.hitFlash > 0.02
-    const accent = flashing ? COLORS.white : boss.color
+    const partColor = part.kind === 'twin' ? (part.id === 0 ? COLORS.cyan : COLORS.magenta) : boss.color
+    const accent = flashing ? COLORS.white : partColor
     // Energy tether connecting the geometric sub-part back to the boss chassis.
     r.setWidth(boss.phase === 'strike' ? 3.2 : 2)
-    r.setColor(boss.color, boss.phase === 'strike' ? 190 : 105)
+    r.setColor(partColor, boss.phase === 'strike' ? 190 : 105)
     r.neonSegment(boss.x, boss.y, part.x, part.y, 0.6)
 
     r.setWidth(flashing ? 4.4 : 3)
@@ -163,11 +169,37 @@ function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qual
         r.setColor(COLORS.orange, 230)
         r.neonPolygon(TRI_POLY, part.x, part.y, part.radius * 0.62, elapsed * 2.8, 0.92)
       }
-    } else {
+    } else if (part.kind === 'thruster') {
       r.neonPolygon(THRUSTER_HULL, part.x, part.y, part.radius * 1.15, part.angle, 0.88)
       if (qualityTier >= 1) {
         r.setColor(COLORS.cyan, 230)
         r.glowOrb(part.x - Math.cos(part.angle) * part.radius * 0.7, part.y - Math.sin(part.angle) * part.radius * 0.7, part.radius * 0.55, 0.3, 0.95)
+      }
+    } else if (part.kind === 'mirror') {
+      r.neonPolygon(MIRROR_HULL, part.x, part.y, part.radius * 1.15, part.angle, 0.92)
+      if (qualityTier >= 1) {
+        r.setWidth(2.0)
+        r.setColor(COLORS.cyan, 235)
+        r.neonPolygon(TRI_POLY, part.x, part.y, part.radius * 0.54, -part.angle, 0.96)
+      }
+    } else if (part.kind === 'anchor') {
+      r.shockRing(part.x, part.y, part.radius * 1.05, 5.2, 0.88)
+      r.setWidth(2.4)
+      r.setColor(COLORS.violet, 235)
+      r.neonPolygon(DIAMOND_POLY, part.x, part.y, part.radius * 0.68, elapsed * 3.2, 0.94)
+    } else if (part.kind === 'twin') {
+      r.neonPolygon(OCT_POLY, part.x, part.y, part.radius * 1.08, part.angle, 0.92)
+      r.setWidth(2.4)
+      r.setColor(COLORS.white, 235)
+      r.neonPolygon(DIAMOND_POLY, part.x, part.y, part.radius * 0.62, -part.angle * 1.4, 0.94)
+      r.setColor(partColor, 220)
+      r.glowOrb(part.x, part.y, part.radius * 0.65, 0.35, 0.92)
+    } else {
+      // petal
+      r.neonPolygon(PETAL_HULL, part.x, part.y, part.radius * 1.12, part.angle, 0.9)
+      if (qualityTier >= 1) {
+        r.setColor(COLORS.gold, 220)
+        r.glowOrb(part.x, part.y, part.radius * 0.45, 0.25, 0.94)
       }
     }
 
@@ -196,7 +228,6 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
     r.setColor(color, 72)
     r.shockRing(x, y, radius * (opening ? 2.38 : 1.9) * (enraged ? 1.08 : 1), 3.6, 0.5)
   } else if (boss.kind === 'mine' && boss.livingParts >= 2) {
-    // Zero-allocation geometric truss connecting surviving forge nodes into a fortress polygon.
     r.setWidth(1.8)
     r.setColor(COLORS.orange, 90)
     let first: BossPart | null = null
@@ -208,6 +239,11 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
       prev = part
     }
     if (first && prev && first !== prev) r.neonSegment(prev.x, prev.y, first.x, first.y, 0.55)
+  } else if (boss.kind === 'twin' && boss.parts.length === 2 && !boss.parts[0].dead && !boss.parts[1].dead) {
+    // Live twin-core plasma bridge connecting Alpha & Beta cores.
+    r.setWidth(boss.phase === 'strike' ? 4.0 : 2.2)
+    r.setColor(COLORS.white, boss.phase === 'strike' ? 220 : 120)
+    r.neonSegment(boss.parts[0].x, boss.parts[0].y, boss.parts[1].x, boss.parts[1].y, 0.8)
   }
   drawBossParts(r, boss, elapsed, qualityTier)
 
@@ -227,7 +263,6 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
     r.setColor(hullColor, 255)
     r.neonPolygon(RIFT_RIGHT_HALF, x + c * splitGap, y + s * splitGap, radius, spin * 0.4, 0.9)
     r.neonPolygon(RIFT_LEFT_HALF, x - c * splitGap, y - s * splitGap, radius, spin * 0.4, 0.9)
-    // Inner counter-rotating octahedron crystal + fracture arcs across the seam.
     r.setWidth(2.6)
     r.setColor(opening ? COLORS.white : COLORS.cyan, 230)
     r.neonPolygon(DIAMOND_POLY, x, y, radius * (opening ? 0.62 : 0.48), -spin * 1.4, 0.92)
@@ -235,7 +270,6 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
     r.setColor(color, 180)
     r.neonPolygon(OCT_POLY, x, y, radius * 1.24, spin * 0.25, 0.68)
   } else if (boss.kind === 'orbit') {
-    // Concentric 3-layer geometric gyroscope astrolabe.
     r.setWidth(4.2)
     r.setColor(hullColor, 255)
     r.neonPolygon(OCT_POLY, x, y, radius * (opening ? 1.14 : 1.04), spin, 0.88)
@@ -245,7 +279,6 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
     r.setWidth(2.4)
     r.setColor(enraged ? COLORS.gold : color, 235)
     r.neonPolygon(TRI_POLY, x, y, radius * 0.48, spin * 2.4, 0.92)
-    // Radial gyroscope struts
     r.setWidth(1.6)
     r.setColor(color, 155)
     for (let i = 0; i < 4; i += 1) {
@@ -253,7 +286,6 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
       r.neonSegment(x + Math.cos(a) * radius * 0.5, y + Math.sin(a) * radius * 0.5, x + Math.cos(a) * radius * 1.05, y + Math.sin(a) * radius * 1.05, 0.7)
     }
   } else if (boss.kind === 'mine') {
-    // Hexagonal Star-Forge Fortress with 6 extending geometric piston arms.
     const piston = boss.phase === 'strike' ? 1.38 : boss.phase === 'warning' ? 1.18 : 0.94
     r.setWidth(4.4)
     r.setColor(hullColor, 255)
@@ -271,14 +303,12 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
         0.88
       )
     }
-  } else {
-    // Articulated Vector Interceptor with forward pincer blades & segmented chevron tail.
+  } else if (boss.kind === 'lance') {
     const heading = boss.hazards.length > 0
       ? Math.atan2(boss.hazards[0].by - boss.hazards[0].ay, boss.hazards[0].bx - boss.hazards[0].ax)
       : boss.heading
     const bx = -Math.cos(heading)
     const by = -Math.sin(heading)
-    // 3 articulated chevron tail vertebrae trailing behind the interceptor.
     r.setWidth(2.8)
     for (let seg = 1; seg <= 3; seg += 1) {
       const sway = Math.sin(elapsed * 8 - seg * 1.1) * radius * 0.12
@@ -287,11 +317,9 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
       r.setColor(color, Math.floor(220 - seg * 38))
       r.neonPolygon(LANCE_CHEVRON, tx, ty, radius * (0.78 - seg * 0.14), heading, 0.85)
     }
-    // Main swept-wing hull
     r.setWidth(4.4)
     r.setColor(hullColor, 255)
     r.neonPolygon(LANCE_HULL, x, y, radius, heading, 0.92)
-    // Inner spear ridge + charging pincer flares
     const flare = boss.phase === 'warning' ? 0.24 : boss.phase === 'strike' ? 0.08 : 0.16
     r.setWidth(2.6)
     r.setColor(COLORS.cyan, 235)
@@ -305,6 +333,56 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
         0.92
       )
     }
+  } else if (boss.kind === 'prism') {
+    // Crystalline Laser-Refraction Monolith with counter-rotating triangular prism facets!
+    r.setWidth(4.4)
+    r.setColor(hullColor, 255)
+    r.neonPolygon(PRISM_CHASSIS, x, y, radius * 1.06, spin * 0.5, 0.94)
+    r.setWidth(3.0)
+    r.setColor(opening ? COLORS.white : COLORS.cyan, 240)
+    r.neonPolygon(TRI_POLY, x, y, radius * 0.82, -spin * 1.15, 0.94)
+    r.setWidth(2.2)
+    r.setColor(COLORS.gold, 225)
+    r.neonPolygon(TRI_POLY, x, y, radius * 0.56, spin * 1.85 + Math.PI, 0.96)
+  } else if (boss.kind === 'vortex') {
+    // Singularity Accretion Vortex: blazing double event-horizon rings + inward spiral blades.
+    const pulse = Math.sin(elapsed * 8) * radius * 0.08
+    r.setColor(hullColor, 245)
+    r.shockRing(x, y, radius * 1.08 + pulse, 8.5, 0.88)
+    r.setColor(COLORS.violet, 215)
+    r.shockRing(x, y, radius * 1.36 - pulse * 0.6, 5.5, 0.72)
+    r.setWidth(3.2)
+    r.setColor(opening ? COLORS.white : COLORS.cyan, 240)
+    for (let arm = 0; arm < 4; arm += 1) {
+      const a = -spin * 1.8 + arm * Math.PI * 0.5
+      r.neonArc(x, y, radius * 0.72, a, a + 1.05, 0.92)
+    }
+    r.setWidth(2.2)
+    r.setColor(COLORS.magenta, 210)
+    r.neonPolygon(HEX_POLY, x, y, radius * 0.52, spin * 2.2, 0.88)
+  } else if (boss.kind === 'twin') {
+    // Gemini Nexus Chassis: dual interlocked diamond prism linking Alpha Cyan & Beta Magenta.
+    r.setWidth(4.2)
+    r.setColor(hullColor, 255)
+    r.neonPolygon(DIAMOND_POLY, x, y, radius * 1.06, spin * 0.75, 0.92)
+    r.setWidth(3.0)
+    r.setColor(COLORS.cyan, 235)
+    r.neonPolygon(HEX_POLY, x, y, radius * 0.78, -spin * 1.1, 0.9)
+    r.setWidth(2.4)
+    r.setColor(COLORS.magenta, 235)
+    r.neonPolygon(DIAMOND_POLY, x, y, radius * 0.52, spin * 2.1 + Math.PI * 0.25, 0.94)
+  } else {
+    // Lotus Danmaku Spire: ornate 8-pointed blooming geometric mandala!
+    const bloomScale = boss.phase === 'strike' ? 1.16 : opening ? 1.12 : 1.0
+    r.setWidth(4.2)
+    r.setColor(hullColor, 255)
+    r.neonPolygon(LOTUS_STAR, x, y, radius * bloomScale, spin * 0.45, 0.92)
+    r.setWidth(2.8)
+    r.setColor(opening ? COLORS.white : COLORS.gold, 235)
+    r.neonPolygon(OCT_POLY, x, y, radius * 0.74, -spin * 1.25, 0.9)
+    r.setWidth(2.2)
+    r.setColor(COLORS.cyan, 225)
+    r.neonPolygon(HEX_POLY, x, y, radius * 0.48, spin * 1.9, 0.94)
   }
 
   // Rotating containment arcs & vulnerable glowing core!

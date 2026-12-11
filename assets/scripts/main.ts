@@ -29,18 +29,14 @@ function boot(): void {
   // both backends can be compared on the same build.
   const directPreview = !globalThis.wx && previewFlags().get('renderer') === 'direct'
   app.renderer.setInstanced(surface.instanced && !directPreview)
-  ;(globalThis as { __geometryFighter?: GameApp }).__geometryFighter = app
+  ;(globalThis as { __novaBreach?: GameApp }).__novaBreach = app
   if (!globalThis.wx) armWebPreviewDemo(app)
   app.start()
 }
 
-// Browser-preview stand-ins for what only the mini-game has: friend rankings
-// drawn from a sample list, and — with `?ads` — a rewarded video that resolves
-// by itself (`?ads&ad=skip` for one the player abandons).
+// The browser preview draws a sample leaderboard through the open data runtime.
 function armWebPreview(platform: WebPlatform, win: WebWindow, doc: WebDocument): void {
-  const flags = previewFlags()
   platform.attachRanking(createPreviewRanking(doc, win.localStorage))
-  if (flags.has('ads')) platform.enablePreviewAds(flags.get('ad') !== 'skip')
 }
 
 // Browser-preview-only art QA hook: `?demo=play|boss|missile|showcase` starts a hands-free

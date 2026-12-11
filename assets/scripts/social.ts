@@ -1,10 +1,9 @@
 // The main-domain half of friend rankings. It never sees a friend: it hands
 // the open data domain a board key, a picture size and the live score, then
-// presents whatever comes back as an image overlay. It also owns the two
-// things only the main domain can do — storing the viewer's own score in the
-// cloud, and the install token that lets the open data domain recognise it.
+// presents whatever comes back as an image overlay. The open data domain
+// also compares completed scores with the player's existing cloud record.
 
-import { STANDINGS_IMAGE, TARGET_IMAGE, cloudScoreValue, rankingKeyOf } from './open-data.ts'
+import { STANDINGS_IMAGE, TARGET_IMAGE, rankingKeyOf } from './open-data.ts'
 import type { RankingMessage } from './open-data.ts'
 import type { PlatformHost, RankingHost } from './platform.ts'
 
@@ -39,10 +38,6 @@ const TARGET_INTERVAL_FRAMES = 15
 // While standings are on screen their canvas is re-uploaded on this cadence:
 // the open data domain finishes drawing on its own schedule.
 const STANDINGS_INTERVAL_FRAMES = 6
-// During play the cloud copy of the score lags by at most this much, so a
-// busy minute does not become a stream of writes.
-const PUBLISH_INTERVAL_MS = 15000
-
 type Storage = Pick<PlatformHost, 'storageGet' | 'storageSet'>
 
 // A random install token. It identifies this player's own row and carries no
@@ -71,11 +66,6 @@ export class SocialLink {
   readonly target: ImageOverlay
   readonly viewer: string
   private readonly host: RankingHost | null
-  private readonly platform: PlatformHost
-  private readonly cloudBest = new Map<string, number>()
-  private readonly pendingPublishes = new Map<string, number>()
-  private publishing = false
-  private lastPublishAt = Number.NEGATIVE_INFINITY
   private frame = 0
   private lastTargetFrame = Number.NEGATIVE_INFINITY
   private standingsVisible = false
@@ -83,7 +73,6 @@ export class SocialLink {
   private key = ''
 
   constructor(platform: PlatformHost) {
-    this.platform = platform
     this.host = platform.ranking ?? null
     this.available = this.host !== null
     this.viewer = this.available ? loadViewerToken(platform) : ''
@@ -91,51 +80,19 @@ export class SocialLink {
     this.target = { source: this.host?.canvas ?? null, revision: 0, x: 0, y: 0, width: TARGET_WIDTH, height: TARGET_HEIGHT }
   }
 
-  // Stores the player's best for a board, and only when it improved on the
-  // last value this session stored. Safe to call every frame: unflushed calls
-  // are spaced out, and the next call after the interval catches up.
-  publishScore(key: string, score: number, flush = false): void {
-    const save = this.platform.saveRankingScore
-    if (!save || !Number.isFinite(score) || score <= (this.cloudBest.get(key) ?? 0)) return
-    if (!flush && Date.now() - this.lastPublishAt < PUBLISH_INTERVAL_MS) return
-    this.lastPublishAt = Date.now()
-    this.cloudBest.set(key, score)
-    this.pendingPublishes.set(key, score)
-    if (this.publishing) return
-    this.publishing = true
-    void this.drainPublishes()
-  }
-
-  private async drainPublishes(): Promise<void> {
-    const save = this.platform.saveRankingScore
-    if (!save) {
-      this.publishing = false
-      return
-    }
-    try {
-      for (const [key, score] of this.pendingPublishes) {
-        this.pendingPublishes.delete(key)
-        let stored = false
-        try {
-          stored = await save.call(this.platform, key, cloudScoreValue(score, this.viewer, Date.now() / 1000))
-        } catch {
-          stored = false
-        }
-        // A failed write must not block a retry of the same score later.
-        if (!stored && (this.cloudBest.get(key) ?? 0) <= score) this.cloudBest.delete(key)
-      }
-    } finally {
-      this.publishing = false
-    }
+  publishScore(mode: string, score: number): void {
+    const key = rankingKeyOf(mode)
+    if (key === null || !Number.isFinite(score) || score < 0) return
+    this.post({ type: 'publish', key, score, viewer: this.viewer })
   }
 
   // Opens the standings for a board inside the given area of the panel.
-  showStandings(mode: string, challenge = 0): boolean {
+  showStandings(mode: string, challenge = 0, refresh = false): boolean {
     const key = rankingKeyOf(mode)
     if (!this.host || key === null) return false
     this.key = key
     this.standingsVisible = true
-    this.post({ type: 'ranking', key, width: STANDINGS_IMAGE.width, height: STANDINGS_IMAGE.height, viewer: this.viewer, challenge: Math.max(0, Math.floor(challenge)) })
+    this.post({ type: 'ranking', key, width: STANDINGS_IMAGE.width, height: STANDINGS_IMAGE.height, viewer: this.viewer, challenge: Math.max(0, Math.floor(challenge)), refresh })
     this.standings.revision += 1
     return true
   }
@@ -191,11 +148,13 @@ export class SocialLink {
     if (!host) return
     try {
       // WeChat gives the main domain ownership of the shared canvas dimensions.
-      if (host.canvas.width !== message.width) host.canvas.width = message.width
-      if (host.canvas.height !== message.height) host.canvas.height = message.height
+      if (message.type !== 'publish') {
+        if (host.canvas.width !== message.width) host.canvas.width = message.width
+        if (host.canvas.height !== message.height) host.canvas.height = message.height
+      }
       host.postMessage(message)
     } catch (error) {
-      console.error('开放数据域消息发送失败', error)
+      console.error('Could not send message to the open-data context', error)
     }
   }
 }

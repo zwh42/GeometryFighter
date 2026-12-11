@@ -33,26 +33,25 @@ export const BACKGROUND_THEMES = [
 ] as const satisfies readonly BackgroundTheme[]
 
 export const TYPOGRAPHY = {
-  display: 92,
+  display: 40,
   displayLineHeight: 160,
-  hudPrimary: 23,
-  hudSecondary: 18,
-  subtitle: 22,
+  hudPrimary: 30,
+  hudSecondary: 25,
   prompt: 20,
-  message: 32,
+  message: 36,
   lineHeightExtra: 4,
-  outlineWidth: 2
+  outlineWidth: 1
 } as const
 
 export const TITLE_GLOW = {
   cyan: COLORS.cyan,
   magenta: COLORS.magenta,
-  cyanSpread: 1.09,
-  magentaSpread: 1.22,
-  cyanOffsetX: -5,
-  magentaOffsetX: 5,
-  cyanAlpha: 64,
-  magentaAlpha: 42
+  cyanSpread: 1.025,
+  magentaSpread: 1.04,
+  cyanOffsetX: -2,
+  magentaOffsetX: 2,
+  cyanAlpha: 32,
+  magentaAlpha: 14
 } as const
 
 export const TITLE_HALO = {
@@ -78,7 +77,6 @@ export const TOUCH = {
   sectorRadius: 62,
   headingRay: 54,
   defaultBottom: 78,
-  defaultSide: 90
 } as const
 
 export const LAYOUT = {
@@ -87,8 +85,7 @@ export const LAYOUT = {
   hudMinimumTop: 24,
   hudSafePadding: 12,
   hudColumnGap: 16,
-  titleY: 112,
-  subtitleY: -22,
+  titleY: 68,
   promptY: -82,
   messageY: 152,
   scoreWidth: 260,
@@ -304,25 +301,32 @@ export const WEAPON_PICKUP_ART = {
   homing: '#ff962a',
   split: '#ff48ed',
   ricochet: '#4dff67',
-  overload: '#ffe45c'
+  overload: '#ffe45c',
+  shield: '#5effa8'
+} as const
+
+export const LIGHTNING_ART = {
+  primary: { color: '#b457ff', edge: '#e1adff', core: COLORS.white, width: 19, coreWidth: 7.8 },
+  chain: { color: '#16baff', edge: '#70e8ff', core: '#dafaff', width: 10.5, coreWidth: 4.2 },
+  halo: '#842fff'
+} as const
+
+export const WEAPON_PICKUP_STYLE = {
+  plateFill: '#121928',
+  plateTint: '#362d14',
+  frameGold: '#ffe678',
+  beaconLight: '#fff6cc',
+  bracketColor: '#fffbe6'
 } as const
 
 export const WEAPON_PICKUP_LABELS = {
-  wingman: '双翼僚机',
-  lightning: '闪电死光',
-  homing: '追踪导弹',
-  split: '末端分裂弹',
-  ricochet: '折射棱弹',
-  overload: '超频散射'
-} as const
-
-export const WEAPON_PICKUP_ENGLISH = {
-  wingman: 'WINGMAN SQUAD',
-  lightning: 'ARC DEATH RAY',
-  homing: 'HOMING SALVO',
-  split: 'CLUSTER SPLIT',
-  ricochet: 'PRISM RICOCHET',
-  overload: 'OVERDRIVE FAN'
+  wingman: '僚机编队',
+  lightning: '电弧死光',
+  homing: '追踪齐射',
+  split: '集束裂弹',
+  ricochet: '棱镜弹射',
+  overload: '超载散射',
+  shield: '护盾'
 } as const
 
 export const SUPER_EVENT_ART = {
@@ -335,20 +339,11 @@ export const SUPER_EVENT_ART = {
   shield: '#5effa8'
 } as const
 
-export const SUPER_LABELS = {
-  turret: '自动炮塔',
-  homing: '蜂群导弹',
-  mines: '感应雷阵',
-  singularity: '友方奇点',
-  drone: '双无人机',
-  overload: '超频弹幕',
-  shield: '电弧护盾'
+export const DEATH_COPY = {
+  final: ['任务结束', '信号中断']
 } as const
 
-export const DEATH_COPY = {
-  respawn: ['SHIP LOST', 'REBUILDING'],
-  final: ['GAME OVER', 'SIGNAL LOST']
-} as const
+export const EXPEDITION_RESULT = { cleared: '远征通关', ended: '远征结束' } as const
 
 export const SUPPORT_ART = {
   shieldRadius: 28,
@@ -367,17 +362,7 @@ export const GEOM_ART = {
   glowAlpha: 72
 } as const
 
-export type ModeName = 'expedition' | 'survival'
-
-export const MODE_COPY: Readonly<Record<ModeName, { readonly name: string; readonly color: string; readonly english: string }>> = {
-  expedition: { name: '首领远征', color: COLORS.violet, english: 'BOSS EXPEDITION' },
-  survival: { name: '经典进化', color: COLORS.cyan, english: 'EVOLVED' }
-} as const
-
-export const BOMB_ART = {
-  core: COLORS.cyan,
-  spent: '#33586a',
-  flash: COLORS.white,
-  radius: 27,
-  ringGap: 4.5
+export const MODE_COPY = {
+  expedition: { name: '首领远征', color: COLORS.violet },
+  forge: { name: '战机构筑', color: '#87e6d5' }
 } as const

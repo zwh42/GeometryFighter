@@ -18,7 +18,7 @@ function webPlatform(navigator) {
   return new WebPlatform({ navigator }, {}, { style: {} })
 }
 
-test('super weapon requests one strong short WeChat vibration', () => {
+test('super weapons and ship destruction each request one strong short WeChat vibration', () => {
   const calls = []
   const platform = wechatPlatform(function (options) {
     assert.equal(typeof this.createCanvas, 'function')
@@ -30,18 +30,22 @@ test('super weapon requests one strong short WeChat vibration', () => {
   assert.equal(calls.length, 1)
   assert.equal(calls[0].type, 'heavy')
   assert.doesNotThrow(() => calls[0].fail({ errMsg: 'vibration unavailable' }))
+  platform.vibrateShipDestroyed()
+  assert.deepEqual(calls.map(call => call.type), ['heavy', 'heavy'])
 })
 
 test('WeChat haptics cannot interrupt combat when unavailable or rejected', () => {
   for (const vibrateShort of [undefined, () => { throw new Error('unsupported') }, ({ fail }) => fail()]) {
     const platform = wechatPlatform(vibrateShort)
     assert.doesNotThrow(() => platform.vibrateSuperWeapon())
+    assert.doesNotThrow(() => platform.vibrateShipDestroyed())
   }
 })
 
-test('super weapon requests one 35 ms browser vibration with the navigator receiver', () => {
+test('browser haptics request 35 ms for supers and 90 ms for ship destruction', () => {
   const calls = []
   const navigator = {
+    userActivation: { hasBeenActive: false },
     vibrate(duration) {
       assert.equal(this, navigator)
       calls.push(duration)
@@ -49,13 +53,20 @@ test('super weapon requests one 35 ms browser vibration with the navigator recei
     }
   }
 
-  webPlatform(navigator).vibrateSuperWeapon()
+  const platform = webPlatform(navigator)
+  platform.vibrateShipDestroyed()
+  assert.deepEqual(calls, [])
+  navigator.userActivation.hasBeenActive = true
+  platform.vibrateSuperWeapon()
+  platform.vibrateShipDestroyed()
 
-  assert.deepEqual(calls, [35])
+  assert.deepEqual(calls, [35, 90])
 })
 
 test('browser haptics cannot interrupt combat when missing, denied or throwing', () => {
   for (const navigator of [undefined, {}, { vibrate: () => false }, { vibrate: () => { throw new Error('denied') } }]) {
-    assert.doesNotThrow(() => webPlatform(navigator).vibrateSuperWeapon())
+    const platform = webPlatform(navigator)
+    assert.doesNotThrow(() => platform.vibrateSuperWeapon())
+    assert.doesNotThrow(() => platform.vibrateShipDestroyed())
   }
 })

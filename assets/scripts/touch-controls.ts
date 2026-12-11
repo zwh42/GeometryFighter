@@ -1,7 +1,5 @@
 import { TOUCH } from './design-tokens.ts'
 
-export type ControlScheme = 'auto' | 'single' | 'dual'
-
 export interface TouchPoint {
   readonly id: number
   readonly x: number
@@ -17,7 +15,6 @@ export interface StickState {
 
 export interface TouchVectors {
   readonly move: { x: number; y: number }
-  readonly aim: { x: number; y: number }
   readonly engaged: boolean
 }
 
@@ -40,65 +37,38 @@ function vectorFor(stick: StickState, unitsPerPixel: number, output: { x: number
 
 export class TouchControls {
   readonly left = makeStick()
-  readonly right = makeStick()
-  singleHanded = true
   unitsPerPixel = 1
-  private scheme: ControlScheme = 'auto'
   private width = 0
   private height = 0
-  private readonly result = { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, engaged: false }
-
-  setScheme(scheme: ControlScheme): void {
-    if (scheme === this.scheme) return
-    this.scheme = scheme
-    this.release(this.left)
-    this.release(this.right)
-    this.updateHandedness()
-  }
+  private readonly result = { move: { x: 0, y: 0 }, engaged: false }
 
   resize(width: number, height: number, unitsPerPixel = 1): void {
     const nextUnitsPerPixel = Math.max(0.01, unitsPerPixel)
     if (width !== this.width || height !== this.height || nextUnitsPerPixel !== this.unitsPerPixel) {
       this.release(this.left)
-      this.release(this.right)
     }
     this.width = width
     this.height = height
     this.unitsPerPixel = nextUnitsPerPixel
-    this.updateHandedness()
   }
 
   start(point: TouchPoint): void {
-    if ((this.left.active && this.left.id === point.id) || (this.right.active && this.right.id === point.id)) return
-    if (this.singleHanded) {
-      if (point.y < 0 && !this.left.active) this.activate(this.left, point)
-    } else if (point.x < 0 && !this.left.active) {
-      this.activate(this.left, point)
-    } else if (point.x >= 0 && !this.right.active) {
-      this.activate(this.right, point)
-    }
+    if (point.y < 0 && !this.left.active) this.activate(this.left, point)
   }
 
   move(point: TouchPoint): void {
     this.moveStick(this.left, point)
-    if (!this.singleHanded) this.moveStick(this.right, point)
   }
 
   end(id: number): void {
     if (this.left.id === id) this.release(this.left)
-    if (this.right.id === id) this.release(this.right)
   }
 
-  /** The returned vectors are reused; copy their values when retaining a snapshot. */
+  /** The returned vector is reused; copy its values when retaining a snapshot. */
   vectors(): TouchVectors {
     vectorFor(this.left, this.unitsPerPixel, this.result.move)
-    vectorFor(this.right, this.unitsPerPixel, this.result.aim)
     this.result.engaged = this.left.active
     return this.result
-  }
-
-  private updateHandedness(): void {
-    this.singleHanded = this.height >= this.width || this.scheme === 'single'
   }
 
   private activate(stick: StickState, point: TouchPoint): void {

@@ -4,9 +4,9 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { VectorRenderer } = require('../assets/scripts/renderer.ts')
 const { GameApp } = require('../assets/scripts/game-app.ts')
-const { MAX_BULLETS, MAX_LIVE_ENEMIES, START_BOMBS, SUPER_DURATIONS, SUPPORT_CHARGE_REQUIRED } = require('../assets/scripts/simulation.ts')
+const { HULL_REPAIR_COST, MAX_BULLETS, MAX_LIVE_ENEMIES, SUPER_DURATIONS } = require('../assets/scripts/simulation.ts')
 const { GRID_SPACING, gridPointIndex, hudLayout } = require('../assets/scripts/presentation.ts')
-const { MISSILE_ART } = require('../assets/scripts/design-tokens.ts')
+const { LIGHTNING_ART, MISSILE_ART } = require('../assets/scripts/design-tokens.ts')
 
 class MockPlatform {
   constructor(metrics = {}) {
@@ -91,6 +91,48 @@ function makeApp(metrics) {
   const app = new GameApp(platform, sink)
   return { platform, sink, app }
 }
+
+function dropSalvageAtShip(world, amount = world.build.refitCost) {
+  world.spawnGeoms(world.player.x, world.player.y, amount)
+}
+
+test('the touch opening, first refit and score challenge default to Simplified Chinese on WeChat', () => {
+  const platform = new MockPlatform()
+  platform.kind = 'wechat'
+  platform.touchFirst = true
+  let share
+  platform.setDefaultShare = platform.share = payload => { share = payload }
+  const app = new GameApp(platform, new RecordingSink())
+  assert.equal(share.title, '几何空战')
+  app.start()
+  app.update(1 / 60)
+  assert.equal(app.world.mode, 'forge')
+  assert.match(app.labelOf('message').string, /拖动下半屏移动/)
+  assert.equal(app.labelOf('salvage').string, '改装碎片 0/8')
+  assert.equal(app.labelOf('hull').string, '血量 5/5')
+  dropSalvageAtShip(app.world)
+  app.update(1 / 60)
+  assert.equal(app.world.expedition.choosing, true)
+  assert.equal(app.labelOf('refitTitle').string, '首次改装')
+  assert.match(app.labelOf('refitHint').string, /^8 枚碎片/)
+  assert.match(app.labelOf('gunTitle').string, /齐射伤害 \+25%/)
+  assert.match(app.labelOf('armorTitle').string, /抵挡 1 次伤害/)
+  app.startMode('expedition')
+  app.world.score = 2750
+  app.shareChallenge()
+  assert.match(share.title, /^几何空战.*首领远征.*2750 分，来挑战我！$/)
+  assert.equal(share.query, 'challenge=expedition&score=2750')
+  app.showRanking('expedition')
+  assert.equal(app.leaderboardPanel.showsFriendArea, true)
+  app.leaderboardPanel.hide()
+  app.world.state = 'title'
+  app.update(0.12)
+  assert.equal(app.labelOf('title').string, '几何空战')
+  assert.equal(app.labelOf('title').config.wordmark, true)
+  const local = new GameApp(platform, new RecordingSink(), { localScoresOnly: true })
+  local.showRanking('expedition')
+  assert.equal(local.leaderboardPanel.showsFriendArea, false)
+})
 
 test('vector renderer tessellates primitives into one preallocated buffer', function () {
   // Given: a fresh renderer.
@@ -192,7 +234,7 @@ test('HUD anchors clear the notch and menu capsule on a converted safe area', fu
   // Then: the score surface sits exactly on the reviewed anchors.
   assert.ok(Math.abs(score.x - (expected.leftX + score.config.width * 0.5)) < 1e-6)
   assert.ok(Math.abs(score.y - expected.y) < 1e-6)
-  assert.match(score.string, /^SCORE  00000000/)
+  assert.match(score.string, /^得分  00000000/)
 })
 
 test('high-score storage is read once and written through at most every two seconds', function () {
@@ -335,7 +377,7 @@ test('a final score earned inside the write throttle is persisted even without a
 
 test('fireworks reuse their storage through expiry and enforce adaptive quality budgets', () => {
   const { app } = makeApp()
-  app.startMode('survival')
+  app.startMode()
   app.updateVisualState(0)
   app.effects.clear()
   const { effects } = app
@@ -358,7 +400,7 @@ test('fireworks reuse their storage through expiry and enforce adaptive quality 
 
 test('dense kill feedback stays inside camera and particle budgets without slowing movement', () => {
   const {app} = makeApp()
-  app.startMode('survival')
+  app.startMode()
   app.updateVisualState(0)
   app.updateVisualState(2)
   const playerBefore = {...app.world.player}
@@ -366,21 +408,60 @@ test('dense kill feedback stays inside camera and particle budgets without slowi
     app.processWorldEvents([{kind:'kill', x:0, y:0, color:'#ff4488', amount:100, text:'', weight:84, angle:0}])
   }
   assert.ok(app.shakeIntensity <= 34)
-  assert.equal(app.slowMotion, 0)
+  assert.equal(app.world.inDeathPause, false)
   assert.deepEqual(app.world.player, playerBefore)
   assert.ok(app.effects.particleCount <= app.effects.particleBudget)
   app.updateFeedback(0.5)
   assert.ok(app.shakeIntensity < 0.3)
   app.updateVisualState(2)
   assert.equal(app.effects.particleCount, 0)
-  app.startMode('survival')
+  app.startMode()
   assert.equal(app.shakeIntensity, 0)
   assert.equal(app.effects.shockwaves.length, 0)
 })
 
+test('low-quality lightning preserves the wide primary beam and rings only the first hit', () => {
+  const { app } = makeApp()
+  app.startMode()
+  app.qualityTier = 0
+  const world = app.world
+  world.activateWeapon('lightning')
+  world.consumeEvents()
+  world.fire(0)
+  app.processWorldEvents(world.consumeEvents())
+  assert.equal(app.effects.shockwaves.length, 0, 'a miss has no impact ring')
+  world.updateLightningArcs(1)
+
+  const first = world.spawnEnemy('grunt', 160, 0)
+  const second = world.spawnEnemy('grunt', 260, 120)
+  for (const enemy of [first, second]) {
+    enemy.spawnTimer = 0
+    enemy.health = 10
+  }
+  world.fire(0)
+  app.processWorldEvents(world.consumeEvents())
+  assert.deepEqual(world.lightningArcs.map(arc => arc.primary), [true, false])
+  assert.equal(app.effects.shockwaves.length, 1)
+  assert.deepEqual([app.effects.shockwaves[0].x, app.effects.shockwaves[0].y], [first.x, first.y])
+
+  const strokes = []
+  let color, width
+  app.drawLightningArcs({
+    setColor(value) { color = value },
+    setWidth(value) { width = value },
+    glowOrb() {},
+    neonPolyline(points) { strokes.push({ points, color, width }) }
+  })
+  const main = strokes.filter(stroke => stroke.points === world.lightningArcs[0].points)
+  const chain = strokes.filter(stroke => stroke.points === world.lightningArcs[1].points)
+  assert.deepEqual(main.map(stroke => stroke.color), [LIGHTNING_ART.primary.color, LIGHTNING_ART.primary.core])
+  assert.deepEqual(chain.map(stroke => stroke.color), [LIGHTNING_ART.chain.color, LIGHTNING_ART.chain.core])
+  assert.ok(main[0].width > chain[0].width && main[0].width > main[1].width)
+})
+
 test('muzzle and impact bursts stay local and damage feedback does not shake the camera', () => {
   const {app} = makeApp()
-  app.startMode('survival')
+  app.startMode()
   const sounds = []
   app.synth.shoot = power => sounds.push(['shoot', power])
   app.synth.tone = (...args) => sounds.push(args)
@@ -535,16 +616,30 @@ test('a context loss without canvas events pauses gameplay and requires delibera
   assert.ok(app.world.elapsed>0)
 })
 
-test('title screen shows only the default boss expedition mode while hiding other modes and preserving record namespaces', () => {
+test('cold launch enters live forge combat and the results menu still offers classic with its own best', () => {
   const platform = new MockPlatform()
   platform.storage.set('geometry-fighter-high-score', '1200')
   platform.storage.set('geometry-fighter-expedition-high-score', '800')
   const app = new GameApp(platform, new RecordingSink())
   app.start()
+  app.update(1 / 60)
+  assert.equal(app.world.mode, 'forge')
+  assert.equal(app.world.state, 'playing')
+  assert.equal(app.labelOf('title').visible, false)
+  assert.equal(app.world.build.frame, null)
+  assert.equal(app.world.expedition.choosing, false)
+  assert.ok(app.world.elapsed > 0 && app.world.bullets.length > 0)
+  app.world.state = 'gameover'
   app.update(0)
-  const card = app.labelsByName.get('expedition')
+  app.update(0.31)
+  platform.keyHandlers.down({key: 'escape'})
+  platform.keyHandlers.up({key: 'escape'})
+  app.update(0)
+  const card = app.labelOf('expedition')
   assert.equal(card.visible, true)
-  assert.equal(app.labelsByName.get('survival').visible, false, 'survival mode stays hidden on the title screen')
+  assert.deepEqual(app.modeCardRects().map(({ mode }) => mode), ['forge', 'expedition'])
+  for (const key of ['3', '4']) platform.keyHandlers.down({key})
+  assert.equal(app.world.state, 'title')
   platform.touchHandlers.start({id: 9, x: 195 + card.x / app.unitsPerCssPixel, y: 422 - card.y / app.unitsPerCssPixel})
   assert.equal(app.world.mode, 'expedition')
   assert.equal(app.world.state, 'playing')
@@ -552,30 +647,24 @@ test('title screen shows only the default boss expedition mode while hiding othe
   assert.equal(app.controls.engaged, false)
   app.world.highScore = 1800
   app.world.state = 'gameover'
-  app.startMode('survival')
+  platform.keyHandlers.down({key: '2'})
   assert.equal(platform.storage.get('geometry-fighter-expedition-high-score'), '1800')
   assert.equal(platform.storage.get('geometry-fighter-high-score'), '1200')
-  assert.equal(app.world.mode, 'survival')
-  assert.equal(app.world.highScore, 1200)
-  app.world.highScore = 1400
-  app.world.state = 'gameover'
-  platform.keyHandlers.down({key: '1'})
-  assert.equal(platform.storage.get('geometry-fighter-high-score'), '1400')
-  assert.equal(app.world.mode, 'expedition')
   assert.equal(app.world.highScore, 1800)
   assert.equal(app.world.score, 0)
+  assert.equal(app.world.mode, 'expedition')
 })
 
 test('temporary weapon pickup updates HUD badge and countdown in boss expedition mode', () => {
   const {app, platform} = makeApp()
   app.start()
-  platform.keyHandlers.down({key: '1'})
+  platform.keyHandlers.down({key: '2'})
   app.update(0.016)
   assert.equal(app.labelsByName.get('weapon').visible, false)
   app.world.activateWeapon('lightning')
   app.update(0.2)
   assert.equal(app.labelsByName.get('weapon').visible, true)
-  assert.match(app.labelsByName.get('weapon').string, /闪电死光/)
+  assert.match(app.labelsByName.get('weapon').string, /电弧死光/)
 })
 
 test('portrait ignores a saved dual preference and keeps movement-led shooting', () => {
@@ -585,11 +674,11 @@ test('portrait ignores a saved dual preference and keeps movement-led shooting',
   app.start()
   platform.keyHandlers.down({key:'t'})
   app.update(0)
-  assert.equal(app.world.state,'title')
-  assert.equal(app.touchControls.singleHanded,true)
+  assert.equal(app.world.state,'playing')
   assert.equal(app.controls.independentAim,false)
   assert.equal(app.labelsByName.has('scheme'),false)
-  platform.keyHandlers.down({key:'1'})
+  app.world.enemies.length = 0 // isolate movement-directed fire without a nearby target
+  app.world.bullets.length = 0
   platform.keyHandlers.down({key:'d'})
   platform.keyHandlers.down({key:'i'})
   for(let i=0;i<20;i++) app.update(1/60)
@@ -613,22 +702,32 @@ test('a second portrait finger cannot steal movement or enable independent aim',
   assert.ok(app.controls.move.x>0)
   assert.equal(app.controls.move.y,0)
   assert.equal(app.controls.independentAim,false)
-  assert.equal(app.touchControls.right.active,false)
   assert.equal(app.touchControls.left.id,21)
 })
 
-test('a duplicate movement touch cannot spend a bomb, while a distinct second finger can', () => {
+test('the former bomb inputs leave the active movement, enemies and boss attack intact', () => {
   const { app, platform } = makeApp()
+  const { BossFight } = require('../assets/scripts/boss-run.ts')
   app.start()
-  app.startMode('survival')
+  app.startMode()
   const movement = { id: 1, x: 100, y: 600 }
   platform.touchHandlers.start(movement)
+  platform.touchHandlers.move({ ...movement, x: 140 })
+  const enemy = app.world.spawnEnemy('grunt', 240, 150)
+  const boss = app.world.expedition.boss = new BossFight('rift', '#ff48ed', 0)
+  boss.phase = 'strike'
+  app.world.player.invulnerable = 0
   platform.touchHandlers.start(movement)
-  assert.equal(app.world.bombs, START_BOMBS)
+  platform.touchHandlers.start({id: 2, x: 150, y: 600})
+  for (const key of [' ', 'b', 'shift']) platform.keyHandlers.down({key})
+  app.updateInterface(1)
   assert.equal(app.leftStick.id, movement.id)
-  platform.touchHandlers.start({ id: 2, x: 150, y: 600 })
-  assert.equal(app.world.bombs, START_BOMBS - 1)
-  assert.equal(app.leftStick.id, movement.id)
+  assert.ok(app.controls.move.x > 0)
+  assert.equal(enemy.dead, false)
+  assert.equal(boss.phase, 'strike')
+  assert.equal(app.world.player.invulnerable, 0)
+  assert.equal('bombs' in app.world, false)
+  assert.ok(!app.labelOf('status').string.includes('●'))
 })
 
 test('quality reacts to sustained 50fps and does not carry recovery time into overload', () => {
@@ -671,23 +770,68 @@ test('menu cadence does not degrade combat quality and stable 18ms cadence can r
   assert.equal(app.qualityTier,2)
 })
 
-test('landscape mode cards clear the home indicator', () => {
-  const {app}=makeApp({width:844,height:390,safeTop:0,safeBottom:34,menuBottom:0})
-  app.update(0)
-  const mode=app.labelOf('survival')
-  const safeBottom=-app.world.height/2+34*app.unitsPerCssPixel
-  assert.ok(mode.y-mode.config.height/2>=safeBottom)
-  assert.equal(app.labelOf('score').visible,false)
+test('a wide viewport shows only the portrait notice and rejects start input', () => {
+  const {app, platform, sink} = makeApp({width:844, height:390})
+  app.start()
+  platform.keyHandlers.down({key:'1'})
+  platform.touchHandlers.start({id:1, x:422, y:275})
+  app.update(0.016)
+  assert.equal(app.world.state, 'title')
+  assert.equal(app.world.elapsed, 0)
+  assert.deepEqual(sink.labels.map(label => label.string), ['请将设备转回竖屏继续'])
+  assert.equal(sink.frames.at(-1), 0)
+  platform.metricsValue = { ...platform.metricsValue, width: 390, height: 844 }
+  platform.resizeListeners[0]()
+  app.update(1 / 60)
+  assert.equal(app.world.mode, 'forge')
+  assert.equal(app.world.state, 'playing')
+  assert.ok(app.world.elapsed > 0)
 })
 
-test('the friend image follows the standings panel through rotation', () => {
+test('rotating during a run preserves its arena and boss phase until the player resumes in portrait', () => {
+  const {app, platform, sink} = makeApp()
+  const { BossFight } = require('../assets/scripts/boss-run.ts')
+  app.start()
+  platform.keyHandlers.down({key:'1'})
+  platform.touchHandlers.start({id:7, x:120, y:650})
+  platform.touchHandlers.move({id:7, x:160, y:650})
+  app.update(0.016)
+  const boss = app.world.expedition.boss = new BossFight('rift', '#ff48ed', 0)
+  boss.phase = 'warning'
+  const portrait = platform.metricsValue
+  const before = [app.world.width, app.world.height, app.world.elapsed]
+  platform.metricsValue = { ...portrait, width:844, height:390 }
+  platform.resizeListeners[0]()
+  platform.keyHandlers.down({key:'p'})
+  platform.touchHandlers.start({id:8, x:240, y:340})
+  app.update(0.05)
+  assert.equal(app.synth.paused, true)
+  assert.equal(app.world.state, 'paused')
+  assert.equal(app.leftStick.active, false)
+  assert.deepEqual([app.world.width, app.world.height, app.world.elapsed], before)
+  assert.deepEqual(sink.labels.map(label => label.string), ['请将设备转回竖屏继续'])
+
+  platform.metricsValue = portrait
+  platform.resizeListeners[0]()
+  app.update(0.016)
+  assert.equal(app.world.state, 'paused')
+  assert.equal(boss.phase, 'warning')
+  assert.equal(app.world.elapsed, before[2])
+  platform.touchHandlers.start({id:9, x:194, y:650})
+  app.update(0.016)
+  assert.equal(app.world.state, 'playing')
+  assert.ok(app.world.elapsed > before[2])
+})
+
+test('standings reappear with their original friend overlay after returning to portrait', () => {
   const platform = new MockPlatform()
+  const sink = new RecordingSink()
   const requests = []
   platform.ranking = {
     canvas: { width: 0, height: 0 },
     postMessage: message => requests.push(message)
   }
-  const app = new GameApp(platform, new RecordingSink())
+  const app = new GameApp(platform, sink)
   app.start()
   app.showRanking('expedition')
   const image = app.social.standings
@@ -698,17 +842,62 @@ test('the friend image follows the standings panel through rotation', () => {
   assert.equal(app.labelOf('title').glow, 0)
 
   const portrait = platform.metricsValue
-  platform.metricsValue = { ...portrait, width: 844, height: 390, safeTop: 0, menuBottom: 0 }
+  platform.metricsValue = { ...portrait, width: 844, height: 390 }
   platform.resizeListeners[0]()
+  app.update(0)
   assert.equal(app.social.standingsShown, false)
-  assert.equal(image.width, 0)
+  assert.deepEqual(sink.labels.map(label => label.string), ['请将设备转回竖屏继续'])
   platform.metricsValue = portrait
   platform.resizeListeners[0]()
+  assert.equal(app.leaderboardPanel.visible, true)
   assert.equal(app.social.standingsShown, true)
   assert.equal(requests.at(-1).key, 'expedition')
   assert.deepEqual(rect(), app.leaderboardPanel.friendArea)
 })
 
+test('the score panel lights up once on a strict new record and resets for the next run', () => {
+  const platform = new MockPlatform()
+  platform.storage.set('geometry-fighter-expedition-high-score', '100')
+  const app = new GameApp(platform, new RecordingSink())
+  const scoreKill = () => app.world.killEnemy(app.world.spawnEnemy('grunt', 250, 400))
+  app.startMode()
+  scoreKill()
+  scoreKill()
+  app.update(0)
+  assert.equal(app.world.score, 100)
+  assert.equal(app.highScoreFlash, 0)
+
+  scoreKill()
+  app.update(0)
+  assert.ok(app.highScoreFlash > 0)
+  assert.match(app.labelOf('score').string, /最高\s+00000150/)
+  const calls = []
+  app.renderHighScoreFlash({
+    setColor: (...args) => calls.push(args),
+    rectFill: (...args) => calls.push(args),
+    setWidth() {},
+    rectStroke() {}
+  })
+  assert.deepEqual(calls[0], ['#ffd34e', 124])
+  assert.ok(calls[1][0] < 0 && calls[1][1] > 0, 'the flash is behind the upper-left score')
+
+  const firstFlash = app.highScoreFlash
+  scoreKill()
+  app.update(0.1)
+  assert.ok(app.highScoreFlash < firstFlash)
+  app.update(0.6)
+  assert.equal(app.highScoreFlash, 0)
+  scoreKill()
+  app.update(0)
+  assert.equal(app.highScoreFlash, 0)
+
+  app.startMode()
+  assert.equal(app.scoreToBeat, 250)
+  assert.equal(app.highScoreFlash, 0)
+  for (let index = 0; index < 6; index++) scoreKill()
+  app.update(0)
+  assert.ok(app.highScoreFlash > 0)
+})
 
 test('ally wings emit mirrored connections at every heading', () => {
   const {app} = makeApp()
@@ -725,9 +914,9 @@ test('ally wings emit mirrored connections at every heading', () => {
   }
 })
 
-test('shield electric arcs follow the player and charge HUD uses text-only states', () => {
+test('support shield electric arcs follow the player', () => {
   const {app} = makeApp()
-  app.world.reset('survival')
+  app.world.reset(7)
   app.world.activateSuperWeapon('shield')
   app.world.player.x=50
   app.world.player.y=-80
@@ -739,45 +928,47 @@ test('shield electric arcs follow the player and charge HUD uses text-only state
     const radius=Math.hypot(path[i]-50,path[i+1]+80)/app.unitsPerCssPixel
     assert.ok(radius>26 && radius<30)
   }
-  app.world.supportCharge=24
-  app.updateInterface(1)
-  assert.equal(app.labelOf('charge').string,'充能')
-  assert.equal(app.labelOf('charge').visible,true)
-  app.world.supportCharge=SUPPORT_CHARGE_REQUIRED
-  app.updateInterface(1)
-  assert.equal(app.labelOf('charge').string,'待命')
-  app.world.state='title'
-  app.updateInterface(1)
-  assert.equal(app.labelOf('charge').visible,false)
 })
 
-test('charge fill advances continuously between collections, freezes on pause, and clears when spent', () => {
-  const {app} = makeApp()
-  app.startMode('survival')
-  app.world.supportCharge = SUPPORT_CHARGE_REQUIRED / 4
-  app.updateVisualState(1 / 60)
-  const first = app.chargeDisplay
-  assert.ok(first > 0 && first < 0.25)
-  app.updateVisualState(1 / 60)
-  assert.ok(app.chargeDisplay > first && app.chargeDisplay < 0.25)
-  app.world.state = 'paused'
-  const frozen = app.chargeDisplay
-  app.updateVisualState(1)
-  assert.equal(app.chargeDisplay, frozen)
-  app.world.state = 'playing'
-  app.updateVisualState(1)
-  assert.ok(Math.abs(app.chargeDisplay - 0.25) < 1e-6)
+test('terminal ship destruction dims the full arena, vibrates once and settles the run', () => {
+  const { app, platform, sink } = makeApp()
+  let pulses = 0
+  platform.vibrateShipDestroyed = () => { pulses += 1 }
+  app.startMode()
+  app.update(0)
+  assert.equal(app.labelsByName.has('charge'), false)
+
   const fills = []
-  app.renderCharge({setBlendMode(){},setColor(){},setWidth(){},rectStroke(){},rectFill(...args){fills.push(args)}})
-  assert.equal(fills.length, 4)
-  assert.ok(Math.abs(fills[2][3] / fills[1][3] - 0.25) < 1e-6)
-  app.world.supportCharge = 0
-  app.updateVisualState(1 / 60)
-  assert.equal(app.chargeDisplay, 0)
-  app.world.supportCharge = 24
-  app.updateVisualState(0.1)
-  app.startMode('deadline')
-  assert.equal(app.chargeDisplay, 0)
+  const rectFill = app.renderer.rectFill.bind(app.renderer)
+  app.renderer.rectFill = (...args) => {
+    fills.push(args)
+    rectFill(...args)
+  }
+
+  app.world.hull = 1
+  app.world.player.invulnerable = 0
+  app.world.takePlayerHit()
+  app.update(0)
+  const { width, height } = app.world
+  assert.ok(fills.some(([x, y, w, h]) => x === -width / 2 && y === -height / 2 && w === width && h === height))
+  assert.equal(sink.camera.halfWidth, width / 2)
+  assert.equal(sink.camera.halfHeight, height / 2)
+  assert.equal(app.labelOf('message').visible, true)
+  assert.equal(app.labelOf('message').y, 0)
+  assert.equal(pulses, 1)
+
+  app.update(0.03, 1.14)
+  assert.equal(app.world.inDeathPause, true)
+  assert.equal(app.labelOf('message').visible, true)
+  assert.equal(pulses, 1)
+
+  app.update(0.01)
+  assert.equal(app.world.inDeathPause, false)
+  assert.equal(app.labelOf('message').visible, false)
+  assert.equal(app.world.state, 'gameover')
+  assert.equal(app.world.player.alive, false)
+  assert.equal(app.leaderboardPanel.visible, true)
+  assert.equal(pulses, 1)
 })
 
 test('each successful super weapon activation produces exactly one haptic pulse', () => {
@@ -785,7 +976,7 @@ test('each successful super weapon activation produces exactly one haptic pulse'
     const {app, platform} = makeApp()
     let pulses = 0
     platform.vibrateSuperWeapon = () => { pulses += 1 }
-    app.startMode('survival')
+    app.startMode()
     assert.equal(app.world.activateSuperWeapon(effect), true)
     app.processWorldEvents(app.world.consumeEvents())
     assert.equal(pulses, 1, effect)
@@ -801,120 +992,131 @@ test('black hole eruption retains its visual burst without a super weapon haptic
   const {app, platform} = makeApp()
   let pulses = 0
   platform.vibrateSuperWeapon = () => { pulses += 1 }
-  app.startMode('survival')
+  app.startMode()
   const blackhole = app.world.spawnEnemy('blackhole', 120, 200)
   app.world.eruptBlackhole(blackhole)
   app.processWorldEvents(app.world.consumeEvents())
   assert.equal(pulses, 0)
-  assert.equal(app.labelOf('message').string, 'GRAVITY ERUPTION!')
+  assert.equal(app.labelOf('message').string, '引力爆发！')
   assert.ok(app.flashIntensity >= 0.65)
   assert.ok(app.effects.particleCount > 0)
 })
 
-test('repeated respawns show the short status message and leave gameplay randomness unchanged', () => {
-  const {DEATH_COPY} = require('../assets/scripts/design-tokens.ts')
-  const {app} = makeApp()
-  app.startMode('survival')
-  for (let index = 0; index < 16; index += 1) {
-    app.world.player.alive = true
-    app.world.player.invulnerable = 0
-    app.world.lives = 3
-    app.world.loseLife()
-    const seed = app.world.seed
-    app.processWorldEvents(app.world.consumeEvents())
-    const message = app.labelOf('message').string
-    assert.equal(message, DEATH_COPY.respawn.join('\n'))
-    assert.equal(app.world.seed, seed)
-    assert.equal(app.messageTimer, 1.2)
-  }
+test('hull HUD shows repairs separately from banked refit fragments and the hull gauge fills as fragments arrive', () => {
+  const { app } = makeApp()
+  app.startMode('forge')
+  const w = app.world
+  dropSalvageAtShip(w, 3)
+  app.update(1 / 60)
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8')
+  w.player.invulnerable = 0
+  w.takePlayerHit()
+  const seed = w.seed
+  app.processWorldEvents(w.consumeEvents())
+  assert.equal(w.seed, seed)
+  dropSalvageAtShip(w, 2)
+  app.update(0.12)
+  assert.equal(app.labelOf('hull').string, `血量 4/5 · 修复 2/${HULL_REPAIR_COST}`)
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8 · 待满血')
+
+  const fills = []
+  app.renderHullGauge({ setColor() {}, rectFill(...args) { fills.push(args) } })
+  assert.equal(fills.length, 6, 'five hull segments and one partial repair fill')
+  assert.ok(fills.at(-1)[2] < fills[0][2])
+
+  dropSalvageAtShip(w, HULL_REPAIR_COST - 2)
+  app.update(1 / 60)
+  assert.equal(app.labelOf('hull').string, '血量 5/5')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8')
 })
 
 test('final defeat copy persists in the result title and expedition victory shows triumph copy', () => {
   const {DEATH_COPY} = require('../assets/scripts/design-tokens.ts')
   const {app} = makeApp()
-  app.startMode('survival')
-  app.world.lives = 1
+  app.startMode()
+  app.world.hull = 1
   app.world.player.invulnerable = 0
-  app.world.loseLife()
+  app.world.takePlayerHit()
   app.processWorldEvents(app.world.consumeEvents())
   const message = app.labelOf('message').string
   assert.equal(message, DEATH_COPY.final.join('\n'))
-  app.world.updatePlayer(2, app.controls)
-  app.update(0)
+  app.update(0, 1.15)
   assert.equal(app.world.state, 'gameover')
-  const defeat = message.split('\n')[0]
+  const defeat = '远征结束'
   assert.ok(app.leaderboardPanel.labels.some(label => label.visible && label.string === defeat))
   app.update(1)
   assert.ok(app.leaderboardPanel.labels.some(label => label.visible && label.string === defeat))
-  app.startMode('expedition')
+  app.startMode()
   app.world.expedition.cleared = 3
   app.world.state = 'gameover'
   app.update(0)
-  assert.ok(app.leaderboardPanel.labels.some(label => label.visible && label.string === '远征凯旋'))
+  assert.ok(app.leaderboardPanel.labels.some(label => label.visible && label.string === '远征通关'))
 })
 
-test('survival respawns in place of intermediate panels and records one score per finished run', () => {
+test('nonfatal hits keep the expedition in combat and only zero hull records a result', () => {
   const { app, platform } = makeApp()
-  app.startMode('survival')
-  const settle = score => {
+  app.startMode()
+  const hit = score => {
     app.world.score = app.world.highScore = score
     app.world.player.invulnerable = 0
-    app.world.loseLife()
+    app.world.takePlayerHit()
     app.update(0)
     assert.equal(app.leaderboardPanel.visible, false, 'the death animation plays before settlement')
-    app.world.player.respawnTimer = 0
-    app.update(1 / 60)
   }
   for (const score of [120, 350]) {
-    settle(score)
+    hit(score)
     assert.equal(app.leaderboardPanel.visible, false)
     assert.equal(app.world.player.alive, true)
     assert.equal(app.world.state, 'playing')
-    assert.equal(app.leaderboard.snapshot('survival').total, 0)
+    assert.equal(app.leaderboard.snapshot('expedition').total, 0)
   }
-  settle(600)
+  app.world.hull = 1
+  hit(600)
+  app.update(0, 1.15)
   assert.equal(app.world.state, 'gameover')
   assert.equal(app.leaderboardPanel.visible, true)
   assert.equal(app.synth.paused, true)
-  assert.equal(app.leaderboard.snapshot('survival').current.score, 600)
-  assert.equal(app.leaderboard.snapshot('survival').total, 1)
+  assert.equal(app.leaderboard.snapshot('expedition').current.score, 600)
+  assert.equal(app.leaderboard.snapshot('expedition').total, 1)
   for (let frame = 0; frame < 30; frame += 1) app.update(1 / 60)
-  assert.equal(app.leaderboard.snapshot('survival').total, 1)
+  assert.equal(app.leaderboard.snapshot('expedition').total, 1)
   app.handleLeaderboardAction('retry')
   assert.equal(app.world.score, 0)
-  app.world.lives = 1
-  settle(300)
-  assert.equal(app.leaderboard.snapshot('survival').current.rank, 2)
+  assert.equal(app.world.hull, 5)
+  app.world.hull = 1
+  hit(300)
+  app.update(0, 1.15)
+  assert.equal(app.leaderboard.snapshot('expedition').current.rank, 2)
   const reopened = new GameApp(platform, new RecordingSink())
-  assert.deepEqual(reopened.leaderboard.snapshot('survival').entries.map(entry => entry.score), [600, 300])
+  assert.deepEqual(reopened.leaderboard.snapshot('expedition').entries.map(entry => entry.score), [600, 300])
 })
 
 test('interstitials only show at final settlement and keep input and audio paused until close', async () => {
-  const {app, platform} = makeApp()
+  const platform = new MockPlatform()
   let closeAd
   let displays = 0
   platform.showInterstitialAd = () => {
     displays += 1
     return new Promise(resolve => { closeAd = resolve })
   }
+  platform.launchOptions = () => ({ query: { challenge: 'expedition', score: '1000' } })
+  const app = new GameApp(platform, new RecordingSink())
   app.start()
   app.update(0)
   assert.equal(displays, 0)
-  platform.keyHandlers.down({key: 'enter'})
-  platform.keyHandlers.up({key: 'enter'})
+  assert.equal(app.world.mode, 'expedition')
+  assert.equal(app.labelOf('challenge').visible, true)
   app.world.player.invulnerable = 0
-  app.world.loseLife()
+  app.world.takePlayerHit()
   app.update(0)
   assert.equal(displays, 0)
-  app.world.player.respawnTimer = 0
   app.update(1 / 60)
   assert.equal(app.world.player.alive, true)
   app.world.score = app.world.highScore = 123
-  app.world.lives = 1
+  app.world.hull = 1
   app.world.player.invulnerable = 0
-  app.world.loseLife()
-  app.world.player.respawnTimer = 0
-  app.update(1 / 60)
+  app.world.takePlayerHit()
+  app.update(0, 1.15)
   assert.equal(displays, 1)
   assert.equal(app.world.state, 'gameover')
   assert.equal(app.leaderboard.snapshot('expedition').current.score, 123)
@@ -922,11 +1124,10 @@ test('interstitials only show at final settlement and keep input and audio pause
 
   for (let i = 0; i < 60; i++) app.update(1 / 60)
   const elapsed = app.world.elapsed
-  const button = app.leaderboardPanel.labels.find(label => label.visible && label.string.includes('再来'))
+  const button = app.leaderboardPanel.labels.find(label => label.visible && label.string.includes('再战'))
   assert.ok(button)
   platform.touchHandlers.start({id: 99, x: 195 + button.x / app.unitsPerCssPixel, y: 422 - button.y / app.unitsPerCssPixel})
   platform.keyHandlers.down({key: 'enter'})
-  app.handleLeaderboardAction('expedition')
   platform.visibilityListener(false)
   platform.clock = 60000
   platform.visibilityListener(true)
@@ -949,11 +1150,10 @@ test('interstitials only show at final settlement and keep input and audio pause
   assert.equal(app.world.state, 'playing')
   assert.equal(app.synth.paused, false)
 
-  app.world.lives = 1
+  app.world.hull = 1
   app.world.player.invulnerable = 0
-  app.world.loseLife()
-  app.world.player.respawnTimer = 0
-  app.update(1 / 60)
+  app.world.takePlayerHit()
+  app.update(0, 1.15)
   assert.equal(displays, 2)
   closeAd()
   await Promise.resolve()
@@ -969,15 +1169,14 @@ test('expedition settlement attempts one ad and a failure leaves settlement and 
       if (failure === 'throw') throw new Error('SDK unavailable')
       return Promise.reject(new Error('no fill'))
     }
-    app.startMode('expedition')
-    app.world.lives = 1
+    app.startMode()
+    app.world.hull = 1
     app.world.player.invulnerable = 0
-    app.world.loseLife()
+    app.world.takePlayerHit()
     app.update(0)
     assert.equal(displays, 0)
     assert.equal(app.leaderboardPanel.visible, false)
-    app.world.player.respawnTimer = 0
-    app.update(1 / 60)
+    app.update(0, 1.15)
     await Promise.resolve()
     assert.equal(displays, 1)
     assert.equal(app.interstitialPending, false)
@@ -996,15 +1195,14 @@ test('storage failures keep the real run playable and disclose unsaved rankings'
   let writeAttempts = 0
   platform.storageSet = () => { writeAttempts += 1; throw new Error('quota exceeded') }
   const app = new GameApp(platform, new RecordingSink())
-  app.startMode('survival')
+  app.startMode()
   app.world.score = app.world.highScore = 40
-  app.world.lives = 1
+  app.world.hull = 1
   app.world.player.invulnerable = 0
-  app.world.loseLife()
-  app.world.player.respawnTimer = 0
-  assert.doesNotThrow(() => app.update(0))
-  assert.equal(app.leaderboard.snapshot('survival').current.score, 40)
-  assert.ok(app.leaderboardPanel.labels.some(label => label.visible && /暂未保存/.test(label.string)))
+  app.world.takePlayerHit()
+  assert.doesNotThrow(() => app.update(0, 1.15))
+  assert.equal(app.leaderboard.snapshot('expedition').current.score, 40)
+  assert.ok(app.leaderboardPanel.labels.some(label => label.visible && /成绩保存失败/.test(label.string)))
   for (let i = 0; i < 60; i++) app.update(1 / 60)
   assert.equal(writeAttempts, 1)
   for (let i = 0; i < 70; i++) app.update(1 / 60)
@@ -1012,22 +1210,45 @@ test('storage failures keep the real run playable and disclose unsaved rankings'
 })
 
 test('hands-free preview deaths do not create local history or pause the demo', () => {
-  const {app, platform} = makeApp()
+  const platform = new MockPlatform()
+  const rankingMessages = []
+  platform.ranking = { canvas: { width: 0, height: 0 }, postMessage: message => rankingMessages.push(message) }
+  const app = new GameApp(platform, new RecordingSink())
   const writes = platform.sets.length
-  const cloudWrites = []
-  platform.saveRankingScore = (...args) => { cloudWrites.push(args); return Promise.resolve(true) }
   app.start()
   app.runHandsFreeDemo(false)
   app.world.score = app.world.highScore = 100000
+  app.world.hull = 1
   app.world.player.invulnerable = 0
-  app.world.loseLife()
-  app.update(0)
+  app.world.takePlayerHit()
+  app.update(0, 1.15)
   assert.equal(app.leaderboardPanel.visible, false)
-  assert.equal(app.world.state, 'playing')
-  assert.equal(app.leaderboard.snapshot('survival').total, 0)
+  assert.equal(app.world.state, 'gameover')
+  assert.equal(app.leaderboard.snapshot('expedition').total, 0)
   platform.visibilityListener(false)
   assert.equal(platform.sets.length, writes)
-  assert.deepEqual(cloudWrites, [])
+  assert.equal(rankingMessages.some(message => message.type === 'publish'), false)
+})
+
+test('only a completed expedition advances the cloud score', () => {
+  const platform = new MockPlatform()
+  const scores = []
+  platform.ranking = {
+    canvas: { width: 0, height: 0 },
+    postMessage(message) { if (message.type === 'publish') scores.push(message.score) }
+  }
+  const app = new GameApp(platform, new RecordingSink())
+  app.startMode()
+  app.world.score = app.world.highScore = 200
+  app.update(0)
+  app.suspendRun()
+  assert.deepEqual(scores, [])
+  app.world.state = 'playing'
+  app.world.hull = 1
+  app.world.player.invulnerable = 0
+  app.world.takePlayerHit()
+  app.update(0, 1.15)
+  assert.deepEqual(scores, [200])
 })
 
 test('frame work overlaps the next timer-backed RAF delay without duplicate requests', () => {
@@ -1088,4 +1309,285 @@ test('an in-frame missed context-loss transition replaces the invalidated early 
   platform.scheduledFrames.shift()()
   assert.equal(sink.frames.length, draws + 1)
   assert.equal(platform.scheduledFrames.length, 1)
+})
+
+test('forge refits require a fresh touch, and its records survive restart independently of classic', () => {
+  const { app, platform } = makeApp()
+  platform.storage.set('geometry-fighter-expedition-high-score', '900')
+  app.start()
+  app.update(1 / 60)
+  const touch = platform.touchHandlers
+  const world = app.world
+  const xy = (id, x, y) => ({ id, x: 195 + x / app.unitsPerCssPixel, y: 422 - y / app.unitsPerCssPixel })
+  assert.equal(world.mode, 'forge')
+  touch.start(xy(2, -80, -400))
+  touch.move(xy(2, 40, -400))
+  dropSalvageAtShip(world)
+  app.update(1 / 60)
+  assert.ok(world.expedition.choosing)
+  touch.move(xy(2, 0, 62))
+  touch.start(xy(3, 0, 62))
+  assert.equal(world.build.frame, null)
+  touch.end(3)
+  touch.end(2)
+  touch.start(xy(4, 0, 62))
+  assert.equal(world.build.frame, 'lance')
+  assert.equal(world.build.fire, 1)
+  const chosenAt = world.elapsed
+  app.effects.clear()
+  touch.move(xy(4, 120, -300))
+  app.update(1 / 60)
+  assert.equal(world.elapsed, chosenAt)
+  assert.equal(app.labelOf('salvage').string, '改装碎片 0/20')
+  assert.equal(app.effects.shockwaves.length, 2)
+  touch.end(4)
+  touch.start(xy(5, -80, -400))
+  touch.move(xy(5, 50, -400))
+  app.update(1 / 60)
+  assert.ok(world.elapsed > chosenAt)
+  touch.end(5)
+  let ads = 0
+  platform.showInterstitialAd = () => { ads++ }
+  world.highScore = world.score = 25000
+  world.state = 'gameover'
+  app.update(0.01)
+  app.update(0.01)
+  assert.equal(ads, 1)
+  assert.equal(app.rankCollection.snapshot().unlockedCount, 1)
+  assert.equal(app.leaderboard.snapshot('forge').total, 1)
+  assert.equal(app.leaderboard.snapshot('expedition').total, 0)
+  assert.equal(platform.storage.get('geometry-fighter-expedition-high-score'), '900')
+  assert.equal(platform.storage.get('geometry-fighter-forge-high-score'), '25000')
+  const restarted = new GameApp(platform, new RecordingSink())
+  restarted.startMode('forge')
+  assert.equal(restarted.world.highScore, 25000)
+  assert.equal(restarted.leaderboard.snapshot('forge').entries[0].score, 25000)
+  restarted.startMode('expedition')
+  assert.equal(restarted.world.highScore, 900)
+})
+
+test('salvage module cards preview their evolution and accept touch and keyboard selections', () => {
+  const { app, platform } = makeApp({ width: 360, height: 640 })
+  const key = value => {
+    platform.keyHandlers.down({ key: value })
+    platform.keyHandlers.up({ key: value })
+  }
+  app.start()
+  const w = app.world
+  w.reset(1, 'forge', true)
+  dropSalvageAtShip(w)
+  app.update(1 / 60)
+  key('3')
+  assert.equal(w.build.frame, null)
+  assert.equal(app.labelOf('modTitle').visible, false)
+  key('1')
+  const untilRefit = () => {
+    dropSalvageAtShip(w)
+    w.update(1 / 60, { move: { x: 1, y: 0 }, aim: { x: 0, y: 0 }, engaged: true })
+    app.update(1 / 60)
+    assert.ok(w.expedition.choosing)
+  }
+  untilRefit()
+  assert.equal(app.labelOf('modTitle').string, '回声翼')
+  assert.match(app.labelOf('modNote').string, /下次可升级为分裂回声/)
+  const cardY = app.labelOf('modDetail').y
+  platform.touchHandlers.start({ id: 7, x: 180, y: 320 - cardY / app.unitsPerCssPixel })
+  platform.touchHandlers.end(7)
+  assert.ok(w.awaitingPilot)
+  assert.equal(w.build.mod, 'echo')
+  untilRefit()
+  assert.equal(app.labelOf('modTitle').string, '分裂回声')
+  assert.doesNotMatch(app.labelOf('modNote').string, /下次可升级为/)
+  key('3')
+  assert.equal(w.build.mod, 'split')
+  assert.equal(w.build.refits, 3)
+})
+
+test('the first boss warning teaches the skim and a successful counter uses the systems HUD', () => {
+  const { app } = makeApp()
+  app.start()
+  const w = app.world
+  dropSalvageAtShip(w)
+  app.update(1 / 60)
+  app.pickForgeUpgrade(0)
+  w.expedition.approach = 2
+  w.awaitingPilot = false
+  app.update(1 / 60)
+  assert.match(app.labelOf('message').string, /擦过首领弹可触发反击/)
+  w.build.slipCooldown = 3
+  app.update(0.12)
+  assert.match(app.labelOf('buildStatus').string, /擦弹反击/)
+  assert.doesNotMatch(app.labelOf('message').string, /擦弹反击/)
+  w.build.slipCooldown = 2
+  app.update(0.12)
+  assert.doesNotMatch(app.labelOf('buildStatus').string, /擦弹反击/)
+})
+
+test('a default Foundry finish publishes only its completed score and refreshes its own friend board', () => {
+  const platform = new MockPlatform()
+  const messages = []
+  platform.ranking = { canvas: { width: 1, height: 1 }, postMessage: message => messages.push(message) }
+  let shared
+  platform.share = payload => { shared = payload }
+  const app = new GameApp(platform, new RecordingSink())
+  app.start()
+  app.update(0.1)
+  assert.deepEqual(messages.map(m => [m.type, m.key]), [['target', 'forge']], 'the opening fight only sends live target updates, never publish or ranking')
+  app.world.score = 2700
+  app.world.state = 'gameover'
+  app.update(0.1)
+  const settled = messages.filter(m => m.type !== 'target')
+  assert.deepEqual(settled.map(m => [m.type, m.key]), [['publish', 'forge'], ['ranking', 'forge']])
+  assert.equal(settled[0].score, 2700)
+  app.update(0.4)
+  const well = app.leaderboardPanel.friendArea
+  const refresh = app.leaderboardPanel.actionAt(well.x, well.y)
+  assert.equal(refresh, 'refresh')
+  app.handleLeaderboardAction(refresh)
+  assert.equal(messages.at(-1).refresh, true)
+  app.handleLeaderboardAction('share')
+  assert.equal(shared.query, 'challenge=forge&score=2700')
+  const challenger = new MockPlatform()
+  challenger.launchOptions = () => ({ query: Object.fromEntries(new URLSearchParams(shared.query)) })
+  const other = new GameApp(challenger, new RecordingSink())
+  other.start()
+  assert.equal(other.world.mode, 'forge')
+  assert.equal(other.challenge.score, 2700)
+  app.showRanking('expedition')
+  assert.equal(messages.at(-1).key, 'expedition')
+  assert.equal(messages.filter(m => m.type === 'publish' && m.key === 'expedition').length, 0)
+})
+
+test('instanced emitStandardBullets survives buffer growth and growInstancesTo preserves shockRing bits', () => {
+  const { VectorRenderer, INSTANCE_WORDS, INSTANCE_RING_MODE, parseHexRgb } = require('../assets/scripts/renderer.ts')
+  const r = new VectorRenderer(6 * 256, true)
+  const expectedWord = (parseHexRgb('#42efff') | INSTANCE_RING_MODE) >>> 0
+  r.begin()
+  r.setColor('#42efff', 240)
+  r.shockRing(10, 20, 50, 8, 0.8)
+  const bullets = Array.from({ length: 300 }, (_, i) => ({
+    kind: i === 250 ? 'aux' : 'bullet',
+    source: 'player',
+    x: i * 2,
+    y: i,
+    vx: 100,
+    vy: 0,
+    angle: 0
+  }))
+  r.emitStandardBullets(bullets, 16, 4, parseHexRgb('#ffe45c'), parseHexRgb('#42efff'), 250, 0.88, (b) => {
+    for (let k = 0; k < 20; k += 1) r.spark(b.x, b.y, b.x - 10, b.y, 4, 0.8)
+  })
+  const words = new Uint32Array(r.instances.buffer)
+  assert.equal(words[8], expectedWord, 'shockRing mode and RGB bits survive instance buffer growth intact')
+  const lastBase = (r.instanceCount - 1) * INSTANCE_WORDS
+  assert.equal(r.instances[lastBase], 299 * 2 + 3, 'standard bullets after buffer growth write into the grown buffer')
+  assert.equal(r.instances[lastBase + 1], 299)
+})
+
+test('compact leaderboard labels are registered with GameApp and refit transitions update labels immediately', () => {
+  const { app, sink } = makeApp({ width: 390, height: 500 })
+  app.start()
+  app.update(0.016)
+  // Trigger first refit while HUD throttle clock is still > 0.
+  dropSalvageAtShip(app.world)
+  app.update(0.016)
+  assert.equal(app.world.expedition.choosing, true)
+  assert.equal(app.labelOf('refitTitle').visible, true, 'refit title renders on the very first hangar frame')
+  assert.equal(app.labelOf('gunTitle').visible, true, 'refit card text renders without waiting for HUD throttle')
+
+  // Trigger game over on a short portrait viewport where LeaderboardPanel switches to compact labels.
+  app.world.expedition.choosing = false
+  app.world.score = 1234
+  app.world.state = 'gameover'
+  app.update(0.016)
+  const drawn = sink.labels
+  const visiblePanelLabels = app.leaderboardPanel.labels.filter(label => label.visible)
+  assert.ok(visiblePanelLabels.length > 0)
+  for (const label of visiblePanelLabels) {
+    assert.ok(drawn.includes(label), `compact label "${label.string}" must be registered in GameApp.labels`)
+  }
+})
+
+test('WebPlatform suspends on window blur and resumes on focus without duplicating visibilitychange', () => {
+  const { WebPlatform } = require('../assets/scripts/platform.ts')
+  const winListeners = new Map()
+  const docListeners = new Map()
+  const doc = {
+    visibilityState: 'visible',
+    createElement: () => ({ width: 0, height: 0, style: {} }),
+    getElementById: () => null,
+    addEventListener(type, fn) { docListeners.set(type, fn) }
+  }
+  const win = {
+    innerWidth: 390,
+    innerHeight: 844,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    addEventListener(type, fn) { winListeners.set(type, fn) }
+  }
+  const canvas = { width: 390, height: 844, style: {}, addEventListener() {}, getContext() { return null } }
+  const platform = new WebPlatform(win, doc, canvas)
+  const states = []
+  platform.onVisibility(visible => states.push(visible))
+
+  winListeners.get('blur')()
+  doc.visibilityState = 'hidden'
+  docListeners.get('visibilitychange')()
+  assert.deepEqual(states, [false], 'blur followed by hidden visibilitychange emits suspend once')
+
+  winListeners.get('focus')()
+  assert.deepEqual(states, [false], 'focus while document is still hidden does not resume')
+
+  doc.visibilityState = 'visible'
+  docListeners.get('visibilitychange')()
+  winListeners.get('focus')()
+  assert.deepEqual(states, [false, true], 'returning to visible and focused emits resume once')
+
+  winListeners.get('blur')()
+  winListeners.get('focus')()
+  assert.deepEqual(states, [false, true, false, true], 'blur and focus while visible toggle cleanly')
+})
+
+test('the privacy prompt exposes once per WeChat request and only resolves an explicit completed tap', () => {
+  const platform = new MockPlatform()
+  let request
+  let policyViews = 0
+  platform.onNeedPrivacyAuthorization = listener => { request = listener }
+  platform.openPrivacyContract = () => { policyViews++ }
+  const sink = new RecordingSink()
+  const app = new GameApp(platform, sink)
+  app.start()
+  const first = [], second = []
+  request(result => first.push(result.event))
+  request(result => second.push(result.event))
+
+  const touch = platform.touchHandlers
+  function point(x, y) {
+    return { id: 1, x: 195 + x / app.unitsPerCssPixel, y: 422 - y / app.unitsPerCssPixel }
+  }
+  function tap(p) { touch.start(p); touch.end(p.id, p) }
+  const agree = point(142, -158), decline = point(-142, -158), policy = point(0, -48)
+  tap(agree)
+  assert.deepEqual(first, [])
+  app.update(1 / 60)
+  app.update(1 / 60)
+  assert.ok(sink.labels.some(label => label.string.includes('查看《用户隐私保护指引》')))
+  tap(policy)
+  assert.equal(policyViews, 1)
+  touch.start(agree)
+  touch.end(agree.id)
+  touch.start(agree)
+  touch.end(agree.id, decline)
+  assert.deepEqual(first, ['exposureAuthorization'])
+  assert.deepEqual(second, first)
+  tap(decline)
+  assert.deepEqual(first, ['exposureAuthorization', 'disagree'])
+  assert.deepEqual(second, first)
+  assert.equal(app.privacyPrompt.visible, false)
+
+  const retry = []
+  request(result => retry.push(result.event))
+  app.update(1 / 60)
+  tap(agree)
+  assert.deepEqual(retry, ['exposureAuthorization', 'agree'])
+  assert.equal(app.privacyPrompt.visible, false)
 })

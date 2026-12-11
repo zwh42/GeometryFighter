@@ -1,11 +1,12 @@
 {
-  "name": "geometry-fighter",
+  "name": "nova-breach",
   "uuid": "0c5a567f-41ae-4ece-b248-6ea928f57073",
-  "version": "2.0.5",
+  "version": "3.0.0",
   "private": true,
-  "description": "A standalone WebGL neon portrait one-thumb shooter for WeChat Mini Game",
+  "description": "面向微信小游戏的竖屏单手霓虹街机射击游戏",
   "scripts": {
     "build:wechat": "node scripts/build-wechat.js",
+    "build:itch": "node scripts/build-wechat.js --itch-demo",
     "test": "node --test tests/*.test.js",
     "check": "npm run check:js && npm run check:types",
     "check:js": "node scripts/check-js.js",

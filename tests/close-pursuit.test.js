@@ -12,7 +12,7 @@ function arena(scale = 1) {
   const world = new GeometryWorld()
   world.resize(10000, 720, scale)
   world.reset()
-  world.spawnClock = world.supplyClock = 1000
+  world.spawnClock = 1000
   world.player.invulnerable = 0
   return world
 }
@@ -158,7 +158,11 @@ test('pause freezes boost and release, death and restart clear the appropriate s
     assert.deepEqual([world.escapeBoostTimer, world.escapeBoostCooldown, world.player.x], before)
     world.state = 'playing'
     if (action === 'release') world.update(1 / 60, { ...controls(), move: { x: 0, y: 0 }, engaged: false })
-    if (action === 'death') world.loseLife()
+    if (action === 'death') {
+      world.hull = 1
+      world.player.invulnerable = 0
+      world.takePlayerHit()
+    }
     if (action === 'reset') world.reset()
     assert.equal(world.escapeBoostTimer, 0)
     if (action === 'release') assert.ok(world.escapeBoostCooldown > 0)

@@ -1,225 +1,171 @@
-# Geometry Fighter Design System
+# 几何空战视觉与交互规范
 
-Runtime update: 2026-09-08. Measured changes and physical-device validation limits are recorded in [the optimization report](docs/optimization-2026-09-08.md).
+当前玩法、数值与验证范围见[游戏设计文档](docs/game-design.md)。本页也保留了 1.x 和 2.0 的设计演进，便于对应旧版审核素材和开发记录。
 
-## 0. Reference Study
+## 0. 参考调研
 
-- The official [Steam release page](https://store.steampowered.com/app/8400/Geometry_Wars_Retro_Evolved/) establishes the dark reactive grid, white open-claw player, short gold projectile streams, and silhouette-first enemy readability.
-- The shipped review snapshot immediately preceding 2026-08-07 19:43 (`be22ffa`) was the binding combat-art reference until the 1.6.6 review feedback (2026-08-16) superseded two primitives: the player hull now traces the original claw silhouette, and the homing missile drops its triangular head for the original round energy-orb language. The same day's 1.7.0 feedback superseded the orb once more: the homing missile now draws a real missile — fuselage, nose cone, swept fins, exhaust flame, and smoke contrail. All other reviewed accents survive.
-- The official [Xbox store listing](https://www.xbox.com/en-us/games/store/geometry-wars-evolved/bp5g8k2m71pm) and its gameplay art confirm the core color families: cyan diamonds, green framed cubes, magenta crossed boxes, violet pinwheels, gold segmented snakes, and red/orange black-hole rings.
-- The official [PewPew App Store listing](https://apps.apple.com/us/app/pewpew/id314964252) identifies its defining traits as multidirectional shooting, large enemy counts, five rule-driven modes, and sustained high frame rate. Its screenshots establish a cleaner pure-black field, thin luminous vector outlines, sparse magenta guides, grouped danger, and minimal telemetry.
-- The official [PewPew Live site](https://pewpew.live/) reinforces fast, diversified play and retro-futurist vector graphics. Geometry Fighter borrows those high-level principles through original silhouettes, rhythm-aligned spawning, and telegraphed enemies; it does not reproduce PewPew assets, level layouts, or interface composition.
-- Activision's official [Geometry Wars 3 iOS support page](https://support.activision.com/geometry-wars-3-dimensions/articles/geometry-wars-3-dimensions-for-ios) documents draggable, free, and fixed touch-stick layouts. Portrait therefore keeps a draggable floating stick instead of forcing the thumb to reach a fixed corner.
-- Apple's [Archero developer story](https://apps.apple.com/hk/story/id1476782679?l=en-GB) records that its team selected pause-to-fire after iteration because it made moving, shooting, and evading possible with one hand. Geometry Fighter adopts the useful part of that finding: returning the thumb to the stick center stops movement but preserves the last deliberate firing heading.
-- Apple's [Survivor.io guide](https://apps.apple.com/ph/iphone/story/id1641743438) distinguishes auto-targeting weapons from shotgun, sword, and bat attacks that follow movement direction. Geometry Fighter uses that directional contract for the default weapon and reserves continuous homing for temporary missiles and allies.
-- PewPew Live's official App Store description calls out twin-stick precision. Landscape retains that model; portrait intentionally trades independent aim for a remembered directional sector so one thumb remains sufficient.
+- 《Geometry Wars: Retro Evolved》的深色变形网格、白色开口爪形战机、短金色弹流与敌机剪影可读性是早期视觉参考。Xbox 商店的战斗图进一步展示了青色菱形、绿色线框方块、品红交叉方框、紫色旋翼、金色分节蛇和红橙色黑洞环。[Steam 商店](https://store.steampowered.com/app/8400/Geometry_Wars_Retro_Evolved/) · [Xbox 商店](https://www.xbox.com/en-us/games/store/geometry-wars-evolved/bp5g8k2m71pm)
+- 2026-08-07 19:43 前的送审快照 `be22ffa` 曾作为战斗美术基准。2026-08-16 的 1.6.6 审核反馈恢复了开口爪形机身，追踪弹由三角弹头改回圆形能量弹。同日的 1.7.0 反馈将其改成带弹体、圆头锥、后掠尾翼、喷焰与烟迹的导弹。
+- 《PewPew》强调多方向射击、大量敌机、规则不同的五种模式与稳定帧率。其画面采用纯黑战场、细发光轮廓、稀疏品红标线和简洁读数。《几何空战》采用原创几何剪影、按节拍刷怪与危险预告。[PewPew App Store 页面](https://apps.apple.com/us/app/pewpew/id314964252) · [PewPew Live](https://pewpew.live/)
+- 《Geometry Wars 3》的触摸摇杆支持拖移、自由与固定方案，本作竖屏采用可拖移的浮动摇杆。回中时停止移动并保留最近一次有效射击方向，追踪导弹和僚机可连续锁敌。早期横屏原型使用独立瞄准。[Geometry Wars 3 iOS 操作说明](https://support.activision.com/geometry-wars-3-dimensions/articles/geometry-wars-3-dimensions-for-ios) · [Archero 开发者故事](https://apps.apple.com/hk/story/id1476782679?l=en-GB) · [Survivor.io 玩法介绍](https://apps.apple.com/ph/iphone/story/id1641743438)
 
-## 1. Atmosphere & Identity
+## 1. 视觉基调
 
-Geometry Fighter is a dark neon arcade instrument: a near-black arena, electrically lit geometry, and concise telemetry should make every threat and reward readable at a glance. Its signature is the luminous grid reacting physically to combat through distortion, pulses, trails, and shockwaves.
+近黑色战场上，用通电的几何轮廓标示角色，以简短读数呈现战况。爆炸、弹流、飞行尾迹和冲击波会使发光网格变形。
 
-## 2. Color
+## 2. 色彩
 
-| Role | Token | Value | Usage |
+| 用途 | 标记 | 色值 | 元素 |
 |---|---|---:|---|
-| Arena | `background` | `#000006` | Primary playfield |
-| Grid | `grid` | `#2a7190` | Sparse resting grid lines |
-| Grid deep | `gridDeep` | `#1e1e8b` | Interior lattice lines (classic warping-grid blue) |
-| Grid energy | `gridHot` | `#15d8ff` | Distortion and strong grid feedback |
-| Primary light | `white` | `#ffffff` | Player hull, borders, high-emphasis text |
-| Reward / HUD | `hud` | `#b9ff36` | Score, supply, positive reward |
-| Reward fill | `hudFill` | `rgba(185, 255, 54, 0.08)` | Translucent supply surface |
-| Friendly | `cyan` | `#42efff` | Player systems, allies, ally fire |
-| Friendly fill | `cyanFill` | `rgba(66, 239, 255, 0.15)` | Translucent ally surface |
-| Enemy / hot | `magenta` | `#ff48ed` | Enemy identity and distortion |
-| Success | `green` | `#4dff67` | Enemy variants and positive state |
-| Exotic | `violet` | `#9d61ff` | Advanced enemies and level state |
-| Projectile | `yellow` | `#ffe45c` | Standard player fire |
-| Missile / charge | `orange` | `#ff9f2f` | Homing missiles and high-speed enemy tells |
-| Danger | `red` | `#ff554d` | Black holes, damage, collapse |
+| 战场 | `background` | `#000006` | 主战场 |
+| 网格 | `grid` | `#2a7190` | 稀疏静态网格线 |
+| 深色网格 | `gridDeep` | `#1e1e8b` | 内层网格 |
+| 网格能量 | `gridHot` | `#15d8ff` | 形变及强反馈 |
+| 主高光 | `white` | `#ffffff` | 机身、边框、重点文字 |
+| 奖励和读数 | `hud` | `#b9ff36` | 分数、补给、正向反馈 |
+| 奖励填充 | `hudFill` | `rgba(185, 255, 54, 0.08)` | 补给半透明底色 |
+| 友方 | `cyan` | `#42efff` | 玩家系统、僚机、友方弹道 |
+| 友方填充 | `cyanFill` | `rgba(66, 239, 255, 0.15)` | 友方半透明底色 |
+| 敌方和强光 | `magenta` | `#ff48ed` | 敌机辨识与形变 |
+| 成功 | `green` | `#4dff67` | 敌机变体、正向状态 |
+| 特殊状态 | `violet` | `#9d61ff` | 高阶敌机、战区状态 |
+| 弹道 | `yellow` | `#ffe45c` | 主炮弹 |
+| 导弹和冲刺 | `orange` | `#ff9f2f` | 追踪导弹、高速敌机预警 |
+| 危险 | `red` | `#ff554d` | 黑洞、受伤、防线崩溃 |
 
-Colors are centralized in `assets/scripts/design-tokens.ts`. The reviewed combat silhouettes retain their exact legacy accents in `FIGHTER_ART`, `PROJECTILE_ART`, `ALLY_ART`, `SUPER_WEAPON_ART`, `ENEMY_ART_COLOR`, and `SUPER_EVENT_ART`; alpha variants may be derived for glow.
+颜色集中定义于 `assets/scripts/design-tokens.ts`。战机、弹道、僚机、超武和敌机的专用配色分别由 `FIGHTER_ART`、`PROJECTILE_ART`、`ALLY_ART`、`SUPER_WEAPON_ART`、`ENEMY_ART_COLOR` 和 `SUPER_EVENT_ART` 管理。辉光可通过同色不同透明度实现。字体、触摸尺寸和机身几何也由独立 WebGL 渲染器读取同目录的 TypeScript 定义。
 
-Typography, touch geometry, and fighter primitives follow the same rule: the standalone WebGL renderer consumes the typed token modules under `assets/scripts/`.
+## 3. 字体
 
-## 3. Typography
-
-| Level | Size | Weight | Usage |
-|---|---:|---:|---|
-| Display | 30–74 px responsive | 700 | Title and game-over state |
-| HUD value | 18–23 px | 700 | Score and primary telemetry |
-| Message | 20–32 px | 700 | Timed combat state |
-| Label | 10–15 px | 700 | HUD labels and controls |
-| Body | 13–14 px | 400 | Chinese instructions and summaries |
-
-- Telemetry and arcade titles: `monospace`.
-- Chinese instructions: system `sans-serif`.
-- HUD text stays short enough to remain on one line at 390 px portrait width; temporary weapon telemetry may use a second line in the HUD raster layer.
-
-## 4. Spacing & Layout
-
-- Base unit: 4 px.
-- Arena inset: 8 px in design space.
-- HUD edges: `max(28 design units, safe-area side + 12 design units)` so outlines and figures never touch a clipped screen edge.
-- Portrait HUD top: `max(24 design units, safe-area top + 12 design units, WeChat menu-button bottom + 12 design units)`; both telemetry columns share this anchor so the right column sits completely below the mini-game capsule. The runtime obtains the capsule from `wx.getMenuButtonBoundingClientRect()` and converts it into design-resolution units.
-- The single movement control occupies the lower playfield; the lower-middle region remains clear so supply telemetry cannot be mistaken for a button.
-- The renderer scales to the full viewport and uses centered world coordinates.
-- Responsive targets: 390 × 844 portrait, 720 × 1280 design portrait, and 800 × 450 landscape developer mode.
-
-## 5. Components
-
-### Reactive Grid
-
-- **Structure**: sparse star field, one low-contrast procedural grid pattern, and a luminous boundary. The background never adds an emphasized center axis.
-- **Physics**: every lattice intersection is an under-damped spring (stiffness 90, damping 7.5, ζ≈0.4). Disturbances displace target offsets and the lattice overshoots and wobbles back like fabric, so the arena stays alive between shocks.
-- **Influences**: explosion ripples and black-hole wells displace the target; the player hull presses a speed-scaled dimple (radius 180) into the mesh; every projectile injects `0.12×` its speed as a velocity kick inside radius 80, so bullet streams plough visible wakes; respawn slams a cyan shockwave through the field.
-- **Pattern**: the runtime uses a reactive orthogonal lattice. Mid-cell lines interpolate existing spring nodes at quality tiers 1–2, increasing visual density without adding physics nodes.
-- **States**: rest, pulse, shockwave, and enemy/black-hole distortion. A viewport change rebuilds the lattice to prevent old row indices from stretching across the new arena.
-- **Motion**: simulation-driven deformation remains continuous. No decorative pattern swap is currently implemented.
-- **Accessibility**: the boundary remains white and readable without relying on glow. Resting pattern opacity stays below enemy fills, telegraphs, projectiles, and HUD strokes so background detail cannot mask a threat.
-
-### Geom (Multiplier Crystal)
-
-- **Structure**: a small rotating lime diamond (`GEOM_ART`) dropped by destroyed enemies — one per light kill, up to four from a black hole. It scatters, drifts, and expires after 8 seconds; the final two seconds blink toward expiry.
-- **Economy**: each collected geom raises the score multiplier one step per six crystals, up to ×25. Losing a life resets the multiplier and the collected count while leaving uncollected crystals on the field.
-- **Collection**: crystals inside a 160-unit radius magnetize to the player with distance-scaled pull and collect on contact — zero extra input, one thumb stays sufficient.
-- **Constraint**: chain-detonation kills drop no crystals, so the clear-screen super remains an escape rather than a multiplier jackpot.
-- **Accessibility**: crystal size (≈5 px) and orbit keep it distinct from every enemy silhouette and from the large ringed super supply; color never carries the difference alone.
-
-### Fighter
-
-- **Variants**: player (white/cyan), ally (smaller cyan).
-- **Player structure**: the hull traces the original claw ship — one closed polyline whose two arms leave the rear center, sweep outward to the shoulders, then hook inward so the two sharp tips open forward and nearly meet at the nose. A small diamond cockpit mark repeats the bright core glow between the arms, while a moving gold-white exhaust emitter leaves fading orange sparks behind the velocity direction. Paths remain open and unfilled.
-- **Display scale**: the reviewed hull geometry and enemy family are rendered at `1.6×` their legacy drawing size for phone readability. The player remains visually distinct through its open hull and cyan-white palette; drawing scale stays independent from the current view-scaled collision geometry.
-- **States**: active, invulnerable flicker, destroyed, ally expiring.
-- **Motion**: world-space gold exhaust sparks carry thrust feedback, preserving curved paths through turns and fading after movement stops; allies orbit smoothly and aim independently.
-- **Accessibility**: the claw's forward-opening tips and rear exhaust point in the firing direction and remain distinct from every closed enemy polygon; allies retain their smaller circular-chevron silhouette so they cannot be mistaken for the player.
-
-### Projectile
-
-- **Variants**: standard yellow bolt, orange-white homing missile, cyan ally bolt, and cyan/magenta overdrive energy pulse.
-- **Reviewed model**: standard tails remain 20 px with 12 px glow and 2.8 px core. The 1.7.0 homing missile draws a real missile: a slender fuselage with a rounded nose cone and bright sensor tip, two swept tail fins, an orange flickering exhaust flame with a white-hot core, and a four-segment fading smoke contrail that sways behind the round — nothing in the inventory reads as an arrow. Overdrive replaces the standard bolt with a round white plasma core, cyan containment ring, and parallel magenta stabilizer rails.
-- **States**: flight, curved pursuit, impact, boundary impact.
-- **Motion**: missiles use bounded angular steering so course changes are visible and interruptible rather than snapping to a target; the flame flickers and the contrail sways every frame.
-- **Accessibility**: color, width, tail length, and missile silhouette all distinguish variants.
-
-### Super Supply
-
-- **Structure**: large circular orbital beacon, counter-rotating broken rings, effect-specific white core mark, four cardinal rays, and eight durability pips. Enemy silhouettes do not use this complete grammar.
-- **Reviewed model**: the beacon retains the `#bcff49` glow, `#dbff95` shell, and `#f5ffe0` core from `be22ffa`; detonation uses six spokes, overload uses the stepped lightning mark, and ally deployment uses the triangular core with a center dot.
-- **States**: spawn scale-in, 8–1 hits remaining, collected burst, expired.
-- **Motion**: opposing broken-ring rotations communicate a live pickup; each hit extinguishes one pip.
-- **Accessibility**: circular orbit, white core, cardinal rays, larger scale, and pip count distinguish it from hostile polygons without relying on lime color.
-
-### Enemy Family
-
-- **Variants**: violet pinwheel wanderer, cyan diamond grunt, green framed-cube weaver, magenta crossed-box spinner, gold segmented snake with cyan head, open red horseshoe repulsar, and dark red/orange black hole. Cyan diamonds and green squares remain empty; pink crossed squares use diagonals that meet their actual vertices. Snake heads and body segments are outlined.
-- **Structure**: every live class owns a distinct vector silhouette from the reviewed combat grammar: pinwheel arms, crossed diamonds, framed cube, segmented chain, directional repulsor shell, or concentric gravity rings.
-- **States**: spawn, normal pursuit, class-specific maneuver, damage, and destruction.
-- **Motion**: wanderers drift, grunts pursue directly (speed scaling up to 2.05× base as the run matures), weavers weave and sidestep closing fire within 120 units (260 impulse, 0.7 s cooldown), spinners orbit while rotating, snakes follow a segmented leader, repulsars maintain distance, and black holes devour. A black hole pulls enemies from 300 units with inverse-linear force, swallows them for no score, grows, and erupts at critical mass into a six-grunt ring with shockwave, flash, and shake.
-- **Fairness**: every edge spawn re-rolls until it lands at least 250 units from the player or exhausts five attempts.
-- **Accessibility**: class identity never depends on hue alone; silhouette, rotation, scale, durability, and motion pattern reinforce one another.
-
-### Spawn Director
-
-- **Structure**: difficulty level increments every 20 seconds. Batch size and spawn cadence increase with elapsed time, with a ceiling of 100 live enemies.
-- **Rhythm**: batches align to the music’s eighth-note grid when a beat clock is available; downbeat landings add one enemy within the existing ceiling.
-- **Placement**: after the early game, up to 30% of eligible enemies may materialize inside the arena with a one-second warning and a 380-unit player berth. Black holes stay edge-bound.
-- **Fairness**: ordinary edge spawns require a 250-unit player berth. If retries fail, the farthest arena corner supplies a deterministic fallback. Spawn warnings remain visible at the lowest quality tier.
-- **Enemy decisions**: adult spinners split into three 0.58-scale pursuing children with 0.35 seconds of warning. Children never split again or refresh missiles. Snake body segments block rounds and hurt on contact; only their heads take damage.
-- **Supply budget**: at most three simultaneous targets. A reward arriving at capacity refreshes the oldest target’s lifetime while preserving its health, effect, position and warning.
-
-## 6. Motion & Interaction
-
-| Mechanism | Timing | Purpose |
+| 用途 | 字体 | 场景 |
 |---|---|---|
-| Opening guidance | 3.5 s hold + 1 s fade | Teaches the gesture without permanently covering combat |
-| Difficulty level | 20 s | Increases batch size and pressure over a run |
-| Arrival telegraph | 450–550 ms | Announces a grouped edge breach before enemies become collidable |
-| Portrait heading response | 14 s⁻¹, retargetable | Smooths small thumb-angle jitter while preserving fast deliberate turns |
-| Portrait directional fire | continuous while touch is held after movement magnitude > 0.18 once | Remembers the last deliberate heading so center hold becomes a stable fire stance |
-| Directional assist sector | ±26°, 0.62 × long viewport axis | Selects one eligible target at volley time; selection favors the center ray and does not alter an in-flight bullet |
-| Projectile tracking | continuous, 5.4 rad/s response | Shows missile acquisition and course correction |
-| Grid spring response | stiffness 90, damping 7.5 | Lattice overshoots and wobbles back after every shock, wake, and hull press |
-| Bullet grid wake | 0.12 × bullet speed, radius 80 | Every projectile ploughs a visible furrow through the mesh |
-| Geom magnet | 240–2340 px s⁻² inside 160 units | Pulls dropped crystals to the player without a second gesture |
-| Geom lifetime | 8 s, final 2 s blinking | Rewards prompt sweeps without littering the field |
-| Multiplier growth | +1 per 6 geoms, ceiling ×25, reset on death | Restores the risk-reward loop of sweeping through danger |
-| Death slow motion | 0.9 s, time scale 0.32→1 | Reads the collapse beat without breaking the run's flow |
-| Screen shake | ≤30 units, exp decay 5.5 s⁻¹ | Impact feedback on kills (≤7), supers (13), and death (18) while the HUD stays stable |
-| Death flash | α 80, decays 2.4 s⁻¹ | One white blink frames the loss; black-hole eruption flashes at 0.7 strength |
-| Respawn shockwave | cyan ripple + 24-particle burst | Re-entry into the grid reads as a slam, not a fade |
-| Supply spawn | 600 ms | Announces a target entering the arena |
-| Chain detonation | 65 ms stagger | Makes the full-screen effect legible as a cascade |
-| Missile mode | 5 s | Temporary weapon transformation |
-| Overdrive | 8 s | Temporary nine-lane barrage |
-| Ally wing | 12 s | Temporary autonomous support |
+| 中文字标 | Noto Sans SC 粗体，配青紫霓虹渐变 | 主页标题 |
+| 中文界面 | Noto Sans SC 粗体 | 战斗读数、改装、结算、军衔和好友榜 |
+| 纯数字读数 | VT323 | 排行榜名次和分数栏 |
+| 拉丁文 | Pixelify Sans SemiBold、Chakra Petch Bold Italic | 拉丁昵称及备用显示 |
+| 战场飘字 | 5 × 7 数字符号、14 × 14 汉字点阵 | 加分和战斗事件 |
 
-All motion represents gameplay state. Homing is reserved for the temporary missile power-up and allied ships. Default bullets may receive one launch-angle correction toward an eligible target inside the visible sector, then preserve that velocity for their entire flight. Motion updates are frame-delta based and remain retargetable every frame.
+微信包、浏览器预览和 itch.io 试玩均包含字体与许可证。随包的 Noto Sans SC 子集覆盖游戏文案和常见简体字，其他昵称字符由系统字体显示。开放数据域使用主域注册的字体名，并按分数列剩余宽度截断过长昵称。[字体来源](https://github.com/google/fonts/tree/main/ofl/notosanssc) · [微信开放数据域字体说明](https://wechat-miniprogram.github.io/minigame-canvas-engine/tutorial/font.html)
 
-## 7. Depth & Surface
+## 4. 间距和布局
 
-Strategy: mixed luminous depth. High quality extracts only additive batches into quarter-size RGBA targets (longest edge capped at 512), runs two separable Gaussian passes, and composites before HUD. Medium/low quality skip this post-process; the world vertex buffer is uploaded once in either case. The arena is flat and near-black; entities gain depth through additive alpha, colored outline, and bounded glow. Filled surfaces stay translucent so the grid remains visible beneath gameplay objects. No raster image substitutes for live entities.
+- 基准间距为 4 px，战场边界内收 8 个设计单位。
+- 战斗读数距离两侧边缘为 28 个设计单位与「安全区侧边距加 12 个单位」中的较大值。
+- 竖屏顶部读数使用同一条基准线，取 24 个设计单位、安全区顶部加 12 个单位、微信菜单胶囊底部加 12 个单位三者中的最大值。胶囊位置通过 `wx.getMenuButtonBoundingClientRect()` 取得，并换算为设计坐标。
+- 单手操作区位于下半屏。补给进度等状态文字与操作区保持距离。
+- 渲染器缩放到整个视口，游戏坐标以场地中心为原点。常用验证尺寸为 390 × 844 竖屏和 720 × 1280 设计尺寸。横屏显示旋转提示。
 
-## 8. Standalone WebGL Renderer (1.7.0)
+## 5. 战场组件
 
-The Cocos Creator engine was removed to eliminate the frame-time degradation its immediate-mode `Graphics` component showed after several minutes of play. The replacement stack under `assets/scripts/`:
+### 动态网格
 
-- **VectorRenderer** tessellates every battlefield primitive into one preallocated grow-only `Float32Array` (6 floats per vertex: position + RGBA). A full combat frame uploads once and draws contiguous alpha/additive ranges. Batch objects, unit-circle coordinates and the particle pool are reused; other gameplay events and audio nodes still allocate, so a whole-runtime zero-GC guarantee is not claimed.
-- **GlSurface** owns the WebGL 1.0 context: one shader for the world batch, one textured pass for HUD labels, and a screen-shake camera offset uniform.
-- **TextSurface** rasterizes labels onto offscreen 2D canvases only when needed. Separate raster and GPU upload revisions prevent stale text and restore every visible label after context loss.
-- **platform.ts** is the only engine seam: WeChat (`wx.createCanvas`, offscreen 2D, touch, storage, safe area) on one side, browsers (pointer events, `localStorage`) on the other. The game code stays platform-free and unit-testable under Node.
-- The current game JavaScript is approximately 200 KB. The main package also contains the approximately 2.1 MB display font; music stays in its own subpackage. These sizes are distinct from total download size.
-- The browser preview build (`build/web-preview`) runs the identical bundle for visual QA, with `?demo=play|missile` hands-free hooks.
+稀疏星点、低对比度正交网格和明亮白边界形成战场。早期网格将每个交点作为欠阻尼弹簧，刚度 90、阻尼 7.5，扰动后先越过目标位置，再回摆至平衡。爆炸与黑洞产生局部偏移，战机压出随速度变化的凹陷。弹体在半径 80 内注入自身速度的 0.12 倍，重生发出青色冲击波。中高画质内插现有节点绘制细网格。视口改变时重建网格，静态网格亮度始终低于敌机、预警、弹体和战斗读数。
 
-## 9. Accessibility Constraints & Accepted Debt
+### 倍率碎片
 
-### Constraints
+敌机被击破后掉落小型旋转菱形碎片，接近后自动吸取。尺寸、运动方式和轮廓有别于敌机及圆形大补给。早期规则每六枚增加一级倍率，最高 ×25，阵亡清空倍率和已收集计数，留场碎片在最后两秒闪烁。3.0 中每枚增加一级，上限 ×999，阵亡保留本局倍率。拾取量、留场时间与改装用途见当前玩法文档。[碎片规则](docs/game-design.md#碎片分数与构筑)
 
-- Every friendly, hostile, projectile, and reward class differs by both silhouette and color.
-- Critical state changes have a HUD message plus battlefield feedback.
-- Chinese labels remain short and centered to avoid unnatural single-character wrapping.
-- Pointer play needs only one continuous movement gesture; no secondary action target competes with movement.
-- Passive super-supply timing is shown as status text rather than a button, so it does not imply direct activation.
-- Score, lives, weapon state, and timed messages remain inside the platform safe area on notched screens.
-- Per-frame cleanup preserves entity-array identities; particles are recycled after expiry so long sessions do not create avoidable garbage-collection spikes.
-- Visual density remains capped, but optimization must preserve projectile count, enemy silhouettes, grid deformation, and primary destruction bursts before considering any effect reduction.
-- A three-tier adaptive quality governor protects frame rate first: a rolling frame-cost average above 18.5 ms steps down (particle budget 640 → 448 → 256, selective Bloom disabled below high, glow passes shed from grid/particles/ripples, then bullets/enemies), and four seconds below a 17.2 ms frame interval and 10 ms measured CPU work permit recovery on a 60 Hz display. Enemy core strokes, player identity and danger telegraphs remain visible at all quality tiers.
+### 战机
 
-### Accepted Debt
+主机是白青相间的开口爪形轮廓，两条翼臂从尾部展开，向前回钩，接近机首处保留缺口。中心为小型明亮菱形座舱。金白喷焰沿速度反向发射，转向时留下弧线并逐渐化成橙色火星。相较早期绘制尺寸，送审版战机和敌机轮廓放大至 1.6 倍，碰撞尺寸独立计算。僚机用更小的青色圆形箭纹标示，平滑绕行并独立瞄准。常见状态包括出击、无敌闪烁、损毁和僚机离场。
 
-| Item | Location | Why accepted | Owner / Exit |
-|---|---|---|---|
-| Automatic OS reduced-motion detection | WeChat mini-game runtime | The platform layer exposes no stable preference signal; pursuit motion is also gameplay-critical. | Revisit when the target exposes a suitable preference API; reduce decorative particles while preserving trajectories. |
+### 弹道
 
-## 10. Short-session Score Challenge
+主炮用黄色短弹流，送审版尾迹长 20 px、辉光宽 12 px、亮芯宽 2.8 px。橙白追踪弹绘制圆鼻锥、传感器亮点、细长弹体、双后掠尾翼、白热橙色尾焰和摆动的四段烟迹，转弯速度受限。僚机使用青色弹道。武器超载以白色等离子亮芯、青色环和两条品红稳定轨道标示。颜色、宽度、尾迹长度和剪影共同区分弹种。
 
-Title and results offer Survival and Deadline cards with the same large touch regions in portrait and landscape. Deadline has a 180-second foreground clock, unlimited respawns and existing multiplier loss; survival retains three lives and score-based extra lives. Mode records use independent storage keys. The timer ignores death slow motion and counts foreground stalls; pause/background/context loss freeze it. A finishing frame stops before further collisions. The last 15 seconds use the existing warning red, and the completion screen offers either mode again.
+### 超级补给
 
-## 11. Portrait Single-thumb Movement
+旧版超级补给使用大圆形信标、反向旋转的缺口环、效果专属白色核心、四向光线和八颗耐久点。每次命中熄灭一颗，另有出现、击破领取和超时消失状态。历史色值为辉光 `#bcff49`、外壳 `#dbff95` 和核心 `#f5ffe0`。引爆用六辐轮廓、超载用阶梯闪电、部署僚机用带圆点的三角形。3.0 正式玩法暂停补给掉落。
 
-Portrait always uses single-thumb movement-heading fire, including when an old saved Dual preference exists. The title/results selector and T shortcut are removed. Landscape retains separate movement and aim. This supersedes the earlier selectable-portrait experiment at the user’s request. A floating stick follows an over-travel drag, so reversing depends on the current 48 CSS-pixel stick travel rather than the original touch position. Coordinate and output objects are reused; resize and scheme changes release active input. Firing carries interval remainder across frames to give 30/60/120Hz the same volley count, without catch-up bursts on release. Quality reduction and recovery never share accumulated time across opposite directions.
+### 敌机
 
+漂移体为紫色旋翼，追踪体为青色空心菱形，织行体为绿色线框方块，旋翼体为品红交叉方框，长蛇为青头金色分节，排斥体是红色开口马蹄形，黑洞则是深色核心与红橙引力环。绘制轮廓、旋转、尺度、耐久和运动模式共同传递种类。
 
-## 12. Video-reference Exhaust and Formations
+早期追踪体最高加速至基础速度的 2.05 倍。织行体在 120 单位内发现接近弹道后获得 260 的侧移冲量，间隔至少 0.7 秒。旋翼体绕行并转动，长蛇沿蛇头路径移动，排斥体保持距离。黑洞在半径 300 内吸引敌机，吞噬后增重而不计分，达到临界质量会释放六只追踪体及冲击波。
 
-The four user-supplied gameplay videos are recorded in [the video pass](docs/optimization-video-2026-09-08.md). Observed cues are a long warm particle plume, a small bright claw hull, hollow enemy outlines, and readable groups of the same enemy type. These are implemented as geometry and simulation behavior, without game footage or copied textures.
+### 刷怪调度
 
-`ExhaustEmitter` owns 192 reusable particles and a local random generator, independent of combat randomness. Births interpolate successive nozzle positions; existing particles remain in world space during turns. Low/medium/high tiers emit 65/120/190 particles per second at full thrust. The plume freezes on pause, fades while stationary/dead, and resets between rounds and viewport changes. Teleports cannot create a line across the arena.
+早期规则每 20 秒提高一档难度，增大每批数量并缩短间隔，场上最多 100 只敌机。可用音乐节拍时对齐八分音符，强拍在上限内多刷一只。中后期至多 30% 的合格敌机会在距玩家 380 单位以外的场内出现，预告一秒，黑洞从边缘出现。边缘生成距玩家至少 250 单位，最多重抽五次，最终可选最远的场角。预告在最低画质也可见。
 
-After 32 seconds, every fourth spawn batch uses a same-type edge formation (cyan, green or pink). It stays outside the player’s spawn safety distance and gets a 0.7-second telegraph. Natural black-hole spawning is capped at three living holes; killing one releases a slot. Collision footprints and scoring remain governed by the simulation, independently of thinner outlines and reduced ripple brightness.
+成年旋翼体可分裂成三只缩至 0.58 倍的追击子体，预告 0.35 秒。子体不再分裂或刷新武器。蛇身拦住子弹且有碰撞伤害，蛇头可以受伤。旧版同时最多有三个补给目标，满额时刷新最早目标的有效时间，保留其耐久、效果、位置和预告。
 
-## 13. Progressive Pressure and Rare Support
+## 6. 早期动效与交互参数
 
-The [2026-09-08 progression plan](docs/progression-plan-2026-09-08.md) supersedes earlier supply and missile rules. Live-enemy admission grows from 18 to 100, spawn batches grow and intervals shrink, and speed scales smoothly up to 1.95 for both existing and new enemies. After 45 seconds, short surges and breathers alternate within 36-second cycles. After 90 seconds, some formations enter opposite edges, retaining safe placement and telegraphs.
+以下是早期送审版本的参数。当前操作见[游戏设计文档](docs/game-design.md#模式与操作)。
 
-Spinners no longer grant missiles. Score thresholds still award survival lives but never bypass support timing. A single eight-hit beacon appears initially after 36–44 seconds. Its effect comes from an eight-entry shuffled rotation: two shields, two overloads, one ally wing, one carrier, one detonation and one missile lock. No adjacent repeated effect; missile lock lasts four seconds. Effects are mutually exclusive, with at least 24 seconds after expiry before another activation. Natural beacons arrive after a 30–42 second gap. Death ends support without resetting its cooldown.
+| 机制 | 参数 | 表现 |
+|---|---|---|
+| 开局提示 | 显示 3.5 秒，淡出 1 秒 | 说明操作手势 |
+| 难度 | 每 20 秒升档 | 提高刷怪规模和频率 |
+| 入场预告 | 450–550 ms | 敌群抵达前标明位置 |
+| 竖屏朝向 | 14 s⁻¹，可重新锁定 | 平滑微小抖动并跟随主动转向 |
+| 竖屏持续开火 | 首次移动量大于 0.18 后保持触摸 | 回中时保留有效瞄准方向 |
+| 辅助瞄准 | ±26°，距离为视口长轴的 0.62 倍 | 齐射时优先锁定接近中心线的目标 |
+| 导弹追踪 | 5.4 rad/s 连续响应 | 清楚显示转向过程 |
+| 网格弹簧 | 刚度 90、阻尼 7.5 | 扰动后连续回弹 |
+| 弹道尾涡 | 0.12 倍弹速，半径 80 | 在网格中留下可见轨迹 |
+| 碎片吸引 | 半径 160 内为 240–2340 px/s² | 靠近即可吸取 |
+| 碎片寿命 | 8 秒，最后 2 秒闪烁 | 提示及时拾取 |
+| 倍率 | 每 6 枚加一级，最高 ×25 | 早期规则阵亡后清零 |
+| 阵亡慢动作 | 0.9 秒，时标 0.32 → 1 | 强调损毁瞬间 |
+| 震屏 | 不超过 30 单位，指数衰减 5.5 s⁻¹ | 早期击杀、超武与阵亡峰值分别约 7、13、18 |
+| 阵亡闪白 | 初始透明度 80，按 2.4 s⁻¹ 衰减 | 黑洞爆发也会触发强度 0.7 的闪白 |
+| 重生冲击 | 青色涟漪与 24 个粒子 | 表现战机重新入场 |
+| 补给出现 | 600 ms | 提示新目标 |
+| 连锁引爆 | 每次间隔 65 ms | 让全场连锁效果清晰 |
+| 追踪导弹 | 5 秒 | 临时换装 |
+| 超载 | 8 秒 | 临时九路齐射 |
+| 僚机 | 12 秒 | 临时自动支援 |
 
-Carriers occupy 90% of viewport width and 48% of its height, centered in the upper arena. Ten batteries fire every 0.12 seconds for three seconds, with a final sweep clearing remaining enemies including spawn telegraphs. The hollow violet hull and its panels are explicitly mirrored and closed. Twenty recycled beam slots cap their presentation cost; carrier kills score but do not drop geoms or split spinners. Shields use three animated electric arcs and a faint continuous perimeter for at most eight seconds, absorbing one collision then breaking with one second of escape immunity. Two lower-rate allied drones last eight seconds; directional overload lasts six. These are original adaptations to this game, not claims about Geometry Wars mechanics. Supply colors and central silhouettes distinguish all six types; outer-ring glow no longer obscures the icon. No second action button is added.
+普通子弹可在出膛时修正一次方向，整段飞行保持速度。追踪导弹与僚机可持续修正，每帧按实际时间推进。
 
+## 7. 景深与辉光
 
-## 14. Crisp Hulls and Collection Charge
+高画质将加法混合批次渲染到四分之一尺寸的 RGBA 纹理，最长边不超过 512 px，经过横向和纵向高斯模糊后合成，再绘制界面。中低画质省略模糊步骤，各档的战场顶点缓冲每帧均上传一次。暗色平面上通过加法混合、彩色描边和受控辉光表现层次，半透明填充保留下方网格。战斗实体由实时几何绘制。
 
-The [2026-09-09 implementation](docs/carrier-charge-2026-09-09.md) reduces the fighter's local glow to a narrow, low-alpha outer stroke and removes cockpit glow. White core strokes retain the original claw silhouette. Allied wing segments are emitted from the same mirrored loop; carrier outlines repeat their first point because renderer polyline joints do not close paths.
+## 8. 独立 WebGL 渲染器
 
-Each collected geom still increments the existing multiplier and also adds one of 48 support-charge units. The left-side vertical meter shows collection progress, or a cyan full meter with remaining support cooldown. It banks at most one reward, uses the existing weighted bag, never bypasses the shared cooldown and triggers after collisions only while the player is alive. Death retains charge within the run; restart clears it. No additional touch control is introduced.
+1.7.0 以独立渲染器替代 Cocos Creator 的即时绘制，解决长时间运行后的帧时间退化。[性能优化记录](docs/optimization-2026-09-08.md)
+
+- `VectorRenderer` 将图元写入可扩展的预分配缓冲，按正常混合与加法混合批次绘制，并复用批次、单位圆坐标和粒子缓冲。战斗事件和音频仍可能分配内存。
+- `GlSurface` 管理 WebGL 1.0、战场着色器、界面纹理以及用于震屏的相机偏移。
+- `TextSurface` 在文字变化时使用离屏 2D Canvas 光栅化。纹理上传与光栅化分别计版本，便于显卡上下文丢失后恢复。
+- `platform.ts` 封装微信画布、触摸、存储与安全区，以及浏览器的指针事件和本机存储。游戏规则可在 Node 中测试。
+- 微信主包包含游戏脚本与字体，音乐单独分包。浏览器预览使用同一渲染实现，支持 `?demo=play`、`?demo=boss`、`?demo=missile` 和 `?demo=showcase`。
+
+## 9. 可读性与性能约束
+
+- 友方、敌方、弹体和奖励各有明确剪影与配色。重要状态同时给出文字与战场反馈。
+- 中文按钮使用简短标签。分数、生命、武器状态和定时提示留在安全区内。
+- 玩家用一次连续拖动即可操控。被动补给进度使用状态文字，并与操作目标分开。
+- 保持实体数组引用并循环使用粒子。降画质时优先保留弹量、敌机轮廓、危险预警、网格形变和击破主效果。
+- 三档画质根据持续帧间隔和脚本耗时上下调整，准确阈值见 README。旧版降档粒子预算为 640、448、256，高档专用辉光会先关闭，再降低网格、粒子和涟漪的发光。
+- 微信小游戏的运行时尚未使用系统减少动态效果偏好。将来可降低装饰粒子，同时保留表明攻击和追踪方向的动态轨迹。
+
+## 10. 历史模式与单手方案
+
+早期主页和结算提供生存与限时模式。生存有三条生命和分数奖励生命，限时有 180 秒前台计时、无限重生和阵亡倍率损失。两者独立存储成绩。慢动作期间照常计时，暂停、后台和显卡上下文丢失时冻结。倒计时最后 15 秒用红色，结束帧停止进一步碰撞。
+
+单手改版后，竖屏始终跟随移动朝向开火，旧版双摇杆偏好不再影响竖屏，入口和 T 快捷键一并撤下。当时横屏仍分别控制移动与瞄准。浮动摇杆超过行程时跟随手指，反向只需跨过当前 48 个 CSS 像素行程。旋转和控制方案切换会释放输入。射击间隔保留帧间余量，接近 30、60 和 120 Hz 的齐射频率，松手后不会补发累计子弹。画质升降分别计时。
+
+## 11. 尾焰与编队的早期实现
+
+参考四段玩法视频中的长暖色尾焰、小型明亮爪形机身、空心敌机轮廓和同类编队，效果通过几何和模拟实现。[视频改进记录](docs/optimization-video-2026-09-08.md)
+
+早期 `ExhaustEmitter` 复用 192 个粒子并拥有独立随机序列。粒子在前后两次喷口之间插值出生，转弯后保留世界坐标。满推力时低、中、高档每秒发射 65、120、190 个粒子。暂停时冻结，停机和阵亡后淡出，重开、瞬移和视口变化时清除轨迹。
+
+旧规则在 32 秒后每四批刷怪生成一组同类青、绿或粉色边缘编队，保留最小生成距离与 0.7 秒预警。场上自然生成的黑洞上限为三只，击破后释放名额。碰撞和得分与轮廓线宽、涟漪亮度独立。
+
+## 12. 历史渐进难度与稀有支援
+
+2026-09-08 的渐进方案将敌机上限由 18 逐步提高至 100，批次增大、间隔缩短，敌机速度可增至基础值 1.95 倍。45 秒后每 36 秒交替出现高压与缓冲，90 秒后部分编队由相对边缘入场，保留安全距离与预告。[渐进难度方案](docs/progression-plan-2026-09-08.md)
+
+旧版初始八击补给在 36–44 秒出现。八项轮换池由两份护盾、两份超载、一份僚机、一份母舰、一份引爆和一份导弹组成，避免相邻重复。导弹锁定四秒，支援互斥，结束后至少间隔 24 秒才能再次激活。自然补给间隔 30–42 秒，阵亡结束已有支援并保留冷却。
+
+母舰占视口宽度 90%、高度 48%，位于战场上方。十组炮台每 0.12 秒射击，共持续三秒，最后扫清剩余敌机与预告。紫色空心轮廓与面板左右镜像，光束复用 20 个槽位。击杀计分，不触发碎片或旋翼体分裂。护盾绘制三条动态电弧和一圈淡色轮廓，最多持续八秒，挡击后提供一秒脱离时间。两只低射速无人机支援八秒，定向超载持续六秒。六种补给用不同配色与中心图案区分。
+
+## 13. 机身与护盾反馈
+
+2026-09-09 的实现缩窄机身外发光，并减弱透明度，去掉座舱光晕，保留爪形亮白线条。僚机两翼共用镜像循环。母舰轮廓显式回到起点，因为绘制折线的接口不会自动闭合。[机身与母舰实现记录](docs/carrier-charge-2026-09-09.md)
+
+战机损毁时，战斗冻结 1.15 秒，战场整体变暗并请求一次震动。下一架战机带两秒青色无敌护罩入场。旧版绿色护盾补给可与临时武器并存，最多挡两次，每条圆弧代表一次剩余防护，再拾取补给可恢复两条圆弧。

@@ -1,0 +1,250 @@
+export type FrameKind = 'lance' | 'shear' | 'relay'
+const FRAMES: readonly FrameKind[] = ['lance', 'shear', 'relay']
+export const FRAME_NAMES = {
+  lance: '长枪', shear: '剪翼', relay: '巡游者'
+} as const
+const FRAME_MOVES = {
+  lance: '稳住瞄准，发射贯穿炮',
+  shear: '横向切入，双翼齐射',
+  relay: '折返尾梭，释放脉冲'
+} as const
+export const BUILD_GOLD = '#ffc47d'
+export const BUILD_TEAL = '#77e8d5'
+export const GUN_SIDE = 9
+export function gunForward(level: number): number { return level === 3 ? 27 : 19 }
+export const WING_PORT = { forward: 4, side: 23 }
+export const LANCE_TIP = 29
+export const RELAY_PORT = -12
+export const ECHO_PORT = { forward: -4, side: 14 }
+export const ECHO_DELAY = 0.32
+export const GUARD_COOLDOWN = 8
+export const SLIP_COOLDOWN = 3
+export const SLIP_BANK_TIME = 0.42
+const REFIT_COSTS: readonly number[] = [8, 20, 32]
+
+export type FlightMod = 'echo' | 'split' | 'guard' | 'recoil'
+export const FLIGHT_MODS = {
+  echo: { name: '回声翼', color: BUILD_GOLD },
+  split: { name: '分裂回声', color: BUILD_GOLD },
+  guard: { name: '复苏翼', color: BUILD_TEAL },
+  recoil: { name: '反冲翼', color: BUILD_TEAL }
+} as const
+const ECHO_MOVES = {
+  lance: '稳住瞄准后，沿原方向追加一轮射击',
+  shear: '横切齐射后，双翼追加一轮射击',
+  relay: '折返尾梭后，追加一次脉冲'
+} as const
+
+export class AirframeBuild {
+  readonly starters: readonly FrameKind[]
+  private readonly reverseModOrder: boolean
+  frame: FrameKind | null = null
+  mod: FlightMod | null = null
+  private openingMod: 'echo' | 'guard' = 'echo'
+  private salvageBank = 0
+  readonly echoes: { delay: number; heading: number; damage: number }[] = []
+  echoVolleys = 0
+  guardCharge = 0
+  guardCooldown = 0
+  fire = 0
+  armor = 0
+  plates = 0
+  blocks = 0
+  partKills = 0
+  counter = false
+  counterUsed = false
+  slipCooldown = 0
+  slipBankTime = 0
+  slipSide = 0
+  deflected = false
+  repaired = false
+  crystals = 0
+  private readonly coreVolleys = new Set<number>()
+  private openTurn = -1
+  auxClock = 0
+  muzzleFlash = 0
+  cooldown = 0
+  aimReference = NaN
+  charge = 0
+  side = 0
+  motionX = 0
+  motionY = 0
+  foldSide = 0
+  fold = 0
+  crossX = 0
+  crossY = 0
+  pod: {x: number; y: number; away: boolean; life: number} | null = null
+
+  constructor(seed: number, tutorial: boolean) {
+    const n = (Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0) % 6
+    const first = n % 3
+    this.starters = tutorial ? ['lance', 'shear'] : [FRAMES[first], FRAMES[(first + 1 + Math.floor(n / 3)) % 3]]
+    this.reverseModOrder = !tutorial && Boolean((Math.imul(seed, 0x9e3779b1) >>> 24) & 1)
+  }
+
+  get refits(): number {
+    const modLevels = this.mod === 'split' || this.mod === 'recoil' ? 2 : Number(this.mod !== null)
+    return this.fire + this.armor + modLevels
+  }
+
+  get salvage(): number { return this.salvageBank }
+  get refitCost(): number { return REFIT_COSTS[this.refits] ?? 0 }
+  get canRefit(): boolean { return this.refitCost > 0 && this.salvage >= this.refitCost }
+
+  collectSalvage(): void {
+    if (this.refitCost > 0) this.salvageBank++
+  }
+
+  refit(index: number): boolean {
+    const cost = this.refitCost
+    if (!this.canRefit || !this.install(index)) return false
+    this.salvageBank = this.refitCost > 0 ? this.salvageBank - cost : 0
+    return true
+  }
+
+  offeredMod(): FlightMod | null {
+    if (!this.frame || this.refits >= REFIT_COSTS.length) return null
+    if (this.mod === 'echo') return 'split'
+    if (this.mod === 'guard') return 'recoil'
+    if (this.refits === 1) return this.openingMod
+    return this.openingMod === 'echo' ? 'guard' : 'echo'
+  }
+
+  install(index: number): boolean {
+    if (this.refits >= REFIT_COSTS.length) return false
+    if (index === 2) {
+      const mod = this.offeredMod()
+      if (!mod) return false
+      this.mod = mod
+      if (mod === 'guard') this.guardCharge = this.guardCapacity
+      if (mod === 'recoil') this.guardCharge = Math.min(this.guardCharge, this.guardCapacity)
+      return true
+    }
+    if (index !== 0 && index !== 1) return false
+    if (!this.frame) {
+      this.frame = this.starters[index]
+      this.openingMod = (index === 0) !== this.reverseModOrder ? 'echo' : 'guard'
+    }
+    if (index === 0) this.fire++
+    else {
+      this.armor++
+      this.plates++
+    }
+    return true
+  }
+
+  card(index: number): readonly [string, string] {
+    if (index === 2) {
+      const mod = this.offeredMod()
+      if (!mod || !this.frame) return ['', '']
+      const details = {
+        echo: ECHO_MOVES[this.frame],
+        split: '并排发射两道贯穿回声',
+        guard: '抵挡 1 次伤害，满盾时吸晶范围扩大',
+        recoil: '护盾破裂时触发机架反击'
+      }
+      return [FLIGHT_MODS[mod].name, details[mod]]
+    }
+    if (!this.frame) {
+      const frame = this.starters[index]
+      const system = index === 0 ? '齐射伤害 +25%' : '抵挡 1 次伤害'
+      return [FRAME_NAMES[frame] + ' · ' + system, FRAME_MOVES[frame]]
+    }
+    const mixed = index === 0 ? this.fire === 0 && this.armor > 0 : this.armor === 0 && this.fire > 0
+    const counter = mixed ? ' · 本区首次挡伤充能反击' : ''
+    if (index === 0) {
+      const level = this.fire + 1
+      const terminal = { lance: '双重贯穿', shear: '回旋切割', relay: '追踪尾梭' }
+      const extra = level === 3 ? ' · ' + terminal[this.frame] : counter
+      return ['火控 ' + ['I','II','III'][level-1],
+        `齐射伤害 +${level * 25}%${extra}`]
+    }
+    const level = this.armor + 1
+    return ['装甲 ' + ['I','II','III'][level-1],
+      '护甲 ' + this.plates + '/' + this.armor + ' → ' + (this.plates+1) + '/' + level +
+      (level === 3 ? ' · 偏转来弹' : counter)]
+  }
+
+  clearFlight(): void {
+    this.charge = this.fold = this.side = this.auxClock = this.muzzleFlash = 0
+    this.aimReference = NaN
+    this.pod = null
+    this.echoes.length = 0
+    this.counter = false
+    this.slipCooldown = this.slipBankTime = this.slipSide = 0
+    this.cooldown = 0
+  }
+
+  get guardCapacity(): number {
+    if (this.mod === 'guard') return 6
+    return this.mod === 'recoil' ? 3 : 0
+  }
+
+  get guardReady(): boolean {
+    return this.guardCapacity > 0 && this.guardCharge === this.guardCapacity
+  }
+
+  collectGuardCrystal(): boolean {
+    if (this.guardCooldown > 0 || this.guardCharge >= this.guardCapacity) return false
+    this.guardCharge++
+    return this.guardCharge === this.guardCapacity
+  }
+
+  spendGuard(): boolean {
+    if (!this.guardReady) return false
+    this.guardCharge = 0
+    this.guardCooldown = GUARD_COOLDOWN
+    this.blocks++
+    if (this.mod === 'recoil') this.counter = true
+    return true
+  }
+
+  modStatus(): string {
+    if (!this.mod) return ''
+    if (!this.guardCapacity) return this.mod === 'split' ? '分裂回声' : '回声追射'
+    if (this.guardCooldown > 0) return '护盾冷却 ' + Math.ceil(this.guardCooldown) + ' 秒'
+    return this.guardCharge === this.guardCapacity ? '护盾就绪' : '护盾充能 ' + this.guardCharge + '/' + this.guardCapacity
+  }
+
+  nextSector(): void {
+    this.clearFlight()
+    this.counterUsed = this.deflected = this.repaired = false
+    this.resetRepairProgress()
+  }
+
+  resetRepairProgress(): void {
+    this.crystals = 0
+    this.openTurn = -1
+    this.coreVolleys.clear()
+  }
+
+  private repair(): boolean {
+    this.plates++
+    this.repaired = true
+    return true
+  }
+
+  collectCrystal(): boolean {
+    if (this.repaired || this.plates >= this.armor) return false
+    this.crystals++
+    return this.crystals >= 6 && this.repair()
+  }
+
+  hitOpenCore(turn: number, volley: number): boolean {
+    if (this.repaired || this.plates >= this.armor) return false
+    if (this.openTurn !== turn) {
+      this.coreVolleys.clear()
+      this.openTurn = turn
+    }
+    this.coreVolleys.add(volley)
+    return this.coreVolleys.size >= 3 && this.repair()
+  }
+
+  block(): boolean {
+    if (!this.plates) return false
+    this.plates--
+    this.blocks++
+    if (this.fire && !this.counterUsed) { this.counter = true; this.counterUsed = true }
+    return true
+  }
+}

@@ -80,7 +80,7 @@ test('FireworkEffects runs a zero-alloc 2048 SoA pool with wall bounce, black ho
   fx.spawnShatter(0, 0, 22, '#ff48ed', 6, 200)
   fx.spawnFlare(0, 0, 70, '#ffffff', 0.2, 1.2)
   fx.spawnShockwave({ x: 0, y: 0, radius: 10, speed: 500, life: 0.4, strength: 40, color: '#ff9f2f', bandWidth: 16 })
-  fx.spawnPopup(0, 0, 'GATE X8!', '#ffe45c', 1.2, 0.9)
+  fx.spawnPopup(0, 0, '击破部件 +8', '#ffe45c', 1.2, 0.9)
   assert.strictEqual(fx.particleCount, 300)
 
   // Update against arena half-extents (360 x 640) with an active black hole gravity source.
@@ -96,14 +96,28 @@ test('FireworkEffects runs a zero-alloc 2048 SoA pool with wall bounce, black ho
   assert.strictEqual(fx.particleCount, FIREWORK_CAPACITY)
 })
 
-test('active game modes expose expedition first and survival hidden without pacifism or deadline', () => {
-  assert.deepStrictEqual(GAME_MODES, ['expedition', 'survival'])
+test('Chinese battle popups draw full-height glyphs alongside the original numeric score glyphs', () => {
+  const fx = new FireworkEffects()
+  const rectangles = []
+  const renderer = { setRgb() {}, rectFill: (...rect) => rectangles.push(rect) }
+  fx.spawnPopup(0, 0, '超新星爆发！', '#ffe45c')
+  fx.spawnPopup(350, 0, '+500', '#ffe45c')
+  fx.render(renderer, 0, 0)
+  const chinese = rectangles.filter(([x]) => x < 100)
+  const score = rectangles.filter(([x]) => x > 100)
+  const height = glyph => Math.max(...glyph.map(([, y, , h]) => y + h)) - Math.min(...glyph.map(([, y]) => y))
+  assert.ok(height(chinese) > 14, 'Chinese glyphs must not fall back to question marks')
+  assert.equal(height(score), 14)
+})
+
+test('classic and ship-building expeditions are available', () => {
+  assert.deepStrictEqual(GAME_MODES, ['expedition', 'forge'])
 })
 
 test('portrait one-thumb Smart Kiting Aim locks onto close pursuers behind the ship', () => {
   const world = new GeometryWorld()
   world.resize(720, 1280, 1)
-  world.reset('survival')
+  world.reset(7)
   world.enemies.length = 0
   world.player.x = 0
   world.player.y = 0
@@ -126,7 +140,7 @@ test('GW2 Geom economy grants +1 multiplier per geom and 5-tier weapon evolution
   assert.strictEqual(weaponTier(350000), 5)
 
   const world = new GeometryWorld()
-  world.reset('survival')
+  world.reset(7)
   world.spawnGeoms(world.player.x, world.player.y, 12)
   for (const g of world.geoms) { g.x = world.player.x; g.y = world.player.y; g.vx = 0; g.vy = 0 }
   world.update(0.016, neutralControls())
@@ -136,7 +150,7 @@ test('GW2 Geom economy grants +1 multiplier per geom and 5-tier weapon evolution
 
 test('Black Holes start dormant, awaken on hit, reward Supernova on kill, and erupt into Protons on overload', () => {
   const world = new GeometryWorld()
-  world.reset('survival')
+  world.reset(7)
   world.enemies.length = 0
   const bh = world.spawnEnemy('blackhole', 200, 0, false)
   bh.spawnTimer = 0
@@ -173,7 +187,7 @@ test('Black Holes start dormant, awaken on hit, reward Supernova on kill, and er
 
 test('Canonical GW enemies: Pinwheel bounces off walls, Spinner splits into 2 Tiny Spinners, Rocket sweeps straight edge-to-edge', () => {
   const world = new GeometryWorld()
-  world.reset('survival')
+  world.reset(7)
   world.enemies.length = 0
 
   // 1. Pinwheel bounces cleanly off arena right wall without homing onto player.
@@ -211,7 +225,7 @@ test('Canonical GW enemies: Pinwheel bounces off walls, Spinner splits into 2 Ti
 
 test('Canonical GW enemies: Repulsor blocks frontal shots with shield arc but takes damage from rear flank', () => {
   const world = new GeometryWorld()
-  world.reset('survival')
+  world.reset(7)
   world.enemies.length = 0
   const rep = world.spawnEnemy('repulsar', 0, 0, false)
   rep.spawnTimer = 0
@@ -239,7 +253,7 @@ test('Canonical GW enemies: Repulsor blocks frontal shots with shield arc but ta
 
 test('Canonical GW enemies: Mutator hunts Pinwheels/Grunts and mutates them into faster high-value Biohazard Mutants', () => {
   const world = new GeometryWorld()
-  world.reset('survival')
+  world.reset(7)
   world.enemies.length = 0
   const mutator = world.spawnEnemy('mutator', 180, 0, false)
   mutator.spawnTimer = 0
@@ -258,7 +272,7 @@ test('Canonical GW enemies: Mutator hunts Pinwheels/Grunts and mutates them into
 test('GW3 Super Weapons: Auto-Turret, Homing Swarm, Proximity Mines, Friendly Singularity, and Attack+Collector Drones', () => {
   const freshWorld = () => {
     const w = new GeometryWorld()
-    w.reset('survival')
+    w.reset(7)
     w.enemies.length = 0
     w.supportCooldown = 0
     return w
@@ -323,17 +337,18 @@ test('GW3 Super Weapons: Auto-Turret, Homing Swarm, Proximity Mines, Friendly Si
 
 test('Clearance-Accelerated Spawn Director pulls next wave forward when board is swept clean', () => {
   const world = new GeometryWorld()
-  world.reset('survival')
-  world.elapsed = 12
+  world.reset(7)
+  world.elapsed = world.expedition.waveElapsed = 12
+  world.expedition.approach = 18
   world.enemies.length = 0
   world.spawnClock = 2.4
   world.update(0.016, neutralControls())
   assert.ok(world.spawnClock <= 0.35, `expected clearance-accelerated spawnClock <= 0.35, got ${world.spawnClock}`)
 })
 
-test('Ship movement is responsive and high-speed, and center death copy contains no Chinese prose', () => {
+test('Ship movement is responsive and high-speed, and center death copy uses Simplified Chinese', () => {
   const world = new GeometryWorld()
-  world.reset('survival')
+  world.reset(7)
   // Accelerate right for 0.12s -> should already exceed 90% of snappy cruise speed (>= 320 u/s).
   for (let i = 0; i < 8; i += 1) world.update(1 / 60, neutralControls({ move: { x: 1, y: 0 }, engaged: true }))
   assert.ok(world.player.vx > PLAYER_CRUISE_SPEED * 0.9, `expected rapid acceleration > 90% cruise, got vx=${world.player.vx}`)
@@ -343,10 +358,10 @@ test('Ship movement is responsive and high-speed, and center death copy contains
   for (let i = 0; i < 8; i += 1) world.update(1 / 60, neutralControls({ move: { x: -1, y: 0 }, engaged: true }))
   assert.ok(world.player.vx < -PLAYER_CRUISE_SPEED * 0.8, `expected snappy reversal, got vx=${world.player.vx}`)
 
-  // Confirm DEATH_COPY contains zero CJK characters.
+  // Both lines of each death notice use Chinese.
   const cjk = /[\u4e00-\u9fff]/
   for (const [title, subtitle] of Object.values(DEATH_COPY)) {
-    assert.strictEqual(cjk.test(title), false, `unexpected Chinese in death title: ${title}`)
-    assert.strictEqual(cjk.test(subtitle), false, `unexpected Chinese in death subtitle: ${subtitle}`)
+    assert.strictEqual(cjk.test(title), true, `expected Chinese in death title: ${title}`)
+    assert.strictEqual(cjk.test(subtitle), true, `expected Chinese in death subtitle: ${subtitle}`)
   }
 })

@@ -126,10 +126,12 @@ void main() {
   }
   if (mode < 0.62) {
     vec2 q = vec2(max(abs(vLocal.x) - vMeta.y, 0.0), vLocal.y);
-    float d = length(q);
-    if (d >= 1.0) discard;
-    float halo = exp(-d * d * 4.4) * (1.0 - smoothstep(0.72, 1.0, d));
-    float core = exp(-d * d * 24.0);
+    float d2 = dot(q, q);
+    if (d2 >= 1.0) discard;
+    float e = exp(-d2 * 4.4);
+    float e2 = e * e;
+    float halo = e * (1.0 - smoothstep(0.5184, 1.0, d2));
+    float core = e2 * e2 * e;
     vec3 col = mix(vColor.rgb, vec3(1.0), core * vMeta.z);
     float a = vColor.a * clamp(halo * 0.72 + core * 0.98, 0.0, 1.0);
     gl_FragColor = vec4(col, a);
@@ -137,38 +139,48 @@ void main() {
   }
   if (mode < 0.84) {
     float t = vLocal.x;
-    float ay = abs(vLocal.y);
+    float ay2 = vLocal.y * vLocal.y;
     float headCap = smoothstep(0.0, 0.08, t);
     float tailFade = (1.0 - t) * (1.0 - t * 0.22);
-    float glow = exp(-ay * ay * 3.8) * (1.0 - smoothstep(0.72, 1.0, ay));
-    float core = exp(-ay * ay * 22.0) * (1.0 - t * 0.6);
+    float e = exp(-ay2 * 3.8);
+    float e2 = e * e;
+    float glow = e * (1.0 - smoothstep(0.5184, 1.0, ay2));
+    float core = e2 * e2 * e * (1.0 - t * 0.6);
     vec3 col = mix(vColor.rgb, vec3(1.0), core * vMeta.y);
     float a = vColor.a * headCap * tailFade * clamp(glow * 0.78 + core * 0.96, 0.0, 1.0);
     gl_FragColor = vec4(col, a);
     return;
   }
   if (mode < 0.94) {
-    float r = length(vLocal);
-    if (r >= 1.0) discard;
-    float soft = exp(-r * r * 5.2) * (1.0 - smoothstep(0.7, 1.0, r));
-    float core = exp(-r * r * 26.0);
+    float r2 = dot(vLocal, vLocal);
+    if (r2 >= 1.0) discard;
+    float e = exp(-r2 * 5.2);
+    float e2 = e * e;
+    float soft = e * (1.0 - smoothstep(0.49, 1.0, r2));
+    float core = e2 * e2 * e;
     float flare = 0.0;
     if (vMeta.y > 0.01) {
-      float sx = exp(-abs(vLocal.x) * 18.0) * exp(-abs(vLocal.y) * 2.6);
-      float sy = exp(-abs(vLocal.y) * 18.0) * exp(-abs(vLocal.x) * 2.6);
-      flare = (sx + sy) * vMeta.y * (1.0 - smoothstep(0.65, 1.0, r));
+      float ax = abs(vLocal.x);
+      float ay = abs(vLocal.y);
+      float sx = exp(-ax * 18.0 - ay * 2.6);
+      float sy = exp(-ay * 18.0 - ax * 2.6);
+      flare = (sx + sy) * vMeta.y * (1.0 - smoothstep(0.4225, 1.0, r2));
     }
     vec3 col = mix(vColor.rgb, vec3(1.0), clamp(core * vMeta.z + flare * 0.7, 0.0, 1.0));
     float a = vColor.a * clamp(soft * 0.82 + core + flare * 0.9, 0.0, 1.0);
     gl_FragColor = vec4(col, a);
     return;
   }
-  float r = length(vLocal);
-  if (r >= 1.0) discard;
+  float r2 = dot(vLocal, vLocal);
+  if (r2 >= 1.0) discard;
+  float r = sqrt(r2);
   float dist = abs(r - vMeta.y) / max(vMeta.z, 0.008);
   if (dist >= 1.0) discard;
-  float halo = exp(-dist * dist * 3.8) * (1.0 - smoothstep(0.72, 1.0, dist));
-  float crest = exp(-dist * dist * 22.0);
+  float d2 = dist * dist;
+  float e = exp(-d2 * 3.8);
+  float e2 = e * e;
+  float halo = e * (1.0 - smoothstep(0.5184, 1.0, d2));
+  float crest = e2 * e2 * e;
   vec3 col = mix(vColor.rgb, vec3(1.0), crest * 0.82);
   float a = vColor.a * clamp(halo * 0.72 + crest * 0.95, 0.0, 1.0);
   gl_FragColor = vec4(col, a);
@@ -304,7 +316,11 @@ vec3 acesFilm(vec3 x) {
 }
 
 void main() {
-  vec2 offset = waveOffset(vUv, uWave0) + waveOffset(vUv, uWave1) + waveOffset(vUv, uWave2) + waveOffset(vUv, uWave3);
+  vec2 offset = vec2(0.0);
+  if (uWave0.w != 0.0) offset += waveOffset(vUv, uWave0);
+  if (uWave1.w != 0.0) offset += waveOffset(vUv, uWave1);
+  if (uWave2.w != 0.0) offset += waveOffset(vUv, uWave2);
+  if (uWave3.w != 0.0) offset += waveOffset(vUv, uWave3);
   vec2 uv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
 
   vec2 chromaShift = (vUv - vec2(0.5)) * uChroma + offset * 0.55;
@@ -534,6 +550,8 @@ export class GlSurface {
   private resources: GlResources | null = null
   private readonly textures = new Map<TextLabel, LabelTexture>()
   private readonly overlayTextures = new Map<ImageOverlay, OverlayTexture>()
+  private lastLabelsRef: readonly TextLabel[] | null = null
+  private lastLabelsCount = -1
   private uploadedBytes = 0
   private uploadedInstanceBytes = 0
   private instancing: InstancedArraysExtension | null = null
@@ -587,6 +605,8 @@ export class GlSurface {
     this.bloomUnavailable = false
     this.textures.clear()
     this.overlayTextures.clear()
+    this.lastLabelsRef = null
+    this.lastLabelsCount = -1
     this.uploadedBytes = 0
     this.uploadedInstanceBytes = 0
     this.instancing = null
@@ -1019,7 +1039,11 @@ export class GlSurface {
     const instanced = renderer.isInstanced && this.instanced
 
     const bloomIntensity = Math.min(1.6, options.bloomIntensity ?? 0)
-    const hasAdditive = renderer.batches.some((batch) => batch.blendMode === 'additive')
+    const batches = renderer.batches
+    let hasAdditive = false
+    for (let i = 0; i < batches.length; i += 1) {
+      if (batches[i].blendMode === 'additive') { hasAdditive = true; break }
+    }
     const wantHdr = bloomIntensity > 0 && hasAdditive && options.bloomWide !== false && this.supportsMultiTexture()
 
     if (wantHdr) {
@@ -1239,10 +1263,14 @@ export class GlSurface {
     gl.enableVertexAttribArray(instance.corner)
     gl.vertexAttribPointer(instance.corner, 2, gl.FLOAT, false, 8, 0)
     gl.bindBuffer(gl.ARRAY_BUFFER, instance.buffer)
-    for (const location of [instance.geometry, instance.extra, instance.color, instance.alpha]) {
-      gl.enableVertexAttribArray(location)
-      extension.vertexAttribDivisorANGLE(location, 1)
-    }
+    gl.enableVertexAttribArray(instance.geometry)
+    extension.vertexAttribDivisorANGLE(instance.geometry, 1)
+    gl.enableVertexAttribArray(instance.extra)
+    extension.vertexAttribDivisorANGLE(instance.extra, 1)
+    gl.enableVertexAttribArray(instance.color)
+    extension.vertexAttribDivisorANGLE(instance.color, 1)
+    gl.enableVertexAttribArray(instance.alpha)
+    extension.vertexAttribDivisorANGLE(instance.alpha, 1)
   }
 
   private unbindWorldGeometry(resources: GlResources, instanced: boolean): void {
@@ -1250,10 +1278,15 @@ export class GlSurface {
     if (instanced && resources.instance) {
       const instance = resources.instance
       gl.disableVertexAttribArray(instance.corner)
-      for (const location of [instance.geometry, instance.extra, instance.color, instance.alpha]) {
-        this.instancing?.vertexAttribDivisorANGLE(location, 0)
-        gl.disableVertexAttribArray(location)
-      }
+      const ext = this.instancing
+      ext?.vertexAttribDivisorANGLE(instance.geometry, 0)
+      gl.disableVertexAttribArray(instance.geometry)
+      ext?.vertexAttribDivisorANGLE(instance.extra, 0)
+      gl.disableVertexAttribArray(instance.extra)
+      ext?.vertexAttribDivisorANGLE(instance.color, 0)
+      gl.disableVertexAttribArray(instance.color)
+      ext?.vertexAttribDivisorANGLE(instance.alpha, 0)
+      gl.disableVertexAttribArray(instance.alpha)
       return
     }
     gl.disableVertexAttribArray(resources.worldPosition)
@@ -1396,10 +1429,14 @@ export class GlSurface {
     gl.enableVertexAttribArray(resources.textUv)
     gl.vertexAttribPointer(resources.textPosition, 2, gl.FLOAT, false, 16, 0)
     gl.vertexAttribPointer(resources.textUv, 2, gl.FLOAT, false, 16, 8)
-    for (const [label, entry] of this.textures) {
-      if (labels.includes(label)) continue
-      gl.deleteTexture(entry.texture)
-      this.textures.delete(label)
+    if (labels !== this.lastLabelsRef || labels.length !== this.lastLabelsCount) {
+      for (const [label, entry] of this.textures) {
+        if (labels.includes(label)) continue
+        gl.deleteTexture(entry.texture)
+        this.textures.delete(label)
+      }
+      this.lastLabelsRef = labels
+      this.lastLabelsCount = labels.length
     }
     for (const label of labels) {
       if (!label.visible || !label.string || label.rasterRevision === 0) continue

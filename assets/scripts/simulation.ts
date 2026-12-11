@@ -1,6 +1,8 @@
-import { BossRun, BossFight, BOSS_NAMES, BOSS_WAVE_INTERVAL, BOSS_WARNING_LEAD, UPGRADES, hazardTouches } from './boss-run.ts'
-import type { BossPart } from './boss-run.ts'
-import { COLORS, ENEMY_ART_COLOR, GEOM_ART, MUTATED_ART, REPULSAR_SHIELD_ART, SUPER_EVENT_ART, SUPER_WEAPON_ART, WEAPON_PICKUP_ART, WEAPON_PICKUP_LABELS } from './design-tokens.ts'
+import { AirframeBuild, BUILD_GOLD, BUILD_TEAL, ECHO_DELAY, ECHO_PORT, FLIGHT_MODS, GUN_SIDE, LANCE_TIP, RELAY_PORT, SLIP_BANK_TIME, SLIP_COOLDOWN, WING_PORT, gunForward } from './airframe.ts'
+import { COMBAT_ART_SCALE } from './design-tokens.ts'
+import { BossRun, BossFight, BOSS_BULLET_HIT_SCALE, BOSS_CELEBRATION_DURATION, BOSS_FINAL_CELEBRATION_DURATION, BOSS_NAMES, BOSS_WAVE_INTERVAL, BOSS_WARNING_LEAD, UPGRADES } from './boss-run.ts'
+import type { BossKind, BossPart } from './boss-run.ts'
+import { COLORS, ENEMY_ART_COLOR, GEOM_ART, LIGHTNING_ART, MUTATED_ART, REPULSAR_SHIELD_ART, SUPER_EVENT_ART, SUPER_WEAPON_ART, WEAPON_PICKUP_ART, WEAPON_PICKUP_LABELS } from './design-tokens.ts'
 import { SpatialIndex } from './spatial-index.ts'
 import { sampleDifficulty } from './progression.ts'
 import type { Difficulty } from './progression.ts'
@@ -8,15 +10,15 @@ import type { BeatState } from './synth.ts'
 
 export type EnemyKind = 'wanderer' | 'grunt' | 'weaver' | 'spinner' | 'snake' | 'rocket' | 'repulsar' | 'blackhole' | 'mutator' | 'proton'
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover'
-export type GameMode = 'expedition' | 'survival'
+export type GameMode = 'expedition' | 'forge'
 export const DEFAULT_MODE: GameMode = 'expedition'
-export const GAME_MODES: readonly GameMode[] = ['expedition', 'survival']
-export const VISIBLE_MODES: readonly GameMode[] = ['expedition']
+export const GAME_MODES: readonly GameMode[] = ['expedition', 'forge']
 export type SuperWeaponKind = 'turret' | 'homing' | 'mines' | 'singularity' | 'drone' | 'overload' | 'shield'
-export type WeaponPickupKind = 'wingman' | 'lightning' | 'homing' | 'split' | 'ricochet' | 'overload'
-export const WEAPON_PICKUP_KINDS: readonly WeaponPickupKind[] = ['wingman', 'lightning', 'homing', 'split', 'ricochet', 'overload']
+type TemporaryWeaponKind = 'wingman' | 'lightning' | 'homing' | 'split' | 'ricochet' | 'overload'
+export type WeaponPickupKind = TemporaryWeaponKind | 'shield'
+export const WEAPON_PICKUP_KINDS: readonly WeaponPickupKind[] = ['wingman', 'lightning', 'homing', 'split', 'ricochet', 'overload', 'shield']
 
-export const WEAPON_DURATIONS: Readonly<Record<WeaponPickupKind, number>> = {
+export const WEAPON_DURATIONS: Readonly<Record<TemporaryWeaponKind, number>> = {
   wingman: 12,
   lightning: 9.5,
   homing: 10,
@@ -37,7 +39,6 @@ export interface Player extends Vector {
   radius: number
   alive: boolean
   invulnerable: number
-  respawnTimer: number
 }
 
 export interface Bullet extends Vector {
@@ -49,9 +50,13 @@ export interface Bullet extends Vector {
   angle: number
   life: number
   radius: number
-  kind: 'bullet' | 'missile' | 'overload' | 'cluster' | 'shard' | 'ricochet'
+  kind: 'bullet' | 'missile' | 'overload' | 'cluster' | 'shard' | 'ricochet' | 'aux' | 'pulse' | 'echo'
   source: 'player' | 'ally'
   target: Enemy | null
+  damage?: number
+  volley?: number
+  pierced?: Enemy | BossPart
+  pierces?: boolean
   bounces?: number
 }
 
@@ -77,10 +82,9 @@ export interface Wingman extends Vector {
 export interface LightningArc {
   points: number[]
   branches: number[][]
-  color: string
+  primary: boolean
   life: number
   maxLife: number
-  width: number
 }
 
 export interface SnakeSegment extends Vector {
@@ -192,11 +196,12 @@ export interface Geom extends Vector {
 }
 
 export type WorldEventKind =
-  | 'shoot' | 'hit' | 'kill' | 'death' | 'reward' | 'wave'
+  | 'shoot' | 'hit' | 'kill' | 'hull_hit' | 'hull_repair' | 'death' | 'wave'
   | 'blackhole' | 'supply' | 'super' | 'eruption' | 'supernova'
-  | 'geom' | 'shield' | 'bomb' | 'award' | 'wall' | 'milestone'
+  | 'geom' | 'shield' | 'wall' | 'milestone'
   | 'mine' | 'mutate' | 'deflect' | 'singularity'
-  | 'pickup' | 'lightning' | 'split' | 'boss_part' | 'boss_phase' | 'boss_warning'
+  | 'pickup' | 'lightning' | 'split' | 'build_refit' | 'build_shot' | 'slip_counter'
+  | 'boss_part' | 'boss_phase' | 'boss_warning' | 'boss_defeat' | 'boss_firework'
 
 export interface WorldEvent {
   kind: WorldEventKind
@@ -292,6 +297,7 @@ const WEAPON_PATTERNS: readonly (readonly number[])[] = [
   [-0.175, -0.085, 0, 0.085, 0.175],
   [-0.24, -0.155, -0.075, 0, 0.075, 0.155, 0.24]
 ]
+const STANDARD_INTERVAL = [0.088, 0.08, 0.072, 0.064, 0.056] as const
 const WEAPON_TIER_SCORES: readonly number[] = [10000, 45000, 140000, 350000]
 const OVERLOAD_PATTERN: readonly number[] = [-0.28, -0.21, -0.14, -0.07, 0, 0.07, 0.14, 0.21, 0.28]
 const ENEMY_SPAWN_POOL: readonly EnemyKind[] = ['wanderer', 'grunt', 'grunt', 'weaver', 'spinner', 'snake', 'rocket', 'repulsar', 'mutator']
@@ -305,8 +311,10 @@ export const MAX_WEAPON_PICKUPS = 2
 const WEAPON_PICKUP_LIFE = 14
 const WEAPON_PICKUP_MAGNET_RANGE = 115
 const WEAPON_PICKUP_RADIUS = 18
-const WEAPON_DROP_COOLDOWN = 7.5
-const BOSS_TACTICAL_DROP_INTERVAL = 11
+const PICKUP_SHIELD_HITS = 2
+const PICKUP_SHIELD_IMPACT_GRACE = 0.65
+const DEATH_PAUSE_SECONDS = 1.15
+const HULL_HIT_GRACE = 1.25
 const CLUSTER_SHELL_SPEED = 620
 const CLUSTER_SHELL_LIFE = 0.44
 export const CLUSTER_SHARD_COUNT = 6
@@ -317,7 +325,6 @@ const LIGHTNING_MAX_CHAINS = 3
 export const MAX_LIGHTNING_ARCS = 24
 const RICOCHET_BOUNCES = 3
 const SUPPLY_EFFECTS: readonly SuperWeaponKind[] = ['turret', 'homing', 'mines', 'singularity', 'drone', 'overload', 'shield']
-export const SUPPORT_CHARGE_REQUIRED = 56
 export const SUPPORT_GAP = 20
 export const SUPER_DURATIONS: Readonly<Record<SuperWeaponKind, number>> = {
   turret: 10,
@@ -372,19 +379,9 @@ export const SPINNER_CHILD_COUNT = 2
 const SPINNER_CHILD_SCALE = 0.56
 const SPINNER_CHILD_GRACE = 0.32
 
-export const START_BOMBS = 2
-export const MAX_BOMBS = 5
-export const BOMB_AWARD_MILESTONES: readonly number[] = [350000, 1200000, 3000000, 7500000, 15000000]
-export const BOMB_AWARD_TAIL_STEP = 15000000
-export const START_LIVES = 3
-export const MAX_LIVES = 5
-export const EXTRA_LIFE_MILESTONES: readonly number[] = [1500000, 5000000, 12000000, 25000000, 50000000]
-export const EXTRA_LIFE_TAIL_STEP = 50000000
-
-export function milestoneThreshold(milestones: readonly number[], tailStep: number, index: number): number {
-  if (index < milestones.length) return milestones[index]
-  return milestones[milestones.length - 1] + (index - milestones.length + 1) * tailStep
-}
+export const START_HULL = 5
+export const MAX_HULL = 7
+export const HULL_REPAIR_COST = 6
 
 export function snakeSegmentRadius(segmentCount: number, index: number): number {
   return 7 + (segmentCount - index) * 0.35
@@ -443,11 +440,16 @@ export class GeometryWorld {
   height = 1280
   state: GameState = 'title'
   mode: GameMode = DEFAULT_MODE
+  build: AirframeBuild | null = null
+  awaitingPilot = false
+  private volley = 0
   elapsed = 0
   score = 0
   highScore = 0
-  lives = START_LIVES
-  bombs = START_BOMBS
+  hull = START_HULL
+  maxHull = START_HULL
+  repairFragments = 0
+  private destructionTimer = 0
   multiplier = 1
   kills = 0
   wave = 1
@@ -457,22 +459,14 @@ export class GeometryWorld {
   geomStreakTimer = 0
   private nextMilestoneIndex = 0
   readonly difficulty: Difficulty = { cap: 22, batch: 2, interval: 0.96, speed: 1, healthBonus: 0, armoredChance: 0, phase: 'steady' }
-  nextLife = EXTRA_LIFE_MILESTONES[0]
-  private lifeMilestoneIndex = 0
-  private nextBomb = BOMB_AWARD_MILESTONES[0]
-  private bombMilestoneIndex = 0
   spawnClock = 0
-  supplyClock = 34
   supportCooldown = 0
-  supportCharge = 0
   superTimer = 0
   activeSuper: SuperWeaponKind | null = null
-  activeWeapon: WeaponPickupKind | null = null
+  activeWeapon: TemporaryWeaponKind | null = null
+  pickupShieldHits = 0
   weaponTimer = 0
   weaponMaxTimer = 0
-  private weaponDropCooldown = 0
-  private bossDropClock = BOSS_TACTICAL_DROP_INTERVAL
-  private killsSinceWeaponDrop = 0
   private weaponBag: WeaponPickupKind[] = []
   private lastWeaponKind: WeaponPickupKind | null = null
   shieldCharges = 0
@@ -523,6 +517,10 @@ export class GeometryWorld {
   private readonly lightningVisited = new Set<number>()
   private enemyIndexDirty = true
 
+  bossName(kind: BossKind): string {
+    return BOSS_NAMES[kind]
+  }
+
   resize(width: number, height: number, unitsPerPixel = 1): void {
     const nextUnitsPerPixel = Math.max(0.01, unitsPerPixel)
     const radiusScale = nextUnitsPerPixel / this.unitsPerPixel
@@ -549,8 +547,7 @@ export class GeometryWorld {
       angle: Math.PI * 0.5,
       radius: PLAYER_LOGICAL_RADIUS * this.unitsPerPixel,
       alive: true,
-      invulnerable: 1.8,
-      respawnTimer: 0
+      invulnerable: 1.8
     }
   }
 
@@ -559,15 +556,18 @@ export class GeometryWorld {
     return this.seed / 0x100000000
   }
 
-  reset(mode: GameMode = this.mode, expeditionSeed?: number): void {
-    if (mode === 'expedition') this.seed = expeditionSeed ?? Math.floor(Math.random() * 0x100000000)
-    this.expedition = mode === 'expedition' ? new BossRun(() => this.random()) : null
+  reset(expeditionSeed?: number, mode: GameMode = DEFAULT_MODE, tutorial = false): void {
     this.mode = mode
+    this.awaitingPilot = false
+    this.volley = 0
+    this.seed = expeditionSeed ?? Math.floor(Math.random() * 0x100000000)
+    this.build = mode === 'forge' ? new AirframeBuild(this.seed, tutorial) : null
+    this.expedition = new BossRun(() => this.random())
     this.state = 'playing'
     this.elapsed = 0
     this.score = 0
-    this.lives = START_LIVES
-    this.bombs = START_BOMBS
+    this.hull = this.maxHull = START_HULL
+    this.repairFragments = this.destructionTimer = 0
     this.multiplier = 1
     this.kills = 0
     this.wave = 1
@@ -577,22 +577,14 @@ export class GeometryWorld {
     this.geomStreakTimer = 0
     this.nextMilestoneIndex = 0
     sampleDifficulty(0, this.difficulty)
-    this.lifeMilestoneIndex = 0
-    this.nextLife = milestoneThreshold(EXTRA_LIFE_MILESTONES, EXTRA_LIFE_TAIL_STEP, 0)
-    this.bombMilestoneIndex = 0
-    this.nextBomb = milestoneThreshold(BOMB_AWARD_MILESTONES, BOMB_AWARD_TAIL_STEP, 0)
-    this.spawnClock = 0.55
+    this.spawnClock = 0.45
     this.beatSyncPending = true
     this.spawnSequence = 0
     this.setPieceCursor = 0
-    this.supplyClock = 30 + this.random() * 8
     this.supportCooldown = 0
-    this.supportCharge = 0
     this.endSuperWeapon()
     this.endTemporaryWeapon()
-    this.weaponDropCooldown = 3.5
-    this.bossDropClock = BOSS_TACTICAL_DROP_INTERVAL * 0.65
-    this.killsSinceWeaponDrop = 0
+    this.pickupShieldHits = 0
     this.weaponBag.length = 0
     this.lastWeaponKind = null
     this.supplyBag.length = 0
@@ -622,26 +614,41 @@ export class GeometryWorld {
     this.geomTotal = 0
     this.events.length = 0
     this.enemyIndexDirty = true
-    if (this.expedition) {
-      this.spawnClock = 0.45
-      this.pushEvent('wave', 0, 88, COLORS.cyan, 1, '第 1 波 · 清理几何敌群')
-    } else {
-      this.pushEvent('wave', 0, 88, COLORS.gridHot, 1, 'GRID LEVEL 1')
+    if (this.build) {
+      // Put one ordinary, vulnerable target in view for the opening volley.
+      const distance = Math.min(this.height * 0.28, 160 * this.unitsPerPixel)
+      this.spawnEnemy('grunt', 0, distance, false).spawnTimer = 0
     }
+    this.pushEvent('wave', 0, 88, COLORS.cyan, 1, '第 1 波 · 清剿敌群')
   }
 
-  update(dt: number, controls: ControlState, beat?: BeatState | null, _activeDt = dt): void {
+  get inDeathPause(): boolean {
+    return this.state === 'playing' && !this.player.alive && this.destructionTimer > 0
+  }
+
+  get hullDamaged(): boolean { return this.hull < this.maxHull }
+
+  update(dt: number, controls: ControlState, beat?: BeatState | null, activeDt = dt): void {
     this.beat = beat ?? null
     if (controls.start && (this.state === 'title' || this.state === 'gameover')) this.reset()
-    if (controls.pause && (this.state === 'playing' || this.state === 'paused')) {
+    if (controls.pause && (this.state === 'paused' || (this.state === 'playing' && this.player.alive))) {
       this.state = this.state === 'playing' ? 'paused' : 'playing'
     }
-    if (this.state !== 'playing' || this.expedition?.choosing) return
+    const run = this.expedition
+    if (this.state !== 'playing' || !run || run.choosing) return
+    if (this.awaitingPilot) {
+      if (!controls.engaged && !controls.move.x && !controls.move.y) return
+      this.awaitingPilot = false
+    }
+    if (!this.player.alive) {
+      this.destructionTimer = Math.max(0, this.destructionTimer - activeDt)
+      if (this.destructionTimer <= 1e-9) this.state = 'gameover'
+      return
+    }
 
     const step = Math.min(dt, 0.034)
     this.elapsed += step
     this.wallEventCooldown = Math.max(0, this.wallEventCooldown - step)
-    this.weaponDropCooldown = Math.max(0, this.weaponDropCooldown - step)
     if (this.killChainTimer > 0) {
       this.killChainTimer = Math.max(0, this.killChainTimer - step)
       if (this.killChainTimer === 0) this.killChain = 0
@@ -663,9 +670,11 @@ export class GeometryWorld {
       if (this.weaponTimer === 0) this.endTemporaryWeapon()
     }
 
+    const startX = this.player.x, startY = this.player.y
+    const skimBoss = this.build?.frame && this.player.invulnerable === 0 &&
+      length(controls.move.x, controls.move.y) > AIM_INPUT_THRESHOLD ? run.boss : null
     this.updatePlayer(step, controls)
-    const run = this.expedition
-    if (run?.boss && this.player.alive) run.boss.update(step, this.player, this.width, this.height)
+    if (run.boss && this.player.alive) run.boss.update(step, this.player, this.width, this.height)
     this.updateSupplies(step)
     this.updateWeaponPickups(step)
     this.updateEnemies(step)
@@ -676,32 +685,51 @@ export class GeometryWorld {
     this.updateTurrets(step)
     this.updateMines(step)
     this.updateSingularities(step)
-    this.updateGeoms(step)
     this.resolveCollisions()
 
-    if (run) {
-      this.updateExpedition(run, step)
-      this.cleanup()
-      return
+    this.updateExpedition(run, step)
+    if (this.state === 'playing' && this.player.alive) this.updateGeoms(step)
+    if (skimBoss && run.boss === skimBoss && this.player.alive && this.player.invulnerable === 0) {
+      this.trySlipCounter(skimBoss, startX, startY)
     }
-
-    // Canonical GW2 Clearance-Accelerated Pacing: sweeping the board pulls the next wave in fast!
-    if (this.elapsed > 5 && this.livingEnemyCount() <= 2 && this.spawnClock > 0.35) {
-      this.spawnClock = 0.35
-    }
-
-    if (this.beatSyncPending && this.beat && this.spawnClock > this.beat.nextBeatIn) this.spawnClock = this.beat.nextBeatIn
-    this.spawnClock -= step
-    if (this.spawnClock <= 0) this.spawnWave()
-
-    if (this.state === 'playing' && this.player.alive && this.supportCharge >= SUPPORT_CHARGE_REQUIRED && this.supportCooldown <= 0 && this.superTimer <= 0) {
-      if (this.activateSuperWeapon(this.pickSuperWeapon())) this.supportCharge = 0
-    }
-    this.supplyClock = Math.max(0, this.supplyClock - step)
-    if (this.supplyClock <= 0 && this.supportCooldown <= 0 && this.superTimer <= 0 && this.player.alive && !this.supplies.some((supply) => !supply.dead)) {
-      this.spawnSupply()
+    if (this.state === 'playing' && this.player.alive && !this.hullDamaged && run.celebrationTimer === 0 && this.build?.canRefit) {
+      run.choosing = true
     }
     this.cleanup()
+  }
+
+  private trySlipCounter(boss: BossFight, startX: number, startY: number): void {
+    const build = this.build!
+    if (build.slipCooldown > 0 || build.counter) return
+    const p = this.player
+    const minLateralSpeed = 55 * this.unitsPerPixel
+    const skimMargin = 13 * this.unitsPerPixel
+    for (const shot of boss.bullets) {
+      if (shot.dead || shot.skimmed || shot.previousX === undefined || shot.previousY === undefined) continue
+      const lateral = build.motionX * shot.vy - build.motionY * shot.vx
+      const speedSq = shot.vx * shot.vx + shot.vy * shot.vy
+      if (speedSq === 0 || lateral * lateral < minLateralSpeed * minLateralSpeed * speedSq) continue
+
+      // Award on the step that passes closest approach, including when both bodies move.
+      const fromX = shot.previousX - startX, fromY = shot.previousY - startY
+      const dx = (shot.x - p.x) - fromX, dy = (shot.y - p.y) - fromY
+      const travelSq = dx * dx + dy * dy
+      const approach = -(fromX * dx + fromY * dy)
+      if (approach < 0 || approach >= travelSq) continue
+      const t = approach / travelSq
+      const nearX = fromX + t * dx, nearY = fromY + t * dy
+      const distSq = nearX * nearX + nearY * nearY
+      const hit = p.radius + shot.radius * BOSS_BULLET_HIT_SCALE
+      if (distSq <= hit * hit || distSq > (hit + skimMargin) ** 2) continue
+
+      shot.skimmed = true
+      build.counter = true
+      build.slipCooldown = SLIP_COOLDOWN
+      build.slipBankTime = SLIP_BANK_TIME
+      build.slipSide = nearY * Math.cos(p.angle) - nearX * Math.sin(p.angle) >= 0 ? 1 : -1
+      this.pushEvent('slip_counter', p.x, p.y, BUILD_TEAL, 1, '')
+      return
+    }
   }
 
   private livingEnemyCount(): number {
@@ -712,43 +740,77 @@ export class GeometryWorld {
 
   private updateExpedition(run: BossRun, dt: number): void {
     if (!this.player.alive || this.state !== 'playing') return
+    if (run.celebrationTimer > 0) {
+      run.celebrationTimer = Math.max(0, run.celebrationTimer - dt)
+      run.celebrationBurstClock -= dt
+      if (run.celebrationBurstClock <= 0 && run.celebrationTimer > 0.15) {
+        const index = run.celebrationBurstIndex
+        run.celebrationBurstIndex += 1
+        // Golden-ratio sky layout so each celebratory firework blossoms cleanly across the arena.
+        const palette = [COLORS.gold, COLORS.cyan, COLORS.magenta, COLORS.green, COLORS.orange, COLORS.violet]
+        const color = palette[index % palette.length]
+        const angle = index * 2.399963229728653
+        const spanX = this.width * 0.34
+        const spanY = this.height * 0.32
+        const fx = Math.cos(angle) * spanX * (0.45 + 0.55 * ((index * 37 % 100) / 100))
+        const fy = Math.sin(angle) * spanY * (0.45 + 0.55 * ((index * 53 % 100) / 100)) + this.height * 0.06
+        this.pushEvent('boss_firework', fx, fy, color, index + 1, '', 105)
+        run.celebrationBurstClock = run.celebrationFinal ? 0.25 : 0.29
+      }
+      if (run.celebrationTimer <= 0) {
+        if (run.celebrationFinal) this.state = 'gameover'
+        else if (this.build) this.beginNextSector(run)
+        else run.choosing = true
+      }
+      return
+    }
     const boss = run.boss
     if (boss) {
       run.bossElapsed += dt
+      const pull = boss.gravityPullStrength()
+      if (pull > 0 && boss.phase === 'strike') {
+        const dx = boss.x - this.player.x
+        const dy = boss.y - this.player.y
+        const dist = Math.hypot(dx, dy)
+        if (dist > boss.radius * 1.4) {
+          this.player.x += dx / dist * pull * dt
+          this.player.y += dy / dist * pull * dt
+        }
+      }
       if (boss.phaseTwoJustTriggered) {
         boss.phaseTwoJustTriggered = false
-        this.pushEvent('boss_phase', boss.x, boss.y, COLORS.red, 2, '核心暴走 · PHASE 2', 90)
-        this.spawnBossSafeWeaponPickup(boss)
+        this.pushEvent('boss_phase', boss.x, boss.y, COLORS.red, 2, '核心超载 · 第二阶段', 90)
       }
       if (boss.health <= 0) {
         const reward = (run.cleared + 1) * 12000
         this.addScore(reward)
         this.kills++
-        this.spawnGeoms(boss.x, boss.y, 12 + run.cleared * 4)
-        this.pushEvent('kill', boss.x, boss.y, boss.color, reward, `${BOSS_NAMES[boss.kind]} 击破!`, 115)
+        this.spawnGeoms(boss.x, boss.y, 24 + run.cleared * 12)
+        const name = this.bossName(boss.kind)
+        this.pushEvent('boss_defeat', boss.x, boss.y, boss.color, reward, `已击破${name}！`, 140)
         run.boss = null
         this.aimTarget = null
         this.bullets.length = 0
         this.weaponPickups.length = 0
+        this.build?.clearFlight()
         run.cleared++
-        if (run.cleared === run.stages.length) this.state = 'gameover'
-        else run.choosing = true
+        run.celebrationFinal = run.cleared >= run.stages.length
+        run.celebrationTimer = run.celebrationFinal ? BOSS_FINAL_CELEBRATION_DURATION : BOSS_CELEBRATION_DURATION
+        run.celebrationBurstClock = 0.2
+        run.celebrationBurstIndex = 0
+        this.player.invulnerable = Math.max(this.player.invulnerable, run.celebrationTimer + 0.6)
         return
       }
-      // Periodic tactical weapon pickup during Boss fights so players always have diverse tools.
-      this.bossDropClock -= dt
-      if (this.bossDropClock <= 0 && !this.hasLiveWeaponPickup() && this.weaponTimer <= 2.5) {
-        this.spawnBossSafeWeaponPickup(boss)
-        this.bossDropClock = BOSS_TACTICAL_DROP_INTERVAL
-      }
-      if (this.player.invulnerable <= 0 && boss.strikes(this.player, this.player.radius)) {
+      const damage = this.player.invulnerable <= 0 ? boss.hitDamage(this.player, this.player.radius) : 0
+      if (damage) {
+        if (this.absorbPickupShieldHit()) return
         if (this.shieldCharges > 0) {
           this.endSuperWeapon()
           this.player.invulnerable = 1.2
           boss.bullets.length = 0
-          this.pushEvent('shield', this.player.x, this.player.y, SUPER_EVENT_ART.shield, 1, 'SHIELD BROKEN')
+          this.pushEvent('shield', this.player.x, this.player.y, SUPER_EVENT_ART.shield, 1, '护盾已破')
         } else {
-          this.loseLife()
+          this.takePlayerHit(damage)
         }
       }
       return
@@ -759,7 +821,8 @@ export class GeometryWorld {
     const nextStage = run.stages[run.cleared]
     if (run.approach <= BOSS_WARNING_LEAD && !run.warningTriggered && nextStage) {
       run.warningTriggered = true
-      this.pushEvent('boss_warning', 0, 88, COLORS.red, run.cleared + 1, `⚠ 首领逼近 · ${BOSS_NAMES[nextStage.kind]}`)
+      const name = this.bossName(nextStage.kind)
+      this.pushEvent('boss_warning', 0, 88, COLORS.red, run.cleared + 1, `首领接近 · ${name}`)
     }
     if (run.approach <= 0 && nextStage) {
       this.enemies.length = 0
@@ -768,8 +831,8 @@ export class GeometryWorld {
       this.enemyIndexDirty = true
       run.boss = new BossFight(nextStage.kind, nextStage.color, run.cleared)
       run.boss.layout(this.width, this.height, this.unitsPerPixel)
-      this.bossDropClock = BOSS_TACTICAL_DROP_INTERVAL * 0.55
-      this.pushEvent('wave', 0, 88, nextStage.color, run.cleared + 1, `首领降临 · ${BOSS_NAMES[nextStage.kind]}`)
+      const name = this.bossName(nextStage.kind)
+      this.pushEvent('wave', 0, 88, nextStage.color, run.cleared + 1, `首领 · ${name}`)
       return
     }
 
@@ -784,74 +847,51 @@ export class GeometryWorld {
       this.spawnClock -= dt
       if (this.spawnClock <= 0) this.spawnWave()
     }
-
-    if (this.supportCharge >= SUPPORT_CHARGE_REQUIRED && this.supportCooldown <= 0 && this.superTimer <= 0) {
-      if (this.activateSuperWeapon(this.pickSuperWeapon())) this.supportCharge = 0
-    }
   }
 
-  private spawnBossSafeWeaponPickup(boss: BossFight): void {
-    const halfW = this.width * 0.36
-    const halfH = this.height * 0.32
-    let bestX = 0
-    let bestY = -halfH * 0.35
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      const x = (this.random() - 0.5) * halfW * 2
-      const y = -halfH * 0.75 + this.random() * halfH * 1.1
-      const probe = { x, y }
-      const nearBoss = Math.hypot(x - boss.x, y - boss.y) < boss.radius * 2.4
-      const inHazard = boss.hazards.some((h) => hazardTouches(h, probe, 28 * this.unitsPerPixel))
-      if (!nearBoss && !inHazard) {
-        bestX = x
-        bestY = y
-        break
-      }
-    }
-    this.spawnWeaponPickup(bestX, bestY)
+  private beginNextSector(run: BossRun): void {
+    this.build?.nextSector()
+    run.approach = BOSS_WAVE_INTERVAL
+    run.warningTriggered = false
+    this.wave = run.cleared + 1
+    this.spawnClock = 0.55
   }
 
   chooseUpgrade(index: number): boolean {
     const run = this.expedition
     if (!run?.choosing || this.state !== 'playing') return false
+    const build = this.build
+    if (build) {
+      if (this.hullDamaged || !build.refit(index)) return false
+      run.choosing = false
+      this.awaitingPilot = true
+      this.player.invulnerable = Math.max(this.player.invulnerable, 0.6)
+      const color = index === 2 && build.mod ? FLIGHT_MODS[build.mod].color : index === 0 ? BUILD_GOLD : BUILD_TEAL
+      this.pushEvent('build_refit', this.player.x, this.player.y, color, build.refits, '')
+      return true
+    }
     const upgrade = run.stages[run.cleared - 1].choices[index]
     if (!upgrade) return false
     run.upgrades[upgrade]++
     if (upgrade === 'reserve') {
-      this.lives = Math.min(MAX_LIVES, this.lives + 1)
-      this.bombs = Math.min(MAX_BOMBS, this.bombs + 1)
+      this.maxHull = Math.min(MAX_HULL, this.maxHull + 1)
+      this.hull = Math.min(this.maxHull, this.hull + 1)
+      if (!this.hullDamaged) this.repairFragments = 0
     }
     run.choosing = false
-    run.approach = BOSS_WAVE_INTERVAL
-    run.warningTriggered = false
-    this.wave = run.cleared + 1
-    this.spawnClock = 0.55
-    this.weaponDropCooldown = Math.min(this.weaponDropCooldown, 1.5)
+    this.beginNextSector(run)
     this.player.invulnerable = Math.max(this.player.invulnerable, 1.4)
-    this.pushEvent('wave', 0, 88, COLORS.cyan, run.cleared + 1, '第 ' + (run.cleared + 1) + ' 波 · ' + UPGRADES[upgrade][0])
+    const wave = run.cleared + 1
+    const message = `第 ${wave} 波 · ${UPGRADES[upgrade][0]}`
+    this.pushEvent('wave', 0, 88, COLORS.cyan, wave, message)
     return true
   }
 
   updatePlayer(dt: number, controls: ControlState): void {
     const player = this.player
+    if (!player.alive) return
     player.invulnerable = Math.max(0, player.invulnerable - dt)
-    if (!player.alive) {
-      this.aimTarget = null
-      player.respawnTimer -= dt
-      if (player.respawnTimer <= 0) {
-        if (this.lives <= 0) {
-          this.state = 'gameover'
-          this.highScore = Math.max(this.highScore, this.score)
-        } else {
-          player.alive = true
-          player.invulnerable = 2.2
-          player.x = 0
-          player.y = 0
-          player.vx = 0
-          player.vy = 0
-        }
-      }
-      return
-    }
+    if (player.invulnerable <= 1e-9) player.invulnerable = 0
 
     const velocity = length(player.vx, player.vy)
     if (velocity > PLAYER_MAX_VELOCITY) {
@@ -862,6 +902,7 @@ export class GeometryWorld {
     const cruiseSpeed = PLAYER_CRUISE_SPEED * (1 + (this.expedition?.upgrades.engine ?? 0) * 0.18) * (this.escapeBoostTimer > 0 ? ESCAPE_BOOST_SPEED_SCALE : 1)
     const targetVelocityX = controls.move.x * cruiseSpeed
     const targetVelocityY = controls.move.y * cruiseSpeed
+    const oldX = player.x, oldY = player.y
     const residualX = player.vx - targetVelocityX
     const residualY = player.vy - targetVelocityY
     const response = -Math.expm1(-PLAYER_DRAG * dt)
@@ -874,7 +915,11 @@ export class GeometryWorld {
     player.y = clamp(player.y, -this.height * 0.5 + inset, this.height * 0.5 - inset)
 
     const moveStrength = length(controls.move.x, controls.move.y)
-    const movementAiming = controls.independentAim === undefined ? this.height >= this.width : !controls.independentAim
+    if (this.build && dt > 0) {
+      this.build.motionX = (player.x - oldX) / dt
+      this.build.motionY = (player.y - oldY) / dt
+    }
+    const movementAiming = !controls.independentAim
     let firingAngle: number | null = null
     if (movementAiming) {
       if (moveStrength > AIM_INPUT_THRESHOLD) {
@@ -882,19 +927,18 @@ export class GeometryWorld {
         this.fireHeading = this.hasFireHeading ? this.fireHeading + angleDelta(this.fireHeading, desiredHeading) : desiredHeading
         this.hasFireHeading = true
       }
-      const wantsFire = controls.engaged || moveStrength > AIM_INPUT_THRESHOLD
-      if (wantsFire) {
+      const piloting = controls.engaged || moveStrength > AIM_INPUT_THRESHOLD
+      if (this.build || piloting) {
         // Smart 360-degree Kiting Aim: tracks the closest urgent threat (even
         // pursuing enemies behind you!) so one-thumb portrait play achieves
         // authentic Geometry Wars kiting flow.
         const locked = this.selectKitingTarget(this.hasFireHeading ? this.fireHeading : player.angle)
+        this.aimTarget = locked
         if (locked) {
-          this.aimTarget = locked
           const targetAngle = Math.atan2(locked.y - player.y, locked.x - player.x)
           firingAngle = targetAngle
           player.angle += angleDelta(player.angle, targetAngle) * -Math.expm1(-dt * AIM_HEADING_RESPONSE)
-        } else if (this.hasFireHeading) {
-          this.aimTarget = null
+        } else if (piloting && this.hasFireHeading) {
           firingAngle = this.fireHeading
           player.angle += angleDelta(player.angle, this.fireHeading) * -Math.expm1(-dt * AIM_HEADING_RESPONSE)
         }
@@ -915,6 +959,7 @@ export class GeometryWorld {
     }
 
     if (firingAngle === null) {
+      if (this.build) this.updateAirframe(dt, null)
       this.fireClock = clamp(this.fireClock, 0, 0.04)
       return
     }
@@ -923,6 +968,162 @@ export class GeometryWorld {
       const remainder = this.fireClock
       this.fire(firingAngle)
       this.fireClock += remainder
+    }
+    if (this.build?.frame) this.updateAirframe(dt, firingAngle)
+  }
+
+  private repairFromCore(boss: BossFight, volley: number): void {
+    if (this.build?.hitOpenCore(boss.turn, volley)) this.armorRestored()
+  }
+
+  private armorRestored(): void {
+    this.pushEvent('shield', this.player.x, this.player.y, BUILD_TEAL, 0, '装甲已修复')
+  }
+
+  private buildShot(forward: number, side: number, angle: number, damage: number, kind: 'aux' | 'pulse' | 'echo' = 'pulse', pierces = false): void {
+    if (this.bullets.length >= MAX_BULLETS) return
+    const p = this.player
+    const c = Math.cos(p.angle), s = Math.sin(p.angle)
+    const x = p.x + (forward * c - side * s) * COMBAT_ART_SCALE
+    const y = p.y + (forward * s + side * c) * COMBAT_ART_SCALE
+    if (kind === 'aux' && this.aimTarget) angle = Math.atan2(this.aimTarget.y - y, this.aimTarget.x - x)
+    this.bullets.push({
+      x, y, vx: Math.cos(angle) * 1000, vy: Math.sin(angle) * 1000, angle,
+      radius: (kind === 'aux' ? 2.4 : 3.5) * this.unitsPerPixel, life: 1.05,
+      kind, source: 'player', target: null, damage, pierces
+    })
+  }
+
+  private updateAirframe(dt: number, angle: number | null): void {
+    const build = this.build!
+    if (!build.frame || this.expedition!.celebrationTimer > 0) return
+    build.slipCooldown = Math.max(0, build.slipCooldown - dt)
+    build.slipBankTime = Math.max(0, build.slipBankTime - dt)
+    build.guardCooldown = Math.max(0, build.guardCooldown - dt)
+    for (const echo of build.echoes) echo.delay -= dt
+    while (build.echoes.length && build.echoes[0].delay <= 1e-9) {
+      const echo = build.echoes.shift()!
+      const split = build.mod === 'split'
+      const before = this.bullets.length
+      this.buildShot(ECHO_PORT.forward, -ECHO_PORT.side, echo.heading, echo.damage, 'echo', split)
+      if (split) this.buildShot(ECHO_PORT.forward, ECHO_PORT.side, echo.heading, echo.damage, 'echo', true)
+      if (this.bullets.length > before) {
+        build.echoVolleys++
+        this.pushEvent('build_shot', this.player.x, this.player.y, BUILD_GOLD, this.bullets.length - before, '', 0, echo.heading)
+      }
+    }
+    build.cooldown = Math.max(0, build.cooldown - dt)
+    build.fold = Math.max(0, build.fold - dt)
+    build.muzzleFlash = Math.max(0, build.muzzleFlash - dt)
+    if (build.pod) {
+      build.pod.life -= dt
+      if (build.pod.life <= 0) { build.pod = null; build.cooldown = 1.8 }
+    }
+    if (angle === null) {
+      build.auxClock = Math.max(0, build.auxClock - dt)
+      build.charge = build.side = 0
+      build.aimReference = NaN
+      return
+    }
+    if (build.fire) {
+      build.auxClock -= dt
+      if (build.auxClock <= 0) {
+        const tier = this.primaryWeaponTier()
+        const contribution = WEAPON_PATTERNS[tier - 1].length * (build.fire === 3 ? 0.375 : 0.25)
+        this.buildShot(gunForward(build.fire), -GUN_SIDE, angle, contribution, 'aux')
+        if (build.fire > 1) this.buildShot(gunForward(build.fire), GUN_SIDE, angle, contribution, 'aux')
+        build.muzzleFlash = 0.026
+        build.auxClock += STANDARD_INTERVAL[tier - 1]
+      }
+    }
+    if (!this.aimTarget || this.supplies.includes(this.aimTarget as Supply) || this.expedition!.boss?.phase === 'arrival') {
+      build.charge = build.side = 0
+      build.aimReference = NaN
+      return
+    }
+    const p = this.player
+    const stage = this.expedition!.cleared
+    const power = 7 + 4 * stage
+    const shotsBeforeManeuver = this.bullets.length
+    let ready = build.counter
+    if (build.frame === 'lance') {
+      if (!Number.isFinite(build.aimReference) || Math.abs(angleDelta(build.aimReference, angle)) > Math.PI / 10) {
+        build.aimReference = angle
+        build.charge = 0
+      }
+      build.charge += dt
+      ready ||= build.charge >= 0.55 && build.cooldown === 0
+      if (ready) {
+        if (build.fire === 3) {
+          this.buildShot(LANCE_TIP, -4, angle, power / 2, 'pulse', true)
+          this.buildShot(LANCE_TIP, 4, angle, power / 2, 'pulse', true)
+        } else this.buildShot(LANCE_TIP, 0, angle, power, 'pulse', true)
+        build.aimReference = angle
+      }
+    } else if (build.frame === 'shear') {
+      const speed = Math.hypot(build.motionX, build.motionY)
+      const cross = (Math.cos(angle) * build.motionY - Math.sin(angle) * build.motionX) / Math.max(1, speed)
+      const side = speed >= 40 * this.unitsPerPixel && Math.abs(cross) >= 0.65 ? Math.sign(cross) : 0
+      if (side === 0 || side !== build.side) build.charge = 0
+      build.side = side
+      if (side) build.charge += dt
+      if (build.fold > 0 && side && side === -build.foldSide) {
+        const lateral = side * WING_PORT.side
+        const wx = p.x + (WING_PORT.forward * Math.cos(p.angle) - lateral * Math.sin(p.angle)) * COMBAT_ART_SCALE
+        const wy = p.y + (WING_PORT.forward * Math.sin(p.angle) + lateral * Math.cos(p.angle)) * COMBAT_ART_SCALE
+        this.buildShot(WING_PORT.forward, lateral, Math.atan2(build.crossY - wy, build.crossX - wx), power * 0.5)
+        build.fold = 0
+      }
+      ready ||= build.charge >= 0.35 && build.cooldown === 0
+      if (ready) {
+        const reach = 100 * this.unitsPerPixel
+        const crossX = p.x + Math.cos(angle) * reach
+        const crossY = p.y + Math.sin(angle) * reach
+        for (const wing of [-1, 1]) {
+          const lateral = wing * WING_PORT.side
+          const x = p.x + (WING_PORT.forward * Math.cos(p.angle) - lateral * Math.sin(p.angle)) * COMBAT_ART_SCALE
+          const y = p.y + (WING_PORT.forward * Math.sin(p.angle) + lateral * Math.cos(p.angle)) * COMBAT_ART_SCALE
+          this.buildShot(WING_PORT.forward, lateral, Math.atan2(crossY - y, crossX - x), power / 2)
+        }
+        if (this.bullets.length > shotsBeforeManeuver) {
+          build.crossX = crossX
+          build.crossY = crossY
+          build.fold = build.fire === 3 && side !== 0 ? 1.2 : 0
+          build.foldSide = side
+        }
+      }
+    } else {
+      if (!build.pod && !ready && build.cooldown === 0 && Math.hypot(build.motionX, build.motionY) > 25 * this.unitsPerPixel) {
+        build.pod = { x: p.x, y: p.y, away: false, life: 3.5 }
+      }
+      const pod = build.pod
+      if (pod) {
+        const dx = p.x - pod.x, dy = p.y - pod.y, distance = Math.hypot(dx, dy)
+        if (distance >= 60 * this.unitsPerPixel) pod.away = true
+        if (pod.away && build.fire === 3 && distance > 0) {
+          const step = Math.min(distance, 35 * this.unitsPerPixel * dt)
+          pod.x += dx / distance * step
+          pod.y += dy / distance * step
+        }
+        ready ||= pod.away && distance <= 24 * this.unitsPerPixel
+      }
+      if (ready) {
+        this.buildShot(RELAY_PORT, 0, angle, power * 1.5)
+        if (this.bullets.length > shotsBeforeManeuver) build.pod = null
+      }
+    }
+    if (ready) {
+      const shots = this.bullets.length - shotsBeforeManeuver
+      if (build.counter && shots === 0) return
+      if (shots > 0) {
+        this.pushEvent('build_shot', p.x, p.y, BUILD_TEAL, shots, '', 0, angle)
+        if (build.mod === 'echo' || build.mod === 'split') {
+          build.echoes.push({ delay: ECHO_DELAY, heading: angle, damage: power * 0.55 })
+        }
+      }
+      build.cooldown = 1.8
+      build.charge = 0
+      build.counter = false
     }
   }
 
@@ -1026,11 +1227,15 @@ export class GeometryWorld {
     this.escapeBoostCooldown = ESCAPE_BOOST_DURATION + ESCAPE_BOOST_COOLDOWN
   }
 
+  private primaryWeaponTier(): number {
+    if (this.build) return 1 + this.build.refits
+    const run = this.expedition
+    return Math.min(WEAPON_PATTERNS.length, Math.max(weaponTier(this.score), 1 + (run ? run.cleared + run.upgrades.salvo : 0)))
+  }
+
   fire(angle: number): void {
-    const rawTier = this.expedition
-      ? Math.max(weaponTier(this.score), 1 + this.expedition.cleared + this.expedition.upgrades.salvo)
-      : weaponTier(this.score)
-    const tier = clamp(rawTier, 1, WEAPON_PATTERNS.length)
+    this.volley++
+    const tier = this.primaryWeaponTier()
     const weapon = this.activeWeapon
     const rapidScale = this.expedition ? 1 + 0.2 * this.expedition.upgrades.rapid : 1
 
@@ -1055,6 +1260,7 @@ export class GeometryWorld {
           angle: shotAngle,
           life: CLUSTER_SHELL_LIFE,
           radius: 5.8 * this.unitsPerPixel,
+          volley: this.volley,
           kind: 'cluster',
           source: 'player',
           target: null
@@ -1081,6 +1287,7 @@ export class GeometryWorld {
           angle: shotAngle,
           life: 1.85,
           radius: 4.1 * this.unitsPerPixel,
+          volley: this.volley,
           kind: 'ricochet',
           source: 'player',
           target: null,
@@ -1096,7 +1303,8 @@ export class GeometryWorld {
     const missile = this.missileTimer > 0 || weapon === 'homing'
     const patterns = overload ? OVERLOAD_PATTERN : missile ? WEAPON_PATTERNS[Math.min(tier, 3) - 1] : WEAPON_PATTERNS[tier - 1]
     const missileTarget = missile ? this.nearestEnemy(this.player) : null
-    const bulletSpeed = missile ? MISSILE_SPEED : 860 + tier * 24
+    const overclock = 1 + (this.expedition?.upgrades.overclock ?? 0) * 0.2
+    const bulletSpeed = missile ? MISSILE_SPEED : (860 + tier * 24) * overclock
     for (const offset of patterns) {
       if (this.bullets.length >= MAX_BULLETS) break
       const shotAngle = angle + offset
@@ -1112,19 +1320,15 @@ export class GeometryWorld {
         radius: (missile ? 4.4 : tier >= 4 ? 4 : 3.2) * this.unitsPerPixel,
         kind: missile ? 'missile' : overload ? 'overload' : 'bullet',
         source: 'player',
+        volley: this.volley,
         target: missileTarget
       })
     }
-    this.fireClock = (overload ? 0.044 : missile ? 0.095 : tier >= 5 ? 0.056 : tier >= 4 ? 0.064 : tier >= 3 ? 0.072 : tier >= 2 ? 0.08 : 0.088) / rapidScale
+    this.fireClock = (overload ? 0.044 : missile ? 0.095 : STANDARD_INTERVAL[tier - 1]) / rapidScale
     this.pushEvent('shoot', this.player.x, this.player.y, COLORS.yellow, tier, '', 0, angle)
   }
 
-  private hasLiveWeaponPickup(): boolean {
-    for (const p of this.weaponPickups) if (!p.dead) return true
-    return false
-  }
-
-  private acquireLightningArc(color: string, life: number, width: number): LightningArc {
+  private acquireLightningArc(primary: boolean, life: number): LightningArc {
     let arc: LightningArc | undefined
     if (this.lightningArcs.length >= MAX_LIGHTNING_ARCS) {
       arc = this.lightningArcs.shift()!
@@ -1133,12 +1337,11 @@ export class GeometryWorld {
       arc.branches.length = 0
     } else {
       arc = this.lightningArcPool.pop()
-      if (!arc) arc = { points: [], branches: [], color, life, maxLife: life, width }
+      if (!arc) arc = { points: [], branches: [], primary, life, maxLife: life }
     }
-    arc.color = color
+    arc.primary = primary
     arc.life = life
     arc.maxLife = life
-    arc.width = width
     return arc
   }
 
@@ -1242,10 +1445,10 @@ export class GeometryWorld {
     if (firstIndex < 0) {
       const endX = clamp(originX + aimX * range * 0.62, -this.width * 0.49, this.width * 0.49)
       const endY = clamp(originY + aimY * range * 0.62, -this.height * 0.49, this.height * 0.49)
-      const arc = this.acquireLightningArc(WEAPON_PICKUP_ART.lightning, 0.14, 4.2)
+      const arc = this.acquireLightningArc(true, 0.17)
       this.fillJaggedBolt(arc, originX, originY, endX, endY, 8, 16)
       this.lightningArcs.push(arc)
-      this.pushEvent('lightning', endX, endY, WEAPON_PICKUP_ART.lightning, 0, '', 8, angle)
+      this.pushEvent('lightning', endX, endY, LIGHTNING_ART.primary.color, 0, '', 6, angle)
       for (let i = 0; i < candidateCount; i += 1) {
         const c = candidates[i]
         c.enemy = null
@@ -1263,7 +1466,9 @@ export class GeometryWorld {
     for (let hop = 0; hop <= LIGHTNING_MAX_CHAINS && currentIndex >= 0; hop += 1) {
       visited.add(currentIndex)
       const current = candidates[currentIndex]
-      const arc = this.acquireLightningArc(hop === 0 ? WEAPON_PICKUP_ART.lightning : COLORS.cyan, 0.16, hop === 0 ? 4.8 : 3.2)
+      const primary = hop === 0
+      const art = primary ? LIGHTNING_ART.primary : LIGHTNING_ART.chain
+      const arc = this.acquireLightningArc(primary, primary ? 0.2 : 0.16)
       this.fillJaggedBolt(arc, fromX, fromY, current.x, current.y, hop === 0 ? 8 : 5, hop === 0 ? 17 : 12)
       this.lightningArcs.push(arc)
       const zapAngle = Math.atan2(current.y - fromY, current.x - fromX)
@@ -1277,16 +1482,17 @@ export class GeometryWorld {
           this.killEnemy(enemy, true, true, true, zapAngle)
           if (wasBlackhole) this.triggerBlackholeSupernova(enemy)
         } else {
-          this.pushEvent('hit', enemy.x, enemy.y, WEAPON_PICKUP_ART.lightning, 1, '', 0, zapAngle)
+          this.pushEvent('hit', enemy.x, enemy.y, art.color, 1, '', 0, zapAngle)
         }
       } else if (current.part && boss && !current.part.dead) {
         this.applyBossPartHit(boss, current.part, (hop === 0 ? 1.55 : 1.0) * impactScale, current.x, current.y, zapAngle)
       } else if (current.boss && current.boss.health > 0) {
         const dmg = current.boss.phase === 'open' ? (hop === 0 ? 1.45 : 0.9) : 0.45 * impactScale
         current.boss.damageCore(dmg)
-        this.pushEvent('hit', current.x, current.y, WEAPON_PICKUP_ART.lightning, 1, '', 0, zapAngle)
+        if (primary && current.boss.phase === 'open') this.repairFromCore(current.boss, this.volley)
+        this.pushEvent('hit', current.x, current.y, art.color, 1, '', 0, zapAngle)
       }
-      this.pushEvent('lightning', current.x, current.y, WEAPON_PICKUP_ART.lightning, hop + 1, '', hop === 0 ? 16 : 8, zapAngle)
+      this.pushEvent('lightning', current.x, current.y, art.color, hop + 1, '', primary ? 22 : 8, zapAngle)
 
       fromX = current.x
       fromY = current.y
@@ -1491,25 +1697,29 @@ export class GeometryWorld {
     const py = clamp(y ?? (this.random() - 0.5) * halfH * 1.4, -halfH, halfH)
     const selected = kind ?? this.pickWeaponKind()
     const driftAngle = this.random() * Math.PI * 2
-    const pickup: WeaponPickup = {
-      x: px,
-      y: py,
-      vx: Math.cos(driftAngle) * 55,
-      vy: Math.sin(driftAngle) * 55,
-      radius: WEAPON_PICKUP_RADIUS * this.unitsPerPixel,
-      kind: selected,
-      age: 0,
-      life: WEAPON_PICKUP_LIFE,
-      spawnTimer: 0.3,
-      dead: false
-    }
+    const pickup = this.createWeaponPickup(selected, px, py)
+    pickup.vx = Math.cos(driftAngle) * 55
+    pickup.vy = Math.sin(driftAngle) * 55
+    pickup.spawnTimer = 0.3
     if (living >= MAX_WEAPON_PICKUPS && oldestIndex >= 0) {
       this.weaponPickups[oldestIndex] = pickup
     } else {
       this.weaponPickups.push(pickup)
     }
-    this.weaponDropCooldown = WEAPON_DROP_COOLDOWN
     return pickup
+  }
+
+  createWeaponPickup(kind: WeaponPickupKind, x: number, y: number): WeaponPickup {
+    return {
+      x, y, kind,
+      vx: 0,
+      vy: 0,
+      radius: WEAPON_PICKUP_RADIUS * this.unitsPerPixel,
+      age: 0,
+      life: WEAPON_PICKUP_LIFE,
+      spawnTimer: 0,
+      dead: false
+    }
   }
 
   updateWeaponPickups(dt: number): void {
@@ -1557,8 +1767,12 @@ export class GeometryWorld {
 
   activateWeapon(kind: WeaponPickupKind): boolean {
     if (!this.player.alive) return false
-    const durationMult = 1 + (this.expedition?.upgrades.overclock ?? 0) * 0.4
-    const baseDuration = WEAPON_DURATIONS[kind] * durationMult
+    if (kind === 'shield') {
+      this.pickupShieldHits = PICKUP_SHIELD_HITS
+      this.pushEvent('pickup', this.player.x, this.player.y, WEAPON_PICKUP_ART.shield, 1, WEAPON_PICKUP_LABELS.shield, 36)
+      return true
+    }
+    const baseDuration = WEAPON_DURATIONS[kind]
     const extending = this.activeWeapon === kind && this.weaponTimer > 0
     if (!extending) {
       this.endTemporaryWeapon()
@@ -1675,10 +1889,9 @@ export class GeometryWorld {
       const reward = (stage + 1) * 1500 * this.multiplier
       this.addScore(reward)
       this.spawnGeoms(part.x, part.y, 5)
-      this.pushEvent('boss_part', part.x, part.y, boss.color, reward, `部件摧毁 +${reward}`, 64)
-      this.spawnWeaponPickup(part.x, part.y)
+      this.pushEvent('boss_part', part.x, part.y, boss.color, reward, `击破部件 +${reward}`, 64)
       if (result.armorBreak) {
-        this.pushEvent('boss_phase', boss.x, boss.y, COLORS.cyan, 1, '护甲击破 · 核心暴露!', 84)
+        this.pushEvent('boss_phase', boss.x, boss.y, COLORS.cyan, 1, '装甲破裂 · 核心暴露！', 84)
       }
     }
   }
@@ -2032,7 +2245,7 @@ export class GeometryWorld {
       proton.vx = Math.cos(angle) * 290
       proton.vy = Math.sin(angle) * 290
     }
-    this.pushEvent('eruption', x, y, COLORS.orange, 2, 'GRAVITY ERUPTION!')
+    this.pushEvent('eruption', x, y, COLORS.orange, 2, '引力爆发！')
   }
 
   // Destroying an awakened black hole before overload rewards a massive
@@ -2053,7 +2266,7 @@ export class GeometryWorld {
     if (bonus > 0) {
       this.addScore(bonus)
     }
-    this.pushEvent('supernova', x, y, COLORS.orange, bonus, enemy.devoured >= 3 ? `SUPERNOVA +${bonus}` : 'GRAVITY CLEAR!', 160)
+    this.pushEvent('supernova', x, y, COLORS.orange, bonus, enemy.devoured >= 3 ? `超新星 +${bonus}` : '引力清场！', 160)
   }
 
   updateSnake(enemy: Enemy, dt: number): void {
@@ -2104,7 +2317,7 @@ export class GeometryWorld {
     }
     if (deadSlot >= 0) this.supplies[deadSlot] = supply
     else this.supplies.push(supply)
-    this.pushEvent('supply', supply.x, supply.y, SUPER_EVENT_ART[selectedEffect], supply.maxHealth, 'SUPER SUPPLY INBOUND')
+    this.pushEvent('supply', supply.x, supply.y, SUPER_EVENT_ART[selectedEffect], supply.maxHealth, '超级补给接近')
     return supply
   }
 
@@ -2140,7 +2353,6 @@ export class GeometryWorld {
       supply.life -= dt
       if (supply.life <= 0) {
         supply.dead = true
-        this.supplyClock = 26 + this.random() * 10
         this.supportCooldown = Math.max(this.supportCooldown, SUPPORT_GAP)
         continue
       }
@@ -2168,7 +2380,6 @@ export class GeometryWorld {
     this.activeSuper = effect
     this.superTimer = SUPER_DURATIONS[effect]
     this.supportCooldown = this.superTimer + SUPPORT_GAP
-    this.supplyClock = this.superTimer + 26 + this.random() * 10
     for (const supply of this.supplies) supply.dead = true
 
     if (effect === 'turret') {
@@ -2182,7 +2393,7 @@ export class GeometryWorld {
         target: null,
         dead: false
       })
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.turret, 1, 'AUTO-TURRET 10S')
+      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.turret, 1, '自动炮塔 · 10 秒')
       return true
     }
 
@@ -2212,7 +2423,7 @@ export class GeometryWorld {
         if (i < replaced) this.bullets[firstReplacement + i] = shot
         else this.bullets.push(shot)
       }
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.homing, 1, 'HOMING SWARM')
+      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.homing, 1, '追踪弹群')
       return true
     }
 
@@ -2235,7 +2446,7 @@ export class GeometryWorld {
           dead: false
         })
       }
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.mines, 1, 'PROXIMITY MINES')
+      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.mines, 1, '感应地雷')
       return true
     }
 
@@ -2255,25 +2466,25 @@ export class GeometryWorld {
         angle: 0,
         dead: false
       })
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.singularity, 1, 'SINGULARITY DEPLOYED')
+      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.singularity, 1, '已部署奇点')
       return true
     }
 
     if (effect === 'drone') {
       this.spawnDrones()
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.drone, 1, 'ATTACK + COLLECTOR DRONES')
+      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.drone, 1, '攻击与采集无人机')
       return true
     }
 
     if (effect === 'overload') {
       this.overloadTimer = SUPER_DURATIONS.overload
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.overload, 1, 'WEAPON OVERDRIVE')
+      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.overload, 1, '武器超载')
       return true
     }
 
     // Energy Shield
     this.shieldCharges = 1
-    this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.shield, 1, 'ARC SHIELD 8S')
+    this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.shield, 1, '电弧护盾 · 8 秒')
     return true
   }
 
@@ -2481,7 +2692,7 @@ export class GeometryWorld {
       const dy = other.y - mine.y
       if (dx * dx + dy * dy <= chainSq) other.chainDelay = 0.08
     }
-    this.pushEvent('mine', mine.x, mine.y, SUPER_EVENT_ART.mines, killed, killed >= 4 ? `MINE x${killed}!` : '', Math.min(120, 56 + killed * 6))
+    this.pushEvent('mine', mine.x, mine.y, SUPER_EVENT_ART.mines, killed, killed >= 4 ? `地雷 ×${killed}！` : '', Math.min(120, 56 + killed * 6))
   }
 
   updateSingularities(dt: number): void {
@@ -2522,7 +2733,7 @@ export class GeometryWorld {
           const dy = enemy.y - hole.y
           if (dx * dx + dy * dy <= collapseRadiusSq) this.killEnemy(enemy, true, true, false)
         }
-        this.pushEvent('singularity', hole.x, hole.y, SUPER_EVENT_ART.singularity, hole.devoured, hole.devoured >= 5 ? `VOID x${hole.devoured}!` : '', 110)
+        this.pushEvent('singularity', hole.x, hole.y, SUPER_EVENT_ART.singularity, hole.devoured, hole.devoured >= 5 ? `奇点 ×${hole.devoured}！` : '', 110)
       }
     }
   }
@@ -2551,7 +2762,8 @@ export class GeometryWorld {
 
   updateGeoms(dt: number): void {
     const player = this.player
-    const magnetRange = (GEOM_MAGNET_RANGE + (this.geomStreak >= 6 ? GEOM_STREAK_MAGNET_BONUS : 0)) * this.unitsPerPixel
+    const baseRange = GEOM_MAGNET_RANGE + (this.geomStreak >= 6 ? GEOM_STREAK_MAGNET_BONUS : 0)
+    const magnetRange = baseRange * (this.build?.guardReady ? 4 / 3 : 1) * this.unitsPerPixel
     const halfW = this.width * 0.5 - 16
     const halfH = this.height * 0.5 - 16
     for (const geom of this.geoms) {
@@ -2582,20 +2794,35 @@ export class GeometryWorld {
   }
 
   private collectGeom(geom: Geom, collectorX: number, collectorY: number): void {
-    if (geom.dead) return
+    if (geom.dead || !this.player.alive) return
     geom.dead = true
+    const repairing = this.hullDamaged
+    if (repairing) {
+      this.repairFragments++
+      if (this.repairFragments === HULL_REPAIR_COST) {
+        this.repairFragments = 0
+        this.hull++
+        this.pushEvent('hull_repair', this.player.x, this.player.y, COLORS.green, 1, '')
+      }
+    } else if (this.build) {
+      this.build.collectSalvage()
+      if (!this.expedition?.celebrationTimer) {
+        if (this.build.collectCrystal()) this.armorRestored()
+        if (this.build.collectGuardCrystal()) this.pushEvent('shield', collectorX, collectorY, BUILD_TEAL, 0, '护盾就绪')
+      }
+    }
     this.geomTotal += 1
     this.geomStreak += 1
     this.geomStreakTimer = 1.15
-    this.supportCharge = Math.min(SUPPORT_CHARGE_REQUIRED, this.supportCharge + 1)
     const prevMultiplier = this.multiplier
     this.multiplier = Math.min(MAX_MULTIPLIER, 1 + Math.floor(this.geomTotal / GEOMS_PER_MULTIPLIER))
-    this.pushEvent('geom', geom.x, geom.y, GEOM_ART.core, this.geomStreak, '')
+    const color = repairing ? COLORS.green : this.build?.refitCost ? BUILD_GOLD : GEOM_ART.core
+    this.pushEvent('geom', geom.x, geom.y, color, this.geomStreak, '')
     while (this.nextMilestoneIndex < MULTIPLIER_MILESTONES.length && this.multiplier >= MULTIPLIER_MILESTONES[this.nextMilestoneIndex]) {
       const milestone = MULTIPLIER_MILESTONES[this.nextMilestoneIndex]
       this.nextMilestoneIndex += 1
       if (milestone > prevMultiplier) {
-        this.pushEvent('milestone', collectorX, collectorY + 24, COLORS.hud, milestone, `×${milestone} MULTIPLIER!`)
+        this.pushEvent('milestone', collectorX, collectorY + 24, COLORS.hud, milestone, `倍率 ×${milestone}！`)
       }
     }
   }
@@ -2634,7 +2861,7 @@ export class GeometryWorld {
       this.enemyIndex.queryInto(this.collisionQueryPoint, queryRadius, this.collisionCandidates)
       for (const collider of this.collisionCandidates) {
         const enemy = collider.enemy
-        if (enemy.dead || enemy.spawnTimer > 0) continue
+        if (enemy === bullet.pierced || enemy.dead || enemy.spawnTimer > 0) continue
         const hitRadius = collider.radius + bullet.radius + (collider.head ? BULLET_HIT_FORGIVENESS * this.unitsPerPixel : 0)
         const entry = segmentCircleEntry(startX, startY, travelX, travelY, collider.x, collider.y, hitRadius)
         if (entry >= firstEntry) continue
@@ -2645,7 +2872,7 @@ export class GeometryWorld {
       const boss = this.expedition?.boss
       if (boss && boss.health > 0 && boss.phase !== 'arrival') {
         for (const part of boss.parts) {
-          if (part.dead) continue
+          if (part.dead || part === bullet.pierced) continue
           const entry = segmentCircleEntry(startX, startY, travelX, travelY, part.x, part.y, part.radius + bullet.radius)
           if (entry >= firstEntry) continue
           firstEntry = entry
@@ -2655,7 +2882,7 @@ export class GeometryWorld {
           hitSupply = null
         }
         const coreEntry = segmentCircleEntry(startX, startY, travelX, travelY, boss.x, boss.y, boss.radius + bullet.radius)
-        if (coreEntry < firstEntry) {
+        if (coreEntry < firstEntry && !(bullet.pierced && boss.parts.includes(bullet.pierced as BossPart))) {
           firstEntry = coreEntry
           hitBossCore = true
           hitBossPart = null
@@ -2664,19 +2891,22 @@ export class GeometryWorld {
         }
       }
       if (firstEntry === Number.POSITIVE_INFINITY) continue
+      const remainingLife = bullet.life
       bullet.x = startX + travelX * firstEntry
       bullet.y = startY + travelY * firstEntry
       bullet.life = 0
       const impactAngle = Math.atan2(bullet.vy, bullet.vx)
       const isCluster = bullet.kind === 'cluster'
-      const damageScale = bullet.kind === 'shard' ? 0.72 : isCluster ? 1.35 : 1
+      const damageScale = bullet.damage ?? (bullet.kind === 'shard' ? 0.72 : isCluster ? 1.35 : 1)
       const impactUpgrade = 1 + (this.expedition?.upgrades.impact ?? 0)
       if (boss && hitBossPart) {
         this.applyBossPartHit(boss, hitBossPart, damageScale * impactUpgrade, bullet.x, bullet.y, impactAngle)
+        if (bullet.kind === 'aux' && hitBossPart.dead && this.build) this.build.partKills++
         if (isCluster) this.detonateClusterBullet(bullet)
       } else if (boss && hitBossCore) {
         const damage = boss.phase === 'open' ? damageScale : 0.25 * impactUpgrade * damageScale
         boss.damageCore(damage)
+        if (boss.phase === 'open' && bullet.volley !== undefined) this.repairFromCore(boss, bullet.volley)
         this.pushEvent('hit', bullet.x, bullet.y, boss.color, 1, '', 0, impactAngle)
         if (isCluster) this.detonateClusterBullet(bullet)
       } else if (hitSupply) {
@@ -2697,7 +2927,7 @@ export class GeometryWorld {
           }
         }
         if (enemy.kind === 'blackhole') enemy.awake = true
-        enemy.health -= isCluster ? 2 : 1
+        enemy.health -= bullet.damage ?? (isCluster ? 2 : 1)
         enemy.hitFlash = 0.095
         if (isCluster) this.detonateClusterBullet(bullet)
         if (enemy.health <= 0) {
@@ -2711,6 +2941,18 @@ export class GeometryWorld {
         this.pushEvent('hit', bullet.x, bullet.y, this.enemyColor(hitCollider.enemy.kind), 0, '', 0, impactAngle)
         if (isCluster) this.detonateClusterBullet(bullet)
       }
+      if (bullet.pierces && (hitCollider || hitBossPart)) {
+        bullet.pierces = false
+        bullet.pierced = hitBossPart ?? hitCollider!.enemy
+        bullet.damage = damageScale * 0.65
+        bullet.previousX = bullet.x
+        bullet.previousY = bullet.y
+        bullet.x = startX + travelX
+        bullet.y = startY + travelY
+        bullet.life = remainingLife
+        bullet.sweepPending = true
+        index-- // Resolve the rest of this swept segment, including a second target on this frame.
+      }
     }
 
     const player = this.player
@@ -2722,6 +2964,7 @@ export class GeometryWorld {
       const dx = player.x - collider.x
       const dy = player.y - collider.y
       if (dx * dx + dy * dy < (player.radius + collider.radius * 0.76) ** 2) {
+        if (this.absorbPickupShieldHit()) return
         if (this.shieldCharges > 0) {
           this.endSuperWeapon()
           player.invulnerable = 1.2
@@ -2732,31 +2975,13 @@ export class GeometryWorld {
             const ndy = nearby.y - player.y
             if (ndx * ndx + ndy * ndy <= clearSq) this.killEnemy(nearby, true, true, false)
           }
-          this.pushEvent('shield', player.x, player.y, SUPER_EVENT_ART.shield, 1, 'SHIELD BROKEN')
+          this.pushEvent('shield', player.x, player.y, SUPER_EVENT_ART.shield, 1, '护盾已破')
           return
         }
-        this.loseLife()
+        this.takePlayerHit()
         return
       }
     }
-  }
-
-  useBomb(): boolean {
-    if (this.state !== 'playing' || !this.player.alive || this.bombs <= 0) return false
-    if (this.expedition?.choosing) return false
-    this.expedition?.boss?.interrupt()
-    this.bombs -= 1
-    const halfWidth = this.width * 0.5
-    const halfHeight = this.height * 0.5
-    for (const enemy of this.enemies) {
-      if (enemy.dead || Math.abs(enemy.x) > halfWidth || Math.abs(enemy.y) > halfHeight) continue
-      enemy.dead = true
-      this.pushEvent('kill', enemy.x, enemy.y, this.enemyColor(enemy.kind), 0, '', 22, undefined, enemy.kind)
-    }
-    this.enemyIndexDirty = true
-    this.player.invulnerable = Math.max(this.player.invulnerable, 1.15)
-    this.pushEvent('bomb', this.player.x, this.player.y, COLORS.white, this.bombs, '')
-    return true
   }
 
   killEnemy(enemy: Enemy, emitPresentation = true, dropGeoms = true, allowSplit = true, impactAngle?: number): void {
@@ -2765,21 +2990,12 @@ export class GeometryWorld {
     this.enemyIndexDirty = true
     const gained = enemy.value * this.multiplier
     this.kills += 1
-    this.killsSinceWeaponDrop += 1
     this.killChain += 1
     this.killChainTimer = 0.85
     if (emitPresentation) {
       this.pushEvent('kill', enemy.x, enemy.y, enemy.mutated ? MUTATED_ART.color : this.enemyColor(enemy.kind), gained, `+${gained}`, KILL_PARTICLE_WEIGHT[enemy.kind], impactAngle, enemy.kind)
     }
     if (dropGeoms) this.spawnGeoms(enemy.x, enemy.y, GEOM_DROPS[enemy.kind] + (enemy.mutated ? 1 : 0))
-    if (
-      dropGeoms &&
-      this.weaponDropCooldown <= 0 &&
-      (this.killsSinceWeaponDrop >= 7 || enemy.armored || enemy.kind === 'mutator' || enemy.kind === 'blackhole')
-    ) {
-      this.killsSinceWeaponDrop = 0
-      this.spawnWeaponPickup(enemy.x, enemy.y)
-    }
     if (allowSplit && enemy.kind === 'spinner' && enemy.splitGeneration < 1) this.splitSpinner(enemy)
     this.addScore(gained)
   }
@@ -2787,22 +3003,6 @@ export class GeometryWorld {
   private addScore(points: number): void {
     this.score = Math.min(MAX_SCORE, this.score + points)
     this.highScore = Math.max(this.highScore, this.score)
-    while (this.mode === 'survival' && this.score >= this.nextLife) {
-      if (this.lives < MAX_LIVES) {
-        this.lives += 1
-        this.pushEvent('reward', 0, 64, COLORS.green, 1, 'EXTRA LIFE')
-      }
-      this.lifeMilestoneIndex += 1
-      this.nextLife = milestoneThreshold(EXTRA_LIFE_MILESTONES, EXTRA_LIFE_TAIL_STEP, this.lifeMilestoneIndex)
-    }
-    while (this.score >= this.nextBomb) {
-      if (this.bombs < MAX_BOMBS) {
-        this.bombs += 1
-        this.pushEvent('award', 0, 64, COLORS.cyan, this.bombs, 'BOMB +1')
-      }
-      this.bombMilestoneIndex += 1
-      this.nextBomb = milestoneThreshold(BOMB_AWARD_MILESTONES, BOMB_AWARD_TAIL_STEP, this.bombMilestoneIndex)
-    }
   }
 
   private splitSpinner(enemy: Enemy): void {
@@ -2823,12 +3023,59 @@ export class GeometryWorld {
     }
   }
 
-  loseLife(): void {
+  private absorbPickupShieldHit(): boolean {
+    if (this.pickupShieldHits <= 0) return false
+    this.pickupShieldHits -= 1
+    this.player.invulnerable = PICKUP_SHIELD_IMPACT_GRACE
+    const message = this.pickupShieldHits > 0
+      ? '已格挡 · 还可抵挡 1 次'
+      : '护盾碎裂'
+    this.pushEvent('shield', this.player.x, this.player.y, WEAPON_PICKUP_ART.shield, this.pickupShieldHits, message)
+    return true
+  }
+
+  takePlayerHit(damage = 1): void {
     if (!this.player.alive || this.player.invulnerable > 0) return
-    this.lives -= 1
+    if (this.build?.spendGuard()) {
+      this.player.invulnerable = 0.65
+      const text = this.build.mod === 'recoil' ? '碎盾反击' : '护盾已破'
+      this.pushEvent('shield', this.player.x, this.player.y, BUILD_TEAL, 1, text)
+      return
+    }
+    if (this.build?.block()) {
+      this.player.invulnerable = 0.65
+      if (this.build.armor === 3 && !this.build.deflected) {
+        this.build.deflected = true
+        const p = this.player
+        const heading = Math.hypot(p.vx, p.vy) > 1 ? Math.atan2(p.vy, p.vx) : p.angle
+        let count = 0
+        for (const bullet of this.expedition?.boss?.bullets ?? []) {
+          const dx = bullet.x - p.x, dy = bullet.y - p.y
+          if (bullet.dead || Math.hypot(dx, dy) > 60 * this.unitsPerPixel || Math.abs(angleDelta(heading, Math.atan2(dy, dx))) > Math.PI / 4) continue
+          bullet.dead = true
+          if (++count === 3) break
+        }
+      }
+      const text = this.build.counter ? '反击已充能' : '装甲格挡'
+      this.pushEvent('shield', this.player.x, this.player.y, BUILD_TEAL, 1, text)
+      return
+    }
+    this.hull = Math.max(0, this.hull - damage)
+    if (this.hull > 0) {
+      this.player.invulnerable = HULL_HIT_GRACE
+      this.pushEvent('hull_hit', this.player.x, this.player.y, COLORS.red, damage, '')
+      return
+    }
+
+    if (this.build) {
+      this.build.clearFlight()
+      this.build.resetRepairProgress()
+    }
     this.player.alive = false
+    this.aimTarget = null
     this.expedition?.boss?.interrupt()
-    this.player.respawnTimer = 1.15
+    this.destructionTimer = DEATH_PAUSE_SECONDS
+    this.highScore = Math.max(this.highScore, this.score)
     this.escapeBoostTimer = 0
     this.escapeBoostCooldown = 0
     this.pursuitTimer = 0
@@ -2838,7 +3085,8 @@ export class GeometryWorld {
     this.geomStreakTimer = 0
     this.endSuperWeapon()
     this.endTemporaryWeapon()
-    this.pushEvent('death', this.player.x, this.player.y, COLORS.white, 1, this.lives > 0 ? 'GRID BREACH' : 'GRID COLLAPSED')
+    this.pickupShieldHits = 0
+    this.pushEvent('death', this.player.x, this.player.y, COLORS.white, 1, '防线崩溃')
   }
 
   private difficultyClock(): number {
@@ -2849,13 +3097,6 @@ export class GeometryWorld {
 
   spawnWave(): void {
     const waveClock = this.difficultyClock()
-    if (!this.expedition) {
-      const nextWave = 1 + Math.floor(waveClock / 20)
-      if (nextWave !== this.wave) {
-        this.wave = nextWave
-        this.pushEvent('wave', 0, 88, COLORS.gridHot, this.wave, `GRID LEVEL ${this.wave}`)
-      }
-    }
     this.beatSyncPending = false
     sampleDifficulty(waveClock, this.difficulty)
     const living = this.livingEnemyCount()

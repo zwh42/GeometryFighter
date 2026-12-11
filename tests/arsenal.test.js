@@ -3,15 +3,10 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
-  BOMB_AWARD_MILESTONES,
-  EXTRA_LIFE_MILESTONES,
   GAME_MODES,
   GeometryWorld,
-  MAX_BOMBS,
-  MAX_LIVES,
   MAX_MULTIPLIER,
   ONSCREEN_SPAWN_GRACE,
-  START_BOMBS,
   weaponTier
 } = require('../assets/scripts/simulation.ts')
 
@@ -19,29 +14,26 @@ const FRAME = 1 / 60
 // One tick longer than a manifest's telegraph.
 const GRACE_ELAPSED = ONSCREEN_SPAWN_GRACE + 0.05
 
-function fresh(mode) {
+function fresh() {
   const world = new GeometryWorld()
   world.resize(720, 1558, 2)
-  world.reset(mode)
+  world.reset(7)
   world.consumeEvents()
   return world
 }
 
 // ---------------------------------------------------------------- The modes
 
-test('active modes initialize with their starting inventory', () => {
-  assert.deepEqual([...GAME_MODES], ['expedition', 'survival'])
-  for (const mode of GAME_MODES) {
-    const world = fresh(mode)
-    assert.equal(world.mode, mode)
-    assert.equal(world.bombs, START_BOMBS, `${mode}: bomb count matches mode rules`)
-  }
+test('classic and ship-building modes are available and initialize with five hull points', () => {
+  assert.deepEqual([...GAME_MODES], ['expedition', 'forge'])
+  const world = fresh()
+  assert.equal(world.mode, 'expedition')
+  assert.equal(world.hull, 5)
+  assert.ok(world.expedition)
 })
 
-// ------------------------------------------------------------ Spawn fairness
-
 test('a telegraph that completes under the ship keeps waiting, but not forever', () => {
-  const world = fresh('survival')
+  const world = fresh()
   const enemy = world.spawnEnemyOnscreen('grunt')
   assert.equal(enemy.spawnTimer, ONSCREEN_SPAWN_GRACE)
   enemy.x = world.player.x
@@ -61,7 +53,7 @@ test('a telegraph that completes under the ship keeps waiting, but not forever',
   assert.equal(enemy.spawnTimer, 0)
 
   // Camping the spot delays it by about one second, never more.
-  const camper = fresh('survival')
+  const camper = fresh()
   const stubborn = camper.spawnEnemyOnscreen('grunt')
   stubborn.x = camper.player.x
   stubborn.y = camper.player.y
@@ -74,46 +66,6 @@ test('a telegraph that completes under the ship keeps waiting, but not forever',
 })
 
 // --------------------------------------------------------- Awards and tiers
-
-test('bombs restock on an escalating difficulty curve up to five', () => {
-  const world = fresh('survival')
-  assert.equal(world.bombs, START_BOMBS)
-  world.score = BOMB_AWARD_MILESTONES[0] - 1
-  world.killEnemy(world.spawnEnemy('wanderer', 300, 0))
-  assert.equal(world.bombs, START_BOMBS + 1)
-  assert.equal(world.events.filter((event) => event.kind === 'award').length, 1)
-  // Staying below the second escalating milestone must NOT award a second bomb.
-  world.score = BOMB_AWARD_MILESTONES[1] - 100
-  world.killEnemy(world.spawnEnemy('wanderer', 300, 0))
-  assert.equal(world.bombs, START_BOMBS + 1)
-  // Crossing high milestones fills up to MAX_BOMBS and caps there.
-  world.score = 20000000
-  world.killEnemy(world.spawnEnemy('wanderer', 300, 0))
-  assert.equal(world.bombs, MAX_BOMBS, 'the rack never exceeds five')
-  assert.equal(world.events.filter((event) => event.kind === 'award').length, MAX_BOMBS - START_BOMBS, 'no award event once full')
-})
-
-test('extra lives arrive on a steep escalating curve and stop at five', () => {
-  const world = fresh('survival')
-  world.score = EXTRA_LIFE_MILESTONES[0] - 1
-  world.killEnemy(world.spawnEnemy('wanderer', 300, 0))
-  assert.equal(world.lives, 4)
-  // Staying well below the second milestone (5M) does not award another life.
-  world.score = EXTRA_LIFE_MILESTONES[1] - 1000
-  world.killEnemy(world.spawnEnemy('wanderer', 300, 0))
-  assert.equal(world.lives, 4)
-  world.score = 60000000
-  world.killEnemy(world.spawnEnemy('wanderer', 300, 0))
-  assert.equal(world.lives, MAX_LIVES)
-})
-
-test('expedition restocks bombs on score milestones and skips endless extra lives', () => {
-  const expedition = fresh('expedition')
-  expedition.score = 20000000
-  expedition.killEnemy(expedition.spawnEnemy('wanderer', 300, 0))
-  assert.equal(expedition.bombs, MAX_BOMBS, 'expedition still restocks bombs')
-  assert.equal(expedition.events.filter((event) => event.kind === 'reward').length, 0)
-})
 
 test('weapon tiers follow the 5-tier score milestones', () => {
   assert.equal(weaponTier(0), 1)
@@ -128,7 +80,7 @@ test('weapon tiers follow the 5-tier score milestones', () => {
 })
 
 test('the multiplier grows +1 per geom like Geometry Wars 2 without the old 25 cap', () => {
-  const world = fresh('survival')
+  const world = fresh()
   for (let index = 0; index < 250; index += 1) {
     world.spawnGeoms(0, 0, 1)
     const geom = world.geoms[world.geoms.length - 1]

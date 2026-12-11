@@ -10,12 +10,13 @@
 // from the game, so it is bundled from its own entry alone.
 
 const { execFileSync } = require('node:child_process')
-const { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require('node:fs')
+const { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
 
 const project = resolve(__dirname, '..')
-const packageVersion = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8')).version
-const outputName = process.argv[2] || `wechat-${packageVersion.replace(/\./g, '-')}`
+const { name: packageName, version: packageVersion } = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
+const itchDemo = process.argv[2] === '--itch-demo'
+const outputName = (itchDemo ? undefined : process.argv[2]) || `wechat-${packageVersion.replace(/\./g, '-')}`
 if (!/^[a-zA-Z0-9._-]+$/.test(outputName) || ['.', '..', 'web-preview'].includes(outputName)) {
   throw new Error(`Invalid output name: ${outputName}`)
 }
@@ -24,16 +25,23 @@ const musicFiles = [
   'violet-orbit.mp3', 'phosphor-pulse.mp3', 'amber-vector.mp3', 'emerald-current.mp3',
   'magenta-reactor.mp3', 'cyan-phase-shift.mp3', 'pixel-surge.mp3', 'nebula-pursuit.mp3'
 ]
-const fontFiles = ['fonts/DingTalk-JinBuTi.ttf', 'fonts/LICENSE-NOTE.txt']
+const fontFiles = [
+  'fonts/ChakraPetch-BoldItalic.ttf', 'fonts/OFL-ChakraPetch.txt',
+  'fonts/PixelifySans-SemiBold.ttf', 'fonts/OFL-PixelifySans.txt',
+  'fonts/VT323-Regular.ttf', 'fonts/OFL-VT323.txt',
+  'fonts/NotoSansSC-Game-Bold.ttf', 'fonts/OFL-NotoSansSC.txt'
+]
 // WeChat loads this directory as the open data domain (game.json's
 // openDataContext). It is a top-level folder, never a subpackage.
 const OPEN_DATA_DIRECTORY = 'open-data'
 const OPEN_DATA_ENTRY = 'open-data-main'
 // 5:4 card image for shares and invites.
-const SHARE_IMAGE = 'art/share.png'
+const SHARE_IMAGE = 'art/share-zh.png'
+const WEB_ICON = 'art/branding/avatar-square-144.png'
 const sourcesDirectory = join(project, 'assets', 'scripts')
-const stageDirectory = join(project, 'temp', 'standalone-stage')
-const distDirectory = join(project, 'temp', 'standalone-dist')
+const target = itchDemo ? 'itch' : 'standalone'
+const stageDirectory = join(project, 'temp', `${target}-stage`)
+const distDirectory = join(project, 'temp', `${target}-dist`)
 const buildRoot = join(project, 'build')
 const wechatOutput = join(buildRoot, outputName)
 const webOutput = join(buildRoot, 'web-preview')
@@ -71,7 +79,7 @@ function compileTypeScript() {
     },
     include: [join(stageDirectory, '*.ts')]
   }
-  const configPath = join(project, 'temp', 'tsconfig.standalone.json')
+  const configPath = join(project, 'temp', `tsconfig.${target}.json`)
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
   execFileSync(process.execPath, [join(project, 'node_modules', 'typescript', 'bin', 'tsc'), '--project', configPath], { stdio: 'inherit' })
 }
@@ -137,8 +145,13 @@ function bundle(order, entry) {
 }
 
 function writeWeChatPackage(bundleSource, openDataBundle, openDataOrder) {
-  rmSync(wechatOutput, { recursive: true, force: true })
+  // DevTools keeps a compiler worker in this directory between builds.
+  const previous = lstatSync(wechatOutput, { throwIfNoEntry: false })
+  if (previous && !previous.isDirectory()) rmSync(wechatOutput)
   mkdirSync(wechatOutput, { recursive: true })
+  for (const entry of readdirSync(wechatOutput)) {
+    rmSync(join(wechatOutput, entry), { recursive: true, force: true })
+  }
   writeFileSync(join(wechatOutput, 'game.js'), `${bundleSource}\n`)
   const gameConfig = { deviceOrientation: 'portrait', networkTimeout: { request: 5000, connectSocket: 5000, uploadFile: 5000, downloadFile: 500000 }, subpackages: [{ name: 'music', root: 'music' }], openDataContext: OPEN_DATA_DIRECTORY }
   writeFileSync(join(wechatOutput, 'game.json'), `${JSON.stringify(gameConfig)}\n`)
@@ -158,7 +171,7 @@ function writeWeChatPackage(bundleSource, openDataBundle, openDataOrder) {
   // The open data domain is exactly its entry and what the entry imports. The
   // game, the renderer and the platform must not leak into it.
   for (const name of openDataOrder) {
-    if (name !== OPEN_DATA_ENTRY && name !== 'open-data') throw new Error(`open data bundle pulls in the game module "${name}"`)
+    if (name !== OPEN_DATA_ENTRY && name !== 'open-data' && name !== 'arcade-font') throw new Error(`open data bundle pulls in the game module "${name}"`)
   }
 }
 
@@ -186,24 +199,41 @@ function checkPackageSize() {
   process.stdout.write(`Package sizes (bytes): ${JSON.stringify({ main: mainBytes, music: musicBytes, total: totalBytes, mainLimit: MAIN_PACKAGE_LIMIT, totalLimit: TOTAL_PACKAGE_LIMIT })}\n`)
 }
 
-function writeWebPackage(bundleSource) {
+function writeWebPackage(bundleSource, gameName) {
   rmSync(webOutput, { recursive: true, force: true })
   mkdirSync(webOutput, { recursive: true })
   writeFileSync(join(webOutput, 'game.js'), `${bundleSource}\n`)
   copyFontFiles(webOutput)
+  copyFileSync(join(project, WEB_ICON), join(webOutput, 'icon.png'))
+  writeFileSync(join(webOutput, 'play.html'), `<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${gameName} · 试玩</title>
+  <link rel="icon" type="image/png" href="icon.png">
+  <style>
+    body { margin: 0; height: 100vh; height: 100dvh; display: grid; place-items: center; background: #08121b; }
+    iframe { display: block; width: min(100vw, 56vh); width: min(100vw, 56dvh); height: 100%; border: 0; }
+  </style>
+</head>
+<body><iframe src="./" title="${gameName}" allow="autoplay" onload="this.focus()"></iframe></body>
+</html>`)
   writeFileSync(join(webOutput, 'index.html'), `<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>几何空战</title>
+<title>${gameName}</title>
+<link rel="icon" type="image/png" href="icon.png">
 <style>
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000006; overflow: hidden; }
 canvas { position: fixed; inset: 0; }
 </style>
 </head>
 <body>
-<canvas id="game"></canvas>
+<canvas id="game" aria-label="${gameName}。战机自动开火。拖动下半屏或按方向键移动。"></canvas>
+<noscript>请启用 JavaScript 以游玩《${gameName}》。</noscript>
 <script src="game.js"></script>
 </body>
 </html>
@@ -212,13 +242,34 @@ canvas { position: fixed; inset: 0; }
 
 stageSources()
 compileTypeScript()
-const gameOrder = moduleClosure(distDirectory, ['main'], true, new Set([OPEN_DATA_ENTRY]))
+const { GAME_NAME } = require(join(distDirectory, 'branding.js'))
+
+if (itchDemo) {
+  const demoRoot = join(buildRoot, 'itch')
+  const demoOutput = join(demoRoot, 'html5')
+  const demoZip = join(demoRoot, `${packageName}-html5.zip`)
+  const entry = 'web-demo-main'
+  const order = moduleClosure(distDirectory, [entry], false, new Set())
+  rmSync(demoOutput, { recursive: true, force: true })
+  mkdirSync(demoOutput, { recursive: true })
+  writeFileSync(join(demoOutput, 'game.js'), `${bundle(order, entry)}\n`)
+  const demoHtml = readFileSync(join(__dirname, 'itch-demo.html'), 'utf8').replaceAll('{{GAME_NAME}}', GAME_NAME)
+  writeFileSync(join(demoOutput, 'index.html'), demoHtml)
+  copyFileSync(join(project, WEB_ICON), join(demoOutput, 'icon.png'))
+  copyFontFiles(demoOutput)
+  rmSync(demoZip, { force: true })
+  execFileSync('zip', ['-q', '-X', demoZip, 'index.html', 'game.js', 'icon.png', ...fontFiles], { cwd: demoOutput, stdio: 'inherit' })
+  process.stdout.write(`itch.io HTML5 demo ready: ${demoZip}\n`)
+  process.exit(0)
+}
+
+const gameOrder = moduleClosure(distDirectory, ['main'], true, new Set([OPEN_DATA_ENTRY, 'web-demo-main']))
 const openDataOrder = moduleClosure(distDirectory, [OPEN_DATA_ENTRY], false, new Set())
 const bundleSource = bundle(gameOrder, 'main')
 writeWeChatPackage(bundleSource, bundle(openDataOrder, OPEN_DATA_ENTRY), openDataOrder)
 checkPackageSize()
-writeWebPackage(bundleSource)
-for (const required of [join(wechatOutput, 'game.js'), join(wechatOutput, 'game.json'), join(wechatOutput, 'project.config.json'), join(wechatOutput, OPEN_DATA_DIRECTORY, 'index.js'), join(wechatOutput, 'share.png'), join(wechatOutput, 'music', 'bgm.mp3'), join(wechatOutput, 'fonts', 'DingTalk-JinBuTi.ttf'), join(webOutput, 'index.html'), join(webOutput, 'game.js'), join(webOutput, 'fonts', 'DingTalk-JinBuTi.ttf')]) {
+writeWebPackage(bundleSource, GAME_NAME)
+for (const required of [join(wechatOutput, 'game.js'), join(wechatOutput, 'game.json'), join(wechatOutput, 'project.config.json'), join(wechatOutput, OPEN_DATA_DIRECTORY, 'index.js'), join(wechatOutput, 'share.png'), join(wechatOutput, 'music', 'bgm.mp3'), join(webOutput, 'index.html'), join(webOutput, 'game.js'), ...fontFiles.flatMap(file => [join(wechatOutput, file), join(webOutput, file)])]) {
   if (!existsSync(required) || !statSync(required).isFile()) throw new Error(`build product missing: ${required}`)
 }
 process.stdout.write(`Standalone release ready: ${wechatOutput}\nBrowser preview ready: ${webOutput}\n`)
