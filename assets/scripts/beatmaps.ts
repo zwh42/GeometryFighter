@@ -14,6 +14,8 @@ export const BEATMAPS: Record<string, Beatmap> = {
   'grid-pressure.mp3': { bpm: 140, offset: 0.399 },
   'grid-runner-pulse.mp3': { bpm: 150.34, offset: 0.284 },
   'magenta-reactor.mp3': { bpm: 139.5, offset: 0.411 },
+  'neon-vector-space-alt.mp3': { bpm: 140.5, offset: 0.159 },
+  'neon-vector-space.mp3': { bpm: 140, offset: 0.406 },
   'phosphor-pulse.mp3': { bpm: 122.5, offset: 0.375 },
   'violet-orbit.mp3': { bpm: 113, offset: 0.268 },
   // 'bgm.mp3' excluded: grid ratio 1.49 < 1.5; kick strength on grid 37% < 45%

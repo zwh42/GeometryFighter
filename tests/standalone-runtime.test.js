@@ -103,31 +103,31 @@ test('the touch opening, first refit and score challenge default to Simplified C
   let share
   platform.setDefaultShare = platform.share = payload => { share = payload }
   const app = new GameApp(platform, new RecordingSink())
-  assert.equal(share.title, '几何空战')
+  assert.equal(share.title, '新星裂隙')
   app.start()
   app.update(1 / 60)
   assert.equal(app.world.mode, 'forge')
   assert.match(app.labelOf('message').string, /拖动下半屏移动/)
-  assert.equal(app.labelOf('salvage').string, '改装碎片 0/8')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 0/16')
   assert.equal(app.labelOf('hull').string, '血量 5/5')
   dropSalvageAtShip(app.world)
   app.update(1 / 60)
   assert.equal(app.world.expedition.choosing, true)
   assert.equal(app.labelOf('refitTitle').string, '首次改装')
-  assert.match(app.labelOf('refitHint').string, /^8 枚碎片/)
+  assert.match(app.labelOf('refitHint').string, /^16 枚碎片/)
   assert.match(app.labelOf('gunTitle').string, /齐射伤害 \+25%/)
   assert.match(app.labelOf('armorTitle').string, /抵挡 1 次伤害/)
   app.startMode('expedition')
   app.world.score = 2750
   app.shareChallenge()
-  assert.match(share.title, /^几何空战.*首领远征.*2750 分，来挑战我！$/)
+  assert.match(share.title, /^新星裂隙.*首领远征.*2750 分，来挑战我！$/)
   assert.equal(share.query, 'challenge=expedition&score=2750')
   app.showRanking('expedition')
   assert.equal(app.leaderboardPanel.showsFriendArea, true)
   app.leaderboardPanel.hide()
   app.world.state = 'title'
   app.update(0.12)
-  assert.equal(app.labelOf('title').string, '几何空战')
+  assert.equal(app.labelOf('title').string, '新星裂隙')
   assert.equal(app.labelOf('title').config.wordmark, true)
   const local = new GameApp(platform, new RecordingSink(), { localScoresOnly: true })
   local.showRanking('expedition')
@@ -464,7 +464,7 @@ test('muzzle and impact bursts stay local and damage feedback does not shake the
   app.startMode()
   const sounds = []
   app.synth.shoot = power => sounds.push(['shoot', power])
-  app.synth.tone = (...args) => sounds.push(args)
+  app.synth.cue = name => sounds.push([name])
   app.processWorldEvents([{kind:'shoot', x:40, y:50, color:'#ffff00', amount:1, text:'', weight:0, angle:Math.PI / 2}])
   assert.equal(app.effects.particleCount, 4)
   for (let i = 0; i < 4; i += 1) {
@@ -481,7 +481,7 @@ test('muzzle and impact bursts stay local and damage feedback does not shake the
   }
   assert.equal(app.shakeIntensity, 0)
   assert.deepEqual(sounds[0], ['shoot', 1])
-  assert.equal(sounds[1][3], 'triangle')
+  assert.deepEqual(sounds[1], ['hit'])
 })
 
 test('resizing a deformed lattice rebuilds node coordinates without stretching old rows', () => {
@@ -1008,7 +1008,7 @@ test('hull HUD shows repairs separately from banked refit fragments and the hull
   const w = app.world
   dropSalvageAtShip(w, 3)
   app.update(1 / 60)
-  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/16')
   w.player.invulnerable = 0
   w.takePlayerHit()
   const seed = w.seed
@@ -1017,7 +1017,7 @@ test('hull HUD shows repairs separately from banked refit fragments and the hull
   dropSalvageAtShip(w, 2)
   app.update(0.12)
   assert.equal(app.labelOf('hull').string, `血量 4/5 · 修复 2/${HULL_REPAIR_COST}`)
-  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8 · 待满血')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/16 · 待满血')
 
   const fills = []
   app.renderHullGauge({ setColor() {}, rectFill(...args) { fills.push(args) } })
@@ -1027,7 +1027,7 @@ test('hull HUD shows repairs separately from banked refit fragments and the hull
   dropSalvageAtShip(w, HULL_REPAIR_COST - 2)
   app.update(1 / 60)
   assert.equal(app.labelOf('hull').string, '血量 5/5')
-  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/16')
 })
 
 test('final defeat copy persists in the result title and expedition victory shows triumph copy', () => {
@@ -1338,7 +1338,7 @@ test('forge refits require a fresh touch, and its records survive restart indepe
   touch.move(xy(4, 120, -300))
   app.update(1 / 60)
   assert.equal(world.elapsed, chosenAt)
-  assert.equal(app.labelOf('salvage').string, '改装碎片 0/20')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 0/32')
   assert.equal(app.effects.shockwaves.length, 2)
   touch.end(4)
   touch.start(xy(5, -80, -400))
@@ -1382,22 +1382,27 @@ test('salvage module cards preview their evolution and accept touch and keyboard
   assert.equal(app.labelOf('modTitle').visible, false)
   key('1')
   const untilRefit = () => {
+    const run = w.expedition
+    run.cleared++
+    run.celebrationTimer = 1 / 60
     dropSalvageAtShip(w)
     w.update(1 / 60, { move: { x: 1, y: 0 }, aim: { x: 0, y: 0 }, engaged: true })
     app.update(1 / 60)
     assert.ok(w.expedition.choosing)
   }
   untilRefit()
-  assert.equal(app.labelOf('modTitle').string, '回声翼')
-  assert.match(app.labelOf('modNote').string, /下次可升级为分裂回声/)
+  assert.match(app.labelOf('modTitle').string, /回声翼$/)
+  assert.match(app.labelOf('altModTitle').string, /复苏翼$/)
+  assert.match(app.labelOf('modNote').string, /进阶可选分裂或追猎/)
   const cardY = app.labelOf('modDetail').y
   platform.touchHandlers.start({ id: 7, x: 180, y: 320 - cardY / app.unitsPerCssPixel })
   platform.touchHandlers.end(7)
   assert.ok(w.awaitingPilot)
   assert.equal(w.build.mod, 'echo')
   untilRefit()
-  assert.equal(app.labelOf('modTitle').string, '分裂回声')
-  assert.doesNotMatch(app.labelOf('modNote').string, /下次可升级为/)
+  assert.match(app.labelOf('modTitle').string, /分裂回声$/)
+  assert.match(app.labelOf('altModTitle').string, /追猎回声$/)
+  assert.doesNotMatch(app.labelOf('modNote').string, /进阶可选/)
   key('3')
   assert.equal(w.build.mod, 'split')
   assert.equal(w.build.refits, 3)
@@ -1590,4 +1595,212 @@ test('the privacy prompt exposes once per WeChat request and only resolves an ex
   tap(agree)
   assert.deepEqual(retry, ['exposureAuthorization', 'agree'])
   assert.equal(app.privacyPrompt.visible, false)
+})
+
+test('critical hull pulses locally at both danger levels, without raster churn, and resets after repairs', () => {
+  for (const mode of ['forge', 'expedition']) {
+    const { app } = makeApp()
+    app.startMode(mode)
+    const w = app.world
+    const label = app.labelOf('hull')
+    w.enemies.length = 0
+    w.player.invulnerable = 0
+    w.takePlayerHit(3)
+    app.update(0)
+    assert.equal(app.hullPulse, 1)
+    assert.match(label.string, /低血量 2\/5/)
+    const revision = label.rasterRevision
+    w.elapsed = 0.5
+    app.render()
+    assert.ok(app.hullPulse < 0.001)
+    assert.equal(label.rasterRevision, revision)
+    w.player.invulnerable = 0
+    w.takePlayerHit()
+    app.update(0)
+    assert.match(label.string, /危急 1\/5/)
+    w.elapsed = 0.625
+    app.render()
+    assert.equal(app.hullPulse, 1)
+    w.state = 'paused'
+    app.update(0)
+    assert.equal(app.hullPulse, 0)
+    w.state = 'playing'
+    w.spawnGeoms(0, 0, HULL_REPAIR_COST * 2)
+    app.update(0)
+    assert.equal(w.hull, 3)
+    assert.equal(app.hullPulse, 0)
+    assert.match(label.string, /^血量 3\/5/)
+    w.player.invulnerable = 0
+    w.takePlayerHit(3)
+    app.update(0)
+    assert.equal(app.hullPulse, 0)
+  }
+})
+
+test('the browser preview triggers both hull warnings and keeps the text clear of the pilot', () => {
+  const { app } = makeApp({ width: 375, height: 667 })
+  app.runHandsFreeDemo('warning')
+  app.start()
+  const title = app.labelOf('hullWarning')
+  const seen = new Set()
+  for (let frame = 0; frame < 360; frame++) {
+    app.update(1 / 60)
+    if (!title.visible) continue
+    seen.add(app.world.hull)
+    assert.ok(Math.abs(title.y - 17 - app.world.player.y) >= 100)
+    assert.ok(title.y + 21 < app.labelOf('hull').y)
+  }
+  assert.deepEqual([...seen], [2, 1])
+})
+
+test('low hull flashes once per hit, preserves combat messages and fades without new rasters', () => {
+  const { app } = makeApp()
+  app.startMode('forge')
+  const w = app.world
+  const title = app.labelOf('hullWarning')
+  const hint = app.labelOf('repairHint')
+  let flashes = 0
+  const rect = app.renderer.rectFill.bind(app.renderer)
+  app.renderer.rectFill = (x, y, width, height) => {
+    if (width === w.width && height === w.height) flashes++
+    rect(x, y, width, height)
+  }
+  const hit = damage => {
+    w.player.invulnerable = 0
+    w.takePlayerHit(damage)
+    app.update(0)
+  }
+  hit(2)
+  assert.equal(title.visible, false)
+  assert.equal(flashes, 0)
+  app.showMessage('首领接近', '#ffffff', 3)
+  hit(1)
+  assert.equal(flashes, 1)
+  assert.match(title.string, /血量过低.*2 点/)
+  assert.match(hint.string, /绿色碎片回血/)
+  assert.equal(app.labelOf('message').string, '首领接近')
+  assert.equal(w.state, 'playing')
+  const revision = title.rasterRevision
+  w.elapsed += 1.8
+  app.render()
+  assert.ok(title.visible && title.opacity > 0 && title.opacity < 1)
+  assert.equal(title.rasterRevision, revision)
+  assert.equal(flashes, 1)
+  w.elapsed += 0.3
+  app.render()
+  assert.equal(title.visible || hint.visible, false)
+  hit(1)
+  assert.match(title.string, /仅剩 1 点/)
+  assert.equal(title.opacity, 1)
+  assert.equal(flashes, 2)
+  w.state = 'paused'
+  app.render()
+  assert.equal(title.visible || hint.visible, false)
+  w.state = 'playing'
+  w.spawnGeoms(w.player.x, w.player.y, HULL_REPAIR_COST)
+  app.update(0)
+  assert.equal(w.hull, 2)
+  assert.equal(title.visible || hint.visible, false)
+  assert.equal(flashes, 2)
+  hit(1)
+  assert.equal(title.visible, true)
+  hit(1)
+  assert.equal(title.visible || hint.visible, false)
+  app.startMode('expedition')
+  app.update(0)
+  assert.equal(title.visible || hint.visible, false)
+})
+
+test('deferred salvage explains the wait, and fourth cards are selectable on short and narrow screens', () => {
+  for (const metrics of [{ width: 390, height: 500 }, { width: 320, height: 568 }]) {
+    const { app, platform } = makeApp(metrics)
+    app.start()
+    const w = app.world
+    w.reset(1, 'forge', true)
+    dropSalvageAtShip(w, 48)
+    app.update(1 / 60)
+    app.pickForgeUpgrade(0)
+    w.awaitingPilot = false
+    app.update(1 / 60)
+    assert.equal(w.expedition.choosing, false)
+    assert.match(app.labelOf('salvage').string, /32\/32 · 战后改装/)
+    const run = w.expedition
+    for (let stage = 1; stage <= 2; stage++) {
+      run.cleared = stage
+      run.celebrationTimer = 1 / 60
+      w.awaitingPilot = false
+      if (stage === 2) dropSalvageAtShip(w)
+      app.update(1 / 60)
+      assert.ok(run.choosing)
+      const heading = app.labelOf('refitTitle')
+      const prompt = app.labelOf('prompt')
+      const subY = prompt.y + (prompt.config.height - prompt.config.lineHeight) / 2
+      assert.ok(heading.y - subY >= 36)
+      const alt = app.labelOf('altModTitle')
+      assert.ok(alt.visible)
+      const y = metrics.height / 2 - alt.y / app.unitsPerCssPixel
+      assert.ok(y < metrics.height - 34)
+      if (stage === 1) {
+        platform.touchHandlers.start({ id: 8, x: metrics.width / 2, y })
+        platform.touchHandlers.end(8)
+        assert.equal(w.build.mod, 'guard')
+      } else {
+        platform.keyHandlers.down({ key: '4' })
+        platform.keyHandlers.up({ key: '4' })
+        assert.equal(w.build.mod, 'phase')
+      }
+      assert.ok(w.awaitingPilot)
+      assert.equal(w.build.salvage, 0)
+    }
+  }
+})
+
+test('shot audio follows the volley even when the weapon changes before events are consumed', () => {
+  const { app } = makeApp()
+  app.startMode('expedition')
+  const world = app.world
+  const shots = []
+  app.synth.shoot = (tier, kind) => shots.push(kind)
+  for (const weapon of [null, 'homing', 'overload', 'split', 'ricochet']) {
+    world.activeWeapon = weapon
+    world.fire(0)
+  }
+  world.activeWeapon = null
+  app.processWorldEvents(world.consumeEvents())
+  assert.deepEqual(shots, ['bullet', 'missile', 'overload', 'cluster', 'ricochet'])
+})
+
+test('a frame plays its biggest blast, highest pickup and most consequential boss transition once', () => {
+  const { app } = makeApp()
+  app.startMode('forge')
+  const heard = []
+  app.synth.cue = name => heard.push(name)
+  app.synth.explosion = count => heard.push('blast ' + count)
+  app.synth.geomPickup = streak => heard.push('geom ' + streak)
+  const event = (kind, amount = 1, weight = 0) => ({kind, amount, weight, x:0, y:0, color:'#ffffff', text:''})
+  app.processWorldEvents([event('geom', 3), event('kill', 100, 76), event('geom', 4), event('kill', 100, 28)])
+  assert.deepEqual(heard.sort(), ['blast 95', 'geom 4'])
+  heard.length = 0
+  app.processWorldEvents([event('kill', 500, 135), event('supernova')])
+  app.processWorldEvents([event('boss_part'), event('boss_phase', 1)])
+  app.processWorldEvents([event('boss_phase', 2), event('boss_defeat')])
+  assert.deepEqual(heard, ['supernova', 'exposed', 'victory'])
+})
+
+test('guard depletion, armor contact and hull damage have separate cues', () => {
+  const { app } = makeApp()
+  app.startMode('forge')
+  const { world } = app
+  world.consumeEvents()
+  world.build.mod = 'guard'
+  world.build.guardCharge = world.build.guardCapacity
+  world.build.plates = 1
+  for (let i = 0; i < 3; i++) {
+    world.player.invulnerable = 0
+    world.takePlayerHit()
+  }
+  const heard = []
+  app.synth.cue = name => heard.push(name)
+  app.processWorldEvents(world.consumeEvents())
+  assert.deepEqual(heard, ['shieldBreak', 'shield', 'damage'])
 })

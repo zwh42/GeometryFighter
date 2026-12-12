@@ -1,4 +1,4 @@
-# 几何空战 Boss 战可行性调研
+# 新星裂隙 Boss 战可行性调研
 
 2026-12-01 · 基于 2.0.5 当前工作区、已核实的开发者资料和现有模拟代码的受控测量
 
@@ -12,7 +12,7 @@
 
 调研聚焦 Boss 在哪里出现、考查什么操作、怎样让预告可读，以及如何影响刷分。资料以开发者访谈、官方发布页和补丁记录为主。下表的迁移建议来自本项目分析。
 
-| 案例 | 已核实的设计 | 对几何空战的启发 |
+| 案例 | 已核实的设计 | 对新星裂隙的启发 |
 | --- | --- | --- |
 | Geometry Wars 3: Dimensions | Lucid Games 在双摇杆基础上扩展了单人挑战、首领和新模式。发布资料同时列出 Adventure 与 Classic Arcade。 | 同类射击框架能承载首领。玩法入口与对局节奏可以独立试验，既有街机计分仍有自己的用途。[Lucid Games 发布说明](https://blog.playstation.com/?p=144301) · [PlayStation 模式介绍](https://blog.playstation.com/2014/11/23/the-drop-new-playstation-games-for-11252014/) |
 | Nova Drift | 官方补丁记录了波次首领、Boss 击破分段计时、独立竞速榜、每日 Boss Rush。开发者还调整过 Station Omega 的可攻击节点与视野。 | 最接近本项目的波次案例。先验证玩家能否接近弱点并取得射击角度。固定配装的挑战入口可以承载速通，常规对局仍然奖励刷分。[官方补丁记录](https://blog.novadrift.io/patch-notes/) · [开发者对弱点与视野的说明](https://blog.novadrift.io/nova-drift-2021-upcoming-content/) |
@@ -21,7 +21,7 @@
 | Just Shapes & Beats | Berzerk Studio 将躲避和音乐编排做成核心玩法。 | 「穿门爆破」可让玩家穿越几何危险区域，用门链反击，并在场地上直接显示安全路线。[Berzerk Studio 官方商店页](https://store.steampowered.com/app/531510/Just_Shapes__Beats/) |
 | Hades · Extreme Measures | Supergiant 在可选规则下加入终局 Boss 变体，并调整米诺陶的攻击预告和双首领联动。 | 先做可学的基础版。未来困难版可改队形或攻击顺序，让已学会的招式产生新走位。[Supergiant 官方补丁](https://www.supergiantgames.com/blog/hades-updates/) |
 
-Itay Keren 在 GDC 的设计演讲将 Boss 视为对已获得技能的集中检验。放在几何空战里，可以先让玩家在普通波次见过危险带或固定方向扫射，再在正式遭遇里组合这些规则。[GDC 演讲简介](https://www.gdcvault.com/play/1024921/Boss-Up-Boss-Battle-Design)
+Itay Keren 在 GDC 的设计演讲将 Boss 视为对已获得技能的集中检验。放在新星裂隙里，可以先让玩家在普通波次见过危险带或固定方向扫射，再在正式遭遇里组合这些规则。[GDC 演讲简介](https://www.gdcvault.com/play/1024921/Boss-Up-Boss-Battle-Design)
 
 制作成本有先例。Nova Drift 主创在正式版回顾里提到，包含多位替代首领的整套敌人及波次重做耗时很长，玩家反应有分歧，主创认为它提升了复玩价值。这是一次大规模系统改写的经验，适合用来约束本项目的首版投入。[Nova Drift 主创复盘](https://blog.novadrift.io/novadrift-released/)
 

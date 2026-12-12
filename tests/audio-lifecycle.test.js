@@ -381,3 +381,103 @@ class AudioNodeFake {
   connect() { this.connected = true }
   disconnect() { this.connected = false }
 }
+
+test('each sound-bank variant renders audible, repeatable, click-free PCM with headroom', () => {
+  const { SOUND_BANK } = require('../assets/scripts/sound-bank.ts')
+  for (const [name, sound] of Object.entries(SOUND_BANK)) {
+    for (let step = 0; step < sound.steps; step++) {
+      const pcm = sound.render(step)
+      const id = name + ':' + step
+      assert.equal(pcm[0], 0, id)
+      assert.equal(pcm.at(-1), 0, id)
+      assert.ok(pcm.length < EFFECT_SAMPLE_RATE, id)
+      assert.ok(pcm.every(s => Number.isFinite(s) && Math.abs(s) <= 0.75), id)
+      const rms = Math.sqrt(pcm.reduce((sum, s) => sum + s * s, 0) / pcm.length)
+      assert.ok(rms * sound.volume > 0.002, id)
+      assert.deepEqual(sound.render(step), pcm, id)
+    }
+  }
+})
+
+test('consecutive shots vary playback rate on a shared buffer and honor actual tail lengths', () => {
+  const context = new AudioContextFake()
+  const makeSource = context.createBufferSource.bind(context)
+  context.createBufferSource = () => Object.assign(makeSource(), { playbackRate: { value: 1 } })
+  const synth = new Synth(() => context, () => assert.fail('shots must not consume the music RNG'))
+  synth.unlock()
+  synth.shoot()
+  context.currentTime = 0.09
+  synth.shoot()
+  const [first, second] = context.sources
+  assert.equal(first.buffer, second.buffer)
+  assert.notEqual(first.playbackRate.value, second.playbackRate.value)
+  assert.equal(second.stops[0], context.currentTime + second.buffer.duration / second.playbackRate.value)
+  context.createBufferSource = () => Object.assign(makeSource(), { playbackRate: Object.freeze({ value: 1 }) })
+  context.currentTime = 0.18
+  synth.shoot()
+  assert.equal(context.sources[2].stops[0], 0.18 + first.buffer.duration)
+})
+
+test('rapid kills recede and leave independent voices for hull, shield and boss feedback', () => {
+  const context = new AudioContextFake()
+  const synth = new Synth(() => context)
+  synth.unlock()
+  for (let frame = 0; frame < 12; frame++) {
+    context.currentTime = frame * 0.042
+    synth.explosion(82)
+    synth.shoot(4)
+    synth.cue('hit')
+    synth.geomPickup(frame + 1)
+  }
+  assert.ok(context.gains[4].gain.value < context.gains[0].gain.value)
+  assert.ok(context.connectedVoices() <= 16)
+  const before = context.sources.length
+  for (const name of ['shieldBreak', 'damage', 'warning', 'victory', 'death']) synth.cue(name)
+  assert.equal(context.sources.length, before + 5)
+  assert.ok(context.connectedVoices() <= 20)
+  assert.ok(context.sources.slice(-5).every(s => s.connected))
+  synth.setPaused(true)
+  assert.equal(context.connectedNodes(), 0)
+})
+
+test('packaged music dips only around key cues, recovers smoothly and resets on pause', () => {
+  const saved = globalThis.wx
+  const music = new MusicContext()
+  globalThis.wx = { createInnerAudioContext: () => music }
+  try {
+    const context = new AudioContextFake()
+    const synth = new Synth(() => context)
+    synth.unlock()
+    const tick = time => {
+      context.currentTime = music.currentTime = time
+      synth.update(time, true)
+    }
+    tick(0)
+    synth.shoot()
+    synth.explosion(72)
+    tick(0.1)
+    assert.equal(music.volume, 0.24)
+    synth.cue('warning')
+    tick(0.12)
+    const attack = music.volume
+    tick(0.19)
+    const dipped = music.volume
+    assert.ok(0 < dipped && dipped < attack && attack < 0.24)
+    tick(0.42)
+    tick(0.5)
+    assert.ok(dipped < music.volume && music.volume < 0.24)
+    tick(0.9)
+    assert.equal(music.volume, 0.24)
+    assert.equal(music.playCount, 1)
+    synth.cue('death')
+    tick(1)
+    assert.ok(music.volume < 0.24)
+    synth.setPaused(true)
+    assert.equal(music.volume, 0)
+    synth.setPaused(false)
+    tick(1.1)
+    assert.equal(music.volume, 0.24)
+  } finally {
+    globalThis.wx = saved
+  }
+})

@@ -1,4 +1,4 @@
-# 几何空战：新背景音乐生成提示词
+# 新星裂隙：新背景音乐生成提示词
 
 以下是 8 组可直接粘贴使用的英文提示词，面向霓虹几何、竖屏街机射击。每组都是独立提示词，包含完整的无人声限制。本文只提供制作方案，尚未生成或替换任何音乐文件。
 
@@ -107,11 +107,11 @@ ffmpeg -n -i violet-orbit-master.wav -ar 44100 -ac 2 -c:a libmp3lame -b:a 128k -
 
 ## 接入当前工程
 
-以下是音乐制作完成后需要执行的步骤；本文没有修改曲库或代码。
+微信版使用同一份曲目清单控制随机播放和分包构建。
 
 1. **放入资源。** 将最终 MP3 放到项目根目录 [`music/`](../music/)，使用英文小写与连字符文件名。保留该目录中的 `game.js`，它是现有音乐分包入口。
-2. **加入运行时曲库。** 在 [`assets/scripts/synth.ts`](../assets/scripts/synth.ts) 的 `MUSIC_TRACKS` 中加入完整相对路径，例如 `'music/violet-orbit.mp3'`。当前首曲随机选取，曲目正常结束后换另一首，避免紧邻重复；不是按列表顺序播放。
-3. **加入打包清单。** 在 [`scripts/build-wechat.js`](../scripts/build-wechat.js) 的 `musicFiles` 中加入文件名，例如 `'violet-orbit.mp3'`。此清单当前是固定列表，只把文件放进目录不会自动带入微信构建。
+2. **加入运行时曲库。** 在 [`assets/scripts/synth.ts`](../assets/scripts/synth.ts) 的 `MUSIC_TRACKS` 中加入完整相对路径，例如 `'music/violet-orbit.mp3'`。每轮随机播放全部曲目，每首只播一次。本机保存已播记录，冷启动避开上次首曲和末曲。
+3. **更新回归测试。** 在 [`tests/runtime-regressions.test.js`](../tests/runtime-regressions.test.js) 中同步预期曲目。[`scripts/build-wechat.js`](../scripts/build-wechat.js) 从编译后的 `MUSIC_TRACKS` 复制资源。目录中未列入清单的候选曲目不会打入微信包。
 4. **重新分析节拍。** 确保本机有 `ffmpeg`，在项目根目录运行：
 
    ```sh

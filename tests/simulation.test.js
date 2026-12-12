@@ -459,6 +459,8 @@ test('downbeat landings spawn one extra enemy per opening batch', function () {
     world.reset(7)
     world.elapsed = 250
     world.enemies.length = 0
+    // Count the extra downbeat slot independently of random multi-enemy rocket formations.
+    world.pickEnemy = () => 'grunt'
     world.beat = { secondsPerBeat: 0.5, nextBeatIn: 0.1, nextBeatIndex }
 
     // When: a wave spawns onto that grid position.

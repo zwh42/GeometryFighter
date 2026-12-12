@@ -1469,7 +1469,8 @@ export class GlSurface {
         gl.drawArrays(gl.TRIANGLES, 0, 6)
       }
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-      gl.uniform4f(resources.textTint, 1, 1, 1, 1)
+      const alpha = label.opacity
+      gl.uniform4f(resources.textTint, alpha, alpha, alpha, alpha)
       gl.uniform4f(resources.textRect, label.x, label.y, label.config.width * 0.5, label.config.height * 0.5)
       gl.drawArrays(gl.TRIANGLES, 0, 6)
     }

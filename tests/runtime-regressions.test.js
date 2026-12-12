@@ -9,7 +9,7 @@ const PACKAGED_MUSIC_TRACKS = [
   'music/gravity-coin.mp3', 'music/gravity-coin-alt.mp3', 'music/violet-orbit.mp3',
   'music/phosphor-pulse.mp3', 'music/amber-vector.mp3', 'music/emerald-current.mp3',
   'music/magenta-reactor.mp3', 'music/cyan-phase-shift.mp3', 'music/pixel-surge.mp3',
-  'music/nebula-pursuit.mp3'
+  'music/nebula-pursuit.mp3', 'music/neon-vector-space.mp3', 'music/neon-vector-space-alt.mp3'
 ]
 
 test('presentation uses a portrait design resolution', function () {
@@ -421,8 +421,8 @@ test('packaged music survives an unavailable effects audio context', function ()
   assert.equal(music.playCount, 1)
 })
 
-test('all thirteen background tracks are reachable and avoid adjacent repeats', function () {
-  // Given: deterministic launch rolls spanning all thirteen packaged tracks.
+test('all fifteen background tracks are reachable and avoid adjacent repeats', function () {
+  // Given: deterministic launch rolls spanning all packaged tracks.
   const tracks = PACKAGED_MUSIC_TRACKS
   const values = tracks.map((track, index) => (index + 0.5) / tracks.length)
   const originalPlatform = globalThis.wx
@@ -454,6 +454,92 @@ test('all thirteen background tracks are reachable and avoid adjacent repeats', 
   for (const track of tracks) {
     const bytes = readFileSync(join(__dirname, '..', track))
     assert.equal(bytes.subarray(0, 3).toString('ascii'), 'ID3')
+  }
+})
+
+// Each call creates a fresh game instance. Only wx storage survives a cold start.
+function playMusicSession(storage, count, random = () => 0) {
+  const originalPlatform = globalThis.wx
+  const music = new FakeFullPlaybackMusicContext(30)
+  globalThis.wx = { ...storage, createInnerAudioContext: () => music }
+  try {
+    const { Synth } = require('../assets/scripts/synth.ts')
+    const synth = new Synth(() => null, random)
+    synth.unlock()
+    const tracks = [music.src]
+    synth.unlock()
+    synth.setPaused(true)
+    synth.setPaused(false)
+    assert.equal(music.src, tracks[0])
+    synth.update(0, true)
+    for (let i = 1; i < count; i += 1) {
+      synth.update(i * music.duration, true)
+      music.end()
+      tracks.push(music.src)
+    }
+    return tracks
+  } finally {
+    globalThis.wx = originalPlatform
+  }
+}
+
+function musicStorage() {
+  const saved = new Map()
+  return {
+    getStorageSync: key => saved.get(key) || '',
+    setStorageSync: (key, value) => saved.set(key, value)
+  }
+}
+
+test('cold starts and natural ends draw from the same unplayed tracks even with identical random rolls', function () {
+  const storage = musicStorage()
+  const count = PACKAGED_MUSIC_TRACKS.length
+  const openings = Array.from({ length: count }, () => playMusicSession(storage, 1)[0])
+  assert.deepEqual(new Set(openings), new Set(PACKAGED_MUSIC_TRACKS))
+
+  const longSession = playMusicSession(storage, 2 * count)
+  assert.notEqual(longSession[0], openings.at(-1))
+  assert.notEqual(longSession[count], longSession[count - 1])
+  for (const start of [0, count]) {
+    assert.deepEqual(new Set(longSession.slice(start, start + count)), new Set(PACKAGED_MUSIC_TRACKS))
+  }
+  const first = playMusicSession(storage, 4)
+  const rest = playMusicSession(storage, count - first.length)
+  assert.deepEqual(new Set([...first, ...rest]), new Set(PACKAGED_MUSIC_TRACKS))
+})
+
+test('a cold start at a shuffle boundary avoids both the previous opening and closing track', function () {
+  for (const roll of [0, 0.999]) {
+    const storage = musicStorage()
+    const tracks = playMusicSession(storage, PACKAGED_MUSIC_TRACKS.length)
+    const [opening] = playMusicSession(storage, 1, () => roll)
+    assert.notEqual(opening, tracks[0])
+    assert.notEqual(opening, tracks.at(-1))
+  }
+})
+
+test('a long session cannot leave its own opener as the only unplayed track for the next launch', function () {
+  const storage = musicStorage()
+  const count = PACKAGED_MUSIC_TRACKS.length
+  let first = true
+  const tracks = playMusicSession(storage, 2 * count - 1, () => {
+    if (!first) return 0.999
+    first = false
+    return 0
+  })
+  const [opening] = playMusicSession(storage, 1)
+  assert.notEqual(opening, tracks[0])
+  assert.deepEqual(new Set([...tracks.slice(count), opening]), new Set(PACKAGED_MUSIC_TRACKS))
+})
+
+test('damaged or inaccessible storage still allows a full shuffle without repeats', function () {
+  const unavailable = () => { throw new Error('storage unavailable') }
+  for (const storage of [
+    { getStorageSync: () => '{broken', setStorageSync: () => {} },
+    { getStorageSync: unavailable, setStorageSync: unavailable }
+  ]) {
+    const tracks = playMusicSession(storage, PACKAGED_MUSIC_TRACKS.length)
+    assert.deepEqual(new Set(tracks), new Set(PACKAGED_MUSIC_TRACKS))
   }
 })
 
@@ -609,9 +695,10 @@ test('beat maps stay consistent with the packaged soundtrack', function () {
   const { BEATMAPS } = require('../assets/scripts/beatmaps.ts')
   const shipped = PACKAGED_MUSIC_TRACKS.map(track => track.replace(/^music\//, ''))
 
-  // Then: at least one shipped track carries a map and every map is well formed.
+  // Then: both Neon Vector Space tracks have analyzed grids and every map is well formed.
   const mapped = Object.keys(BEATMAPS)
-  assert.ok(mapped.length >= 1, 'at least one track must carry a beat map')
+  assert.ok(BEATMAPS['neon-vector-space.mp3'])
+  assert.ok(BEATMAPS['neon-vector-space-alt.mp3'])
   for (const name of mapped) {
     assert.ok(shipped.includes(name), `${name} is not a shipped track`)
     const beatmap = BEATMAPS[name]

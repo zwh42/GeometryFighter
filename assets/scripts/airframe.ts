@@ -20,15 +20,17 @@ export const ECHO_DELAY = 0.32
 export const GUARD_COOLDOWN = 8
 export const SLIP_COOLDOWN = 3
 export const SLIP_BANK_TIME = 0.42
-const REFIT_COSTS: readonly number[] = [8, 20, 32]
+const REFIT_COSTS: readonly number[] = [16, 32, 64]
 
-export type FlightMod = 'echo' | 'split' | 'guard' | 'recoil'
 export const FLIGHT_MODS = {
-  echo: { name: '回声翼', color: BUILD_GOLD },
-  split: { name: '分裂回声', color: BUILD_GOLD },
-  guard: { name: '复苏翼', color: BUILD_TEAL },
-  recoil: { name: '反冲翼', color: BUILD_TEAL }
+  echo: { name: '回声翼', color: BUILD_GOLD, level: 1 },
+  split: { name: '分裂回声', color: BUILD_GOLD, level: 2 },
+  hunt: { name: '追猎回声', color: BUILD_GOLD, level: 2 },
+  guard: { name: '复苏翼', color: BUILD_TEAL, level: 1 },
+  recoil: { name: '反冲翼', color: BUILD_TEAL, level: 2 },
+  phase: { name: '相位翼', color: BUILD_TEAL, level: 2 }
 } as const
+export type FlightMod = keyof typeof FLIGHT_MODS
 const ECHO_MOVES = {
   lance: '稳住瞄准后，沿原方向追加一轮射击',
   shear: '横切齐射后，双翼追加一轮射击',
@@ -42,6 +44,7 @@ export class AirframeBuild {
   mod: FlightMod | null = null
   private openingMod: 'echo' | 'guard' = 'echo'
   private salvageBank = 0
+  refittedThisSector = false
   readonly echoes: { delay: number; heading: number; damage: number }[] = []
   echoVolleys = 0
   guardCharge = 0
@@ -83,13 +86,12 @@ export class AirframeBuild {
   }
 
   get refits(): number {
-    const modLevels = this.mod === 'split' || this.mod === 'recoil' ? 2 : Number(this.mod !== null)
-    return this.fire + this.armor + modLevels
+    return this.fire + this.armor + (this.mod ? FLIGHT_MODS[this.mod].level : 0)
   }
 
   get salvage(): number { return this.salvageBank }
   get refitCost(): number { return REFIT_COSTS[this.refits] ?? 0 }
-  get canRefit(): boolean { return this.refitCost > 0 && this.salvage >= this.refitCost }
+  get canRefit(): boolean { return !this.refittedThisSector && this.refitCost > 0 && this.salvage >= this.refitCost }
 
   collectSalvage(): void {
     if (this.refitCost > 0) this.salvageBank++
@@ -98,22 +100,25 @@ export class AirframeBuild {
   refit(index: number): boolean {
     const cost = this.refitCost
     if (!this.canRefit || !this.install(index)) return false
+    this.refittedThisSector = true
     this.salvageBank = this.refitCost > 0 ? this.salvageBank - cost : 0
     return true
   }
 
-  offeredMod(): FlightMod | null {
+  offeredMod(index = 2): FlightMod | null {
+    if (index !== 2 && index !== 3) return null
     if (!this.frame || this.refits >= REFIT_COSTS.length) return null
-    if (this.mod === 'echo') return 'split'
-    if (this.mod === 'guard') return 'recoil'
-    if (this.refits === 1) return this.openingMod
-    return this.openingMod === 'echo' ? 'guard' : 'echo'
+    if (this.mod === 'echo') return index === 2 ? 'split' : 'hunt'
+    if (this.mod === 'guard') return index === 2 ? 'recoil' : 'phase'
+    // Keep the seeded recommendation first, but always offer both paths.
+    const preferred = (this.refits === 1) === (index === 2)
+    return preferred ? this.openingMod : this.openingMod === 'echo' ? 'guard' : 'echo'
   }
 
   install(index: number): boolean {
     if (this.refits >= REFIT_COSTS.length) return false
-    if (index === 2) {
-      const mod = this.offeredMod()
+    if (index === 2 || index === 3) {
+      const mod = this.offeredMod(index)
       if (!mod) return false
       this.mod = mod
       if (mod === 'guard') this.guardCharge = this.guardCapacity
@@ -134,14 +139,16 @@ export class AirframeBuild {
   }
 
   card(index: number): readonly [string, string] {
-    if (index === 2) {
-      const mod = this.offeredMod()
+    if (index === 2 || index === 3) {
+      const mod = this.offeredMod(index)
       if (!mod || !this.frame) return ['', '']
       const details = {
         echo: ECHO_MOVES[this.frame],
-        split: '并排发射两道贯穿回声',
-        guard: '抵挡 1 次伤害，满盾时吸晶范围扩大',
-        recoil: '护盾破裂时触发机架反击'
+        split: '并排发射两道回声，各贯穿两敌',
+        hunt: '追射时重新锁定，单发回声伤害翻倍',
+        guard: '挡伤 1 次，满盾时吸晶范围扩大',
+        recoil: '护盾破裂时触发机架反击',
+        phase: '擦弹反击立即充满护盾，无视冷却'
       }
       return [FLIGHT_MODS[mod].name, details[mod]]
     }
@@ -165,6 +172,18 @@ export class AirframeBuild {
       (level === 3 ? ' · 偏转来弹' : counter)]
   }
 
+  modNote(index: number, canEvolve: boolean): string {
+    const mod = this.offeredMod(index)
+    if (!mod) return ''
+    if (mod === 'hunt') return '延迟 0.32 秒 · 擦弹反击冷却减半'
+    if (mod === 'split') return '延迟 0.32 秒 · 保持原射击方向'
+    if (mod === 'recoil') return '冷却 8 秒后只需拾取 3 枚碎片'
+    if (mod === 'phase') return '也可等 8 秒后拾取 6 枚碎片'
+    const note = mod === 'echo' ? '延迟 0.32 秒' : '冷却 8 秒后拾 6 枚'
+    if (!canEvolve || this.refits !== 1) return note
+    return note + (mod === 'echo' ? ' · 进阶可选分裂或追猎' : ' · 进阶可选反冲或相位')
+  }
+
   clearFlight(): void {
     this.charge = this.fold = this.side = this.auxClock = this.muzzleFlash = 0
     this.aimReference = NaN
@@ -176,7 +195,7 @@ export class AirframeBuild {
   }
 
   get guardCapacity(): number {
-    if (this.mod === 'guard') return 6
+    if (this.mod === 'guard' || this.mod === 'phase') return 6
     return this.mod === 'recoil' ? 3 : 0
   }
 
@@ -199,15 +218,25 @@ export class AirframeBuild {
     return true
   }
 
+  get slipInterval(): number { return this.mod === 'hunt' ? SLIP_COOLDOWN / 2 : SLIP_COOLDOWN }
+
+  rechargeOnSlip(): boolean {
+    if (this.mod !== 'phase' || this.guardReady) return false
+    this.guardCooldown = 0
+    this.guardCharge = this.guardCapacity
+    return true
+  }
+
   modStatus(): string {
     if (!this.mod) return ''
-    if (!this.guardCapacity) return this.mod === 'split' ? '分裂回声' : '回声追射'
+    if (!this.guardCapacity) return this.mod === 'echo' ? '回声追射' : FLIGHT_MODS[this.mod].name
     if (this.guardCooldown > 0) return '护盾冷却 ' + Math.ceil(this.guardCooldown) + ' 秒'
     return this.guardCharge === this.guardCapacity ? '护盾就绪' : '护盾充能 ' + this.guardCharge + '/' + this.guardCapacity
   }
 
   nextSector(): void {
     this.clearFlight()
+    this.refittedThisSector = false
     this.counterUsed = this.deflected = this.repaired = false
     this.resetRepairProgress()
   }

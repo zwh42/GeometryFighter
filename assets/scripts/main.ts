@@ -39,11 +39,12 @@ function armWebPreview(platform: WebPlatform, win: WebWindow, doc: WebDocument):
   platform.attachRanking(createPreviewRanking(doc, win.localStorage))
 }
 
-// Browser-preview-only art QA hook: `?demo=play|boss|missile|showcase` starts a hands-free
+// Browser-preview-only art QA hook: `?demo=play|boss|fission|swarm|warning|missile|showcase` starts a hands-free
 // run so combat frames and silhouettes can be screenshotted without touch input. Inert in WeChat.
 function armWebPreviewDemo(app: GameApp): void {
   const mode = previewFlags().get('demo')
-  if (mode !== 'play' && mode !== 'boss' && mode !== 'missile' && mode !== 'showcase') return
+  if (mode === 'fission' || mode === 'swarm') return app.runHandsFreeDemo('boss', mode)
+  if (mode !== 'play' && mode !== 'boss' && mode !== 'warning' && mode !== 'missile' && mode !== 'showcase') return
   app.runHandsFreeDemo(mode)
 }
 

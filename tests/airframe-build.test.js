@@ -37,6 +37,8 @@ test('the tutorial is fixed and later seeded draws can pair every frame with eit
 test('kills, score and elapsed time cannot buy a refit until their salvage is collected', () => {
   const w = start()
   w.score = 9999999
+  // Keep the opening drop beyond magnet range regardless of the shuffled route.
+  w.enemies[0].y = 310 * w.unitsPerPixel
   for (let frame = 0; frame < 780; frame++) w.update(1 / 60, idle)
   assert.deepEqual([w.player.x, w.player.y], [0, 0])
   assert.ok(w.kills > 0)
@@ -47,7 +49,7 @@ test('kills, score and elapsed time cannot buy a refit until their salvage is co
   assert.equal(w.expedition.choosing, false)
   assert.equal(w.chooseUpgrade(0), false)
 
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 17; i++) {
     const enemy = w.spawnEnemy('grunt', w.player.x, w.player.y)
     w.killEnemy(enemy)
   }
@@ -55,13 +57,13 @@ test('kills, score and elapsed time cannot buy a refit until their salvage is co
   assert.equal(w.weaponPickups.length, 0)
   assert.equal(w.supplies.length, 0)
   w.update(1 / 60, idle)
-  assert.equal(w.build.salvage, 9)
+  assert.equal(w.build.salvage, 17)
   assert.ok(w.expedition.choosing)
   assert.equal(w.chooseUpgrade(2), false)
-  assert.equal(w.build.salvage, 9)
+  assert.equal(w.build.salvage, 17)
   assert.ok(w.chooseUpgrade(0))
   assert.equal(w.build.salvage, 1)
-  assert.equal(w.build.refitCost, 20)
+  assert.equal(w.build.refitCost, 32)
   assert.equal(w.consumeEvents().filter(event => event.kind === 'build_refit').length, 1)
 })
 
@@ -84,6 +86,10 @@ test('playing a full forge run freezes each of its three refits and waits for fr
         const boss = w.expedition.boss
         const bossTimer = boss?.timer
         assert.ok(salvage >= cost)
+        assert.equal(boss, null)
+        assert.equal(w.expedition.warningTriggered, false)
+        assert.equal(w.expedition.celebrationTimer, 0)
+        assert.equal(w.expedition.cleared, stops.length)
         stops.push(cost)
         assert.ok(w.chooseUpgrade(stops.length === 2 ? 1 : 0))
         assert.equal(w.chooseUpgrade(0), false)
@@ -98,7 +104,7 @@ test('playing a full forge run freezes each of its three refits and waits for fr
       w.update(1 / fps, { ...idle, engaged: true, move: { x: Math.cos(t), y: Math.sin(t) } })
       w.consumeEvents()
     }
-    assert.deepEqual(stops, [8, 20, 32])
+    assert.deepEqual(stops, [16, 32, 64])
     assert.equal(w.expedition.cleared, 3)
     assert.equal(w.state, 'gameover')
     assert.deepEqual([w.build.frame, w.build.fire, w.build.armor], ['lance', 2, 1])
@@ -111,6 +117,7 @@ test('playing a full forge run freezes each of its three refits and waits for fr
 test('a boss clear advances the sector and preserves carried salvage when it cannot fund a refit', () => {
   const w = start()
   const run = w.expedition
+  w.enemies.length = 0
   w.spawnGeoms(0, 0, 3)
   w.update(1 / 60, idle)
   assert.equal(w.build.salvage, 3)
@@ -199,16 +206,18 @@ test('boss wrecks scatter 24, 36 and 48 fragments that fund refits only on colle
     boss.health = 0
     const repair = stage === 1 ? 2 : 0
     w.hull -= repair
+    const bank = 8
+    for (let i = 0; i < bank; i++) w.build.collectSalvage()
 
     w.update(1 / 60, idle)
     assert.equal(w.geoms.length, fragments)
     assert.ok(w.geoms.every(geom => Math.hypot(geom.x - boss.x, geom.y - boss.y) <= 4))
-    assert.equal(w.build.salvage, 0)
+    assert.equal(w.build.salvage, bank)
 
     w.player.x = boss.x
     w.update(1 / 60, idle)
     assert.equal(w.hull, START_HULL)
-    const salvage = fragments - repair * HULL_REPAIR_COST
+    const salvage = bank + fragments - repair * HULL_REPAIR_COST
     assert.equal(w.build.salvage, salvage)
     assert.equal(w.multiplier, 1 + fragments)
     assert.equal(run.choosing, false, 'the celebration finishes before opening a refit')
@@ -216,7 +225,7 @@ test('boss wrecks scatter 24, 36 and 48 fragments that fund refits only on colle
     assert.equal(run.choosing, stage < 2)
     if (stage < 2) {
       assert.ok(w.chooseUpgrade(1))
-      assert.equal(w.build.salvage, salvage - 20)
+      assert.equal(w.build.salvage, salvage - 32)
     } else {
       assert.equal(w.state, 'gameover')
     }
@@ -662,4 +671,140 @@ test('wayfarer keeps its pod when a queued counter hits a full bullet pool and b
   assert.equal(w.build.pod, null)
   assert.equal(w.build.slipBankTime, 0)
   assert.equal(w.build.muzzleFlash, 0)
+})
+
+test('a funded refit waits through warning, boss phases and fireworks, then spends only one sector slot', () => {
+  const w = start()
+  const run = w.expedition
+  w.enemies.length = 0
+  run.approach = 3
+  w.spawnGeoms(0, 0, 16)
+  w.update(1 / 60, idle)
+  assert.ok(run.warningTriggered)
+  assert.equal(w.build.salvage, 16)
+  assert.equal(run.choosing, false)
+  run.approach = 0
+  w.update(1 / 60, idle)
+  const boss = run.boss
+  for (const phase of ['arrival', 'warning', 'strike', 'open']) {
+    boss.phase = phase
+    boss.timer = 1
+    w.spawnGeoms(0, 0, 8)
+    w.update(1 / 60, idle)
+    assert.equal(run.choosing, false)
+    assert.equal(w.chooseUpgrade(0), false)
+  }
+  boss.health = 0
+  w.update(1 / 60, idle)
+  assert.ok(run.celebrationTimer > 0)
+  assert.equal(w.build.salvage, 48)
+  while (run.celebrationTimer > 0) {
+    assert.equal(run.choosing, false)
+    w.update(1 / 60, idle)
+  }
+  assert.ok(run.choosing)
+  const carried = w.build.salvage - 16
+  assert.ok(carried >= 32)
+  assert.ok(w.chooseUpgrade(0))
+  assert.equal(w.build.salvage, carried)
+  w.update(1 / 60, { ...idle, engaged: true })
+  assert.equal(run.choosing, false)
+  assert.equal(w.build.refit(1), false)
+  assert.equal(w.build.salvage, carried)
+})
+
+test('a damaged pilot with enough salvage must finish repairs before the next wave can offer a refit', () => {
+  const w = start()
+  const run = w.expedition
+  w.enemies.length = 0
+  w.spawnGeoms(0, 0, 16)
+  w.update(1 / 60, idle)
+  assert.ok(w.chooseUpgrade(0))
+  w.awaitingPilot = false
+  w.spawnGeoms(0, 0, 32)
+  w.update(1 / 60, idle)
+  assert.equal(run.choosing, false)
+  run.cleared = 1
+  run.celebrationTimer = 1 / 60
+  w.hull--
+  w.spawnGeoms(0, 0, HULL_REPAIR_COST - 1)
+  w.update(1 / 60, idle)
+  assert.equal(w.wave, 2)
+  assert.equal(run.choosing, false)
+  assert.equal(w.build.salvage, 32)
+  w.spawnGeoms(0, 0, 1)
+  w.update(1 / 60, idle)
+  assert.equal(w.hull, START_HULL)
+  assert.ok(run.choosing)
+  assert.ok(w.chooseUpgrade(3))
+  assert.equal(w.build.mod, 'guard')
+  assert.equal(w.build.salvage, 0)
+})
+
+test('every frame can choose either wing and either compatible evolution within three refits', () => {
+  const frames = new Set()
+  for (let seed = 1; seed <= 128; seed++) {
+    for (const base of [2, 3]) {
+      const b = new AirframeBuild(seed, false)
+      assert.equal(b.install(3), false)
+      assert.ok(b.install(seed % 2))
+      frames.add(b.frame)
+      assert.deepEqual([b.offeredMod(2), b.offeredMod(3)].sort(), ['echo', 'guard'])
+      const name = b.card(base)[0]
+      assert.ok(b.install(base))
+      const echo = name === '回声翼'
+      assert.equal(b.mod, echo ? 'echo' : 'guard')
+      assert.deepEqual([b.offeredMod(2), b.offeredMod(3)], echo ? ['split', 'hunt'] : ['recoil', 'phase'])
+      assert.ok(b.install(3))
+      assert.equal(b.refits, 3)
+      assert.equal(b.offeredMod(3), null)
+      assert.equal(b.install(3), false)
+    }
+  }
+  assert.equal(frames.size, 3)
+})
+
+test('hunt re-aims a single double-strength echo from its wing and halves the skim interval', () => {
+  const w = start()
+  const b = w.build
+  for (const pick of [0, 2, 3]) assert.ok(b.install(pick))
+  w.aimTarget = { x: 220, y: 0 }
+  b.counter = true
+  w.updateAirframe(0, 0)
+  const damage = b.echoes[0].damage
+  w.bullets.length = 0
+  w.aimTarget = { x: 0, y: 240 }
+  w.updateAirframe(ECHO_DELAY, Math.PI / 2)
+  const shots = w.bullets.filter(shot => shot.kind === 'echo')
+  assert.equal(shots.length, 1)
+  assert.equal(shots[0].damage, 2 * damage)
+  assert.equal(shots[0].pierces, false)
+  assert.equal(shots[0].angle, Math.atan2(240 - shots[0].y, -shots[0].x))
+
+  const pass = setUpBossPass({ picks: [0, 2, 3] })
+  pass.addRound(6, 0.008)
+  pass.w.update(1 / 60, pass.controls)
+  assert.equal(pass.w.build.slipCooldown, 1.5)
+})
+
+test('phase guard recharges on a clean slip even during cooldown, but never from a hit', () => {
+  const { w, addRound, controls } = setUpBossPass({ picks: [0, 3, 3] })
+  const b = w.build
+  assert.equal(b.mod, 'phase')
+  assert.ok(b.guardReady)
+  addRound(-8, 0.008)
+  w.update(1 / 60, controls)
+  assert.equal(b.guardReady, false)
+  assert.equal(b.guardCooldown, GUARD_COOLDOWN)
+  assert.equal(b.counter, false)
+  w.player.invulnerable = 0
+  addRound(6, 0.008)
+  w.update(1 / 60, controls)
+  assert.ok(b.guardReady)
+  assert.equal(b.guardCooldown, 0)
+  assert.ok(b.counter)
+  assert.equal(w.consumeEvents().filter(e => e.text === '擦弹复盾').length, 1)
+  w.takePlayerHit()
+  assert.equal(w.hull, START_HULL)
+  assert.equal(b.guardReady, false)
 })

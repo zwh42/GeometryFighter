@@ -1,9 +1,13 @@
 import { BEATMAPS } from './beatmaps.ts'
-import { EFFECT_SAMPLE_RATE, explosionSamples, shotSamples, toneSamples } from './combat-audio.ts'
+import { EFFECT_SAMPLE_RATE, toneSamples } from './combat-audio.ts'
+import type { ShotKind } from './simulation.ts'
+import { SOUND_BANK } from './sound-bank.ts'
+import type { Cue } from './sound-bank.ts'
 
 const MUSIC_NOTES = [110, 110, 164.81, 130.81, 110, 220, 146.83, 164.81] as const
 const MUSIC_STEP_SECONDS = 0.36
-const MUSIC_TRACKS = [
+// The WeChat builder copies these same paths into the music subpackage.
+export const MUSIC_TRACKS: readonly string[] = [
   'music/bgm.mp3',
   'music/grid-pressure.mp3',
   'music/grid-runner-pulse.mp3',
@@ -16,9 +20,16 @@ const MUSIC_TRACKS = [
   'music/magenta-reactor.mp3',
   'music/cyan-phase-shift.mp3',
   'music/pixel-surge.mp3',
-  'music/nebula-pursuit.mp3'
-] as const
+  'music/nebula-pursuit.mp3',
+  'music/neon-vector-space.mp3',
+  'music/neon-vector-space-alt.mp3'
+]
+const MUSIC_HISTORY_KEY = 'geometry-fighter-music-v1'
 const MUSIC_VOLUME = 0.24
+const MUSIC_DIP = 0.085
+const FOCUS_CUES = new Set<string>([
+  'shieldBreak', 'damage', 'death', 'refit', 'counter', 'warning', 'exposed', 'phase', 'victory', 'supernova'
+])
 // Fallback rotation for environments that expose neither onEnded nor duration;
 // every observable InnerAudioContext rotates at the natural track end instead.
 const MUSIC_FALLBACK_ROTATION_SECONDS = 60
@@ -30,6 +41,9 @@ const BEAT_SNAP_SECONDS = 0.12
 // Keeps beat indices positive so a simple % 4 still identifies downbeats.
 const BEAT_INDEX_BASE = 4096
 const MAX_CACHED_BUFFERS = 48
+// Slight variations on repeated transients without duplicating PCM or advancing the music RNG.
+const STRIKE_GROUPS = new Set(['shot', 'explosion', 'hit', 'block', 'lightning'])
+const STRIKE_RATES = [1, 0.975, 1.017, 0.992, 1.032, 0.982, 1.009]
 const MAX_VOICES = 20
 const EFFECT_VOICES = 16
 const IMPORTANT_VOLUME = 0.05
@@ -38,6 +52,24 @@ const IMPORTANT_COOLDOWN_SECONDS = 0.025
 
 export type AudioContextFactory = () => AudioContext | null
 export type RandomSource = () => number
+
+interface MusicHistory {
+  readonly opening: string
+  readonly played: readonly string[]
+}
+
+function loadMusicHistory(): MusicHistory {
+  try {
+    const raw = globalThis.wx?.getStorageSync?.(MUSIC_HISTORY_KEY)
+    const saved = raw && JSON.parse(raw)
+    if (typeof saved?.opening === 'string' && Array.isArray(saved.played)) {
+      // Paths survive catalog reordering. New tracks are immediately eligible.
+      const played = saved.played.filter((path: string) => MUSIC_TRACKS.includes(path))
+      return { opening: saved.opening, played: [...new Set<string>(played)] }
+    }
+  } catch { /* Storage may be unavailable or contain invalid JSON. */ }
+  return { opening: '', played: [] }
+}
 
 export interface BeatState {
   readonly secondsPerBeat: number
@@ -63,6 +95,20 @@ interface Voice {
   readonly gain: GainNode
   readonly end: number
   readonly volume: number
+  readonly group: string
+  readonly important: boolean
+}
+
+// Pitch variation is optional on mini-game adapters with read-only playback rates.
+function varyPlayback(source: AudioBufferSourceNode, strike: number): number {
+  try {
+    const rate = source.playbackRate
+    if (rate && typeof rate.value === 'number') {
+      rate.value = STRIKE_RATES[strike]
+      if (Number.isFinite(rate.value) && rate.value > 0) return rate.value
+    }
+  } catch { /* Play at the native rate. */ }
+  return 1
 }
 
 function createAudioContext(): AudioContext | null {
@@ -79,10 +125,12 @@ export class Synth {
   private readonly random: RandomSource
   private musicPackageReady: boolean
   private musicUnlocked = false
-  private musicTrackIndex = -1
+  private musicHistory: MusicHistory | null = null
   private nextMusicTrackAt: number | null = null
   private trackEndObservable = false
   private musicPosition = 0
+  private musicDip = 0
+  private dipUntil = 0
   private lastRotateGuardAt = -Infinity
   private lastSynthTime: number | null = null
   private timeline = 0
@@ -90,7 +138,7 @@ export class Synth {
   private contextTransitionPending = false
   private readonly voices: Voice[] = []
   private readonly buffers = new Map<string, AudioBuffer>()
-  private readonly lastTones = new Map<string, { time: number; volume: number }>()
+  private readonly lastTones = new Map<string, { time: number; volume: number; strike: number }>()
   private beat: BeatState | null = null
   private nextBeat = 0
   private beatStep = 0
@@ -109,10 +157,30 @@ export class Synth {
     })
   }
 
-  private nextTrackIndex(): number {
-    if (this.musicTrackIndex < 0) return Math.min(MUSIC_TRACKS.length - 1, Math.floor(this.random() * MUSIC_TRACKS.length))
-    const candidate = Math.min(MUSIC_TRACKS.length - 2, Math.floor(this.random() * (MUSIC_TRACKS.length - 1)))
-    return candidate >= this.musicTrackIndex ? candidate + 1 : candidate
+  private playNextTrack(music: InnerAudioContext): void {
+    const starting = this.musicHistory === null
+    const { played, opening } = this.musicHistory ?? loadMusicHistory()
+    let choices = MUSIC_TRACKS.filter(track => !played.includes(track))
+    const newRound = choices.length === 0
+    if (newRound) {
+      // Change the order at the round boundary and never replay the last song.
+      choices = MUSIC_TRACKS.filter(track => track !== played[0] && track !== played[played.length - 1])
+    }
+    if (starting && choices.length > 1) {
+      choices = choices.filter(track => track !== opening)
+    } else if (!starting && choices.length === 2) {
+      // A long session can span rounds. Don't leave its opener as the only
+      // possible first song if the player closes the game after this track.
+      if (choices.includes(opening)) choices = [opening]
+    }
+    const track = choices[Math.min(choices.length - 1, Math.floor(this.random() * choices.length))]
+    music.src = track
+    this.musicPosition = 0
+    music.play?.()
+    this.musicHistory = { opening: starting ? track : opening, played: newRound ? [track] : [...played, track] }
+    try {
+      globalThis.wx?.setStorageSync?.(MUSIC_HISTORY_KEY, JSON.stringify(this.musicHistory))
+    } catch { /* Keep shuffling in memory if the cache is full. */ }
   }
 
   private rotateMusic(): void {
@@ -121,10 +189,7 @@ export class Synth {
     const now = this.timeline
     if (now - this.lastRotateGuardAt < MUSIC_REROTATE_GUARD_SECONDS) return
     this.lastRotateGuardAt = now
-    this.musicTrackIndex = this.nextTrackIndex()
-    music.src = MUSIC_TRACKS[this.musicTrackIndex]
-    this.musicPosition = 0
-    music.play()
+    this.playNextTrack(music)
   }
 
   private startMusic(): void {
@@ -139,12 +204,9 @@ export class Synth {
       music.volume = MUSIC_VOLUME
       this.trackEndObservable = typeof music.onEnded === 'function' || typeof music.duration === 'number'
       if (typeof music.onEnded === 'function') music.onEnded(() => this.rotateMusic())
-      this.musicTrackIndex = this.nextTrackIndex()
-      music.src = MUSIC_TRACKS[this.musicTrackIndex]
       this.music = music
-      this.musicPosition = 0
       this.nextMusicTrackAt = null
-      music.play()
+      this.playNextTrack(music)
     } catch (error) {
       this.music = null
       if (!(error instanceof Error)) throw error
@@ -158,6 +220,7 @@ export class Synth {
     if (!this.context || this.context.state === 'closed') {
       while (this.voices.length > 0) this.releaseVoice(this.voices[0], false)
       this.buffers.clear()
+      this.lastTones.clear()
       try {
         this.context = this.contextFactory()
       } catch {
@@ -175,6 +238,7 @@ export class Synth {
     this.lastSynthTime = null
     if (paused) {
       this.beat = null
+      this.musicDip = this.dipUntil = 0
       if (this.music) {
         this.music.pause?.()
         this.music.volume = 0
@@ -221,6 +285,15 @@ export class Synth {
     this.timeline += step
     time = this.timeline
     if (this.music) {
+      // Ease the backing track down for short, consequential cues, then let
+      // it recover over 320 ms. Ordinary shots and kills never pump the mix.
+      const dip = time < this.dipUntil
+        ? Math.min(MUSIC_DIP, this.musicDip + step * MUSIC_DIP / 0.045)
+        : Math.max(0, this.musicDip - step * MUSIC_DIP / 0.32)
+      if (dip !== this.musicDip) {
+        this.musicDip = dip
+        this.music.volume = MUSIC_VOLUME - dip
+      }
       this.musicPosition += step
       const observed = this.music.currentTime
       if (
@@ -277,7 +350,8 @@ export class Synth {
   }
 
   private beatFromMusic(): BeatState | null {
-    const track = MUSIC_TRACKS[this.musicTrackIndex]
+    const played = this.musicHistory?.played
+    const track = played?.[played.length - 1]
     if (!track) return null
     const beatmap = BEATMAPS[track.replace(/^music\//, '')]
     if (!beatmap) return null
@@ -291,21 +365,17 @@ export class Synth {
     }
   }
 
-  shoot(power = 1): void {
-    const variant = Math.max(0, Math.min(3, Math.floor(power)))
-    this.playEffect(`shot:${variant}`, () => shotSamples(variant), 0.055, false, 'shot', 0.04)
+  shoot(power = 1, kind: ShotKind = 'bullet'): void {
+    this.cue(kind, power - 1, 'shot')
   }
 
   explosion(count = 1): void {
-    const size = count >= 65 ? 2 : count >= 36 ? 1 : 0
-    this.playEffect(`explosion:${size}`, () => explosionSamples(size), 0.085 + size * 0.01, false, 'explosion', 0.032)
+    const name = count >= 65 ? 'largeBlast' : count >= 36 ? 'mediumBlast' : 'smallBlast'
+    this.cue(name, 0, 'explosion')
   }
 
-  // Geometry Wars 2 signature ascending pentatonic chime on rapid geom streaks.
   geomPickup(streak = 1): void {
-    const scale = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.5, 1567.98, 1760, 2093]
-    const note = scale[Math.min(scale.length - 1, Math.max(0, Math.floor(streak) - 1))]
-    this.tone(note, 0.075, 0.036, 'sine', 1.12)
+    this.cue('geom', streak - 1)
   }
 
   gateBlast(kills = 1): void {
@@ -315,9 +385,14 @@ export class Synth {
   }
 
   supernova(): void {
-    this.explosion(120)
-    this.tone(110, 0.55, 0.12, 'sawtooth', 0.3)
-    this.tone(740, 0.34, 0.07, 'sine', 1.8)
+    this.cue('supernova')
+  }
+
+  cue(name: Cue, step = 0, group: Cue | 'shot' | 'explosion' = name): void {
+    const sound = SOUND_BANK[name]
+    const variant = Math.max(0, Math.min(sound.steps - 1, Math.floor(step)))
+    const important = group !== 'shot' && group !== 'explosion' && sound.volume >= IMPORTANT_VOLUME
+    this.playEffect(`${name}:${variant}`, () => sound.render(variant), sound.volume, important, group, sound.cooldown)
   }
 
   tone(frequency: number, duration: number, volume: number, type: OscillatorType, slide = 1): void {
@@ -330,18 +405,24 @@ export class Synth {
   private playEffect(key: string, render: () => Float32Array, volume: number, important: boolean, group: string, cooldown: number): void {
     const context = this.context
     if (this.paused || !this.musicUnlocked || !context || (context.state && context.state !== 'running')) return
-    const start = context.currentTime
-    const eventTime = Math.max(start, this.timeline)
+    const now = context.currentTime
+    const eventTime = Math.max(now, this.timeline)
     const previous = this.lastTones.get(group)
     if (previous && eventTime - previous.time < cooldown && volume <= previous.volume) return
+    let overlapping = 0
     for (let index = this.voices.length - 1; index >= 0; index -= 1) {
-      if (this.voices[index].end <= start) this.releaseVoice(this.voices[index], false)
+      const voice = this.voices[index]
+      if (voice.end <= now) this.releaseVoice(voice, false)
+      else if (voice.group === group) overlapping++
     }
     if (!important && this.voices.length >= EFFECT_VOICES) return
     if (this.voices.length >= MAX_VOICES) {
       let quietest = this.voices[0]
-      for (const voice of this.voices) if (voice.volume < quietest.volume) quietest = voice
-      if (quietest.volume >= volume) return
+      for (const voice of this.voices) {
+        if (voice.important && !quietest.important) continue
+        if (!voice.important && quietest.important || voice.volume < quietest.volume) quietest = voice
+      }
+      if (quietest.important && quietest.volume >= volume) return
       this.releaseVoice(quietest, true)
     }
     let source: AudioBufferSourceNode | null = null
@@ -361,17 +442,26 @@ export class Synth {
       }
       source = context.createBufferSource()
       gain = context.createGain()
-      voice = { source, gain, end: start + buffer.duration, volume }
+      source.buffer = buffer
+      const strike = previous ? (previous.strike + 1) % STRIKE_RATES.length : 0
+      const rate = STRIKE_GROUPS.has(group) ? varyPlayback(source, strike) : 1
+      // Keep successive explosions from drowning out the next player cue.
+      const level = group === 'explosion' ? volume / Math.sqrt(1 + 0.45 * overlapping) : volume
+      const start = context.currentTime
+      const end = start + buffer.duration / rate
+      voice = { source, gain, end, volume: level, group, important }
       this.voices.push(voice)
       const activeVoice = voice
       source.onended = () => this.releaseVoice(activeVoice, false)
-      source.buffer = buffer
-      gain.gain.value = volume
+      gain.gain.value = level
       source.connect(gain)
       gain.connect(context.destination)
       source.start(start)
-      source.stop(start + buffer.duration)
-      this.lastTones.set(group, { time: eventTime, volume })
+      source.stop(end)
+      if (this.music && FOCUS_CUES.has(group)) {
+        this.dipUntil = Math.max(this.dipUntil, this.timeline + Math.min(0.45, buffer.duration * 0.65))
+      }
+      this.lastTones.set(group, { time: eventTime, volume, strike })
     } catch {
       if (voice) this.releaseVoice(voice, true)
       else {

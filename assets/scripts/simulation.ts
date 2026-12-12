@@ -1,4 +1,4 @@
-import { AirframeBuild, BUILD_GOLD, BUILD_TEAL, ECHO_DELAY, ECHO_PORT, FLIGHT_MODS, GUN_SIDE, LANCE_TIP, RELAY_PORT, SLIP_BANK_TIME, SLIP_COOLDOWN, WING_PORT, gunForward } from './airframe.ts'
+import { AirframeBuild, BUILD_GOLD, BUILD_TEAL, ECHO_DELAY, ECHO_PORT, FLIGHT_MODS, GUN_SIDE, LANCE_TIP, RELAY_PORT, SLIP_BANK_TIME, WING_PORT, gunForward } from './airframe.ts'
 import { COMBAT_ART_SCALE } from './design-tokens.ts'
 import { BossRun, BossFight, BOSS_BULLET_HIT_SCALE, BOSS_CELEBRATION_DURATION, BOSS_FINAL_CELEBRATION_DURATION, BOSS_NAMES, BOSS_WAVE_INTERVAL, BOSS_WARNING_LEAD, UPGRADES } from './boss-run.ts'
 import type { BossKind, BossPart } from './boss-run.ts'
@@ -41,6 +41,8 @@ export interface Player extends Vector {
   invulnerable: number
 }
 
+export type ShotKind = 'bullet' | 'missile' | 'overload' | 'cluster' | 'ricochet'
+
 export interface Bullet extends Vector {
   previousX?: number
   previousY?: number
@@ -50,7 +52,7 @@ export interface Bullet extends Vector {
   angle: number
   life: number
   radius: number
-  kind: 'bullet' | 'missile' | 'overload' | 'cluster' | 'shard' | 'ricochet' | 'aux' | 'pulse' | 'echo'
+  kind: ShotKind | 'shard' | 'aux' | 'pulse' | 'echo'
   source: 'player' | 'ally'
   target: Enemy | null
   damage?: number
@@ -213,6 +215,8 @@ export interface WorldEvent {
   weight: number
   angle?: number
   enemyKind?: EnemyKind
+  shotKind?: ShotKind
+  shieldBroken?: boolean
 }
 
 export interface ControlState {
@@ -628,6 +632,21 @@ export class GeometryWorld {
 
   get hullDamaged(): boolean { return this.hull < this.maxHull }
 
+  get hasRefitAhead(): boolean {
+    const run = this.expedition
+    if (!run || !this.build?.refitCost || run.celebrationFinal) return false
+    return run.cleared < run.stages.length - 1 || run.celebrationTimer > 0 ||
+      (!run.boss && !run.warningTriggered && !this.build.refittedThisSector)
+  }
+
+  // The wave and the quiet interval after a clear share one refit slot.
+  // Keep banking pickups through the warning, fight and victory fireworks.
+  private canOpenRefit(run: BossRun): boolean {
+    return this.state === 'playing' && this.player.alive && !this.hullDamaged &&
+      !run.boss && !run.warningTriggered && run.approach > BOSS_WARNING_LEAD &&
+      run.celebrationTimer === 0 && run.cleared < run.stages.length && !!this.build?.canRefit
+  }
+
   update(dt: number, controls: ControlState, beat?: BeatState | null, activeDt = dt): void {
     this.beat = beat ?? null
     if (controls.start && (this.state === 'title' || this.state === 'gameover')) this.reset()
@@ -692,9 +711,7 @@ export class GeometryWorld {
     if (skimBoss && run.boss === skimBoss && this.player.alive && this.player.invulnerable === 0) {
       this.trySlipCounter(skimBoss, startX, startY)
     }
-    if (this.state === 'playing' && this.player.alive && !this.hullDamaged && run.celebrationTimer === 0 && this.build?.canRefit) {
-      run.choosing = true
-    }
+    if (this.build && this.canOpenRefit(run)) run.choosing = true
     this.cleanup()
   }
 
@@ -724,7 +741,8 @@ export class GeometryWorld {
 
       shot.skimmed = true
       build.counter = true
-      build.slipCooldown = SLIP_COOLDOWN
+      build.slipCooldown = build.slipInterval
+      if (build.rechargeOnSlip()) this.pushEvent('shield', p.x, p.y, BUILD_TEAL, 0, '擦弹复盾')
       build.slipBankTime = SLIP_BANK_TIME
       build.slipSide = nearY * Math.cos(p.angle) - nearX * Math.sin(p.angle) >= 0 ? 1 : -1
       this.pushEvent('slip_counter', p.x, p.y, BUILD_TEAL, 1, '')
@@ -779,7 +797,9 @@ export class GeometryWorld {
       }
       if (boss.phaseTwoJustTriggered) {
         boss.phaseTwoJustTriggered = false
-        this.pushEvent('boss_phase', boss.x, boss.y, COLORS.red, 2, '核心超载 · 第二阶段', 90)
+        const warning = boss.kind === 'fission' ? '母核裂变 · 击破子核' :
+          boss.kind === 'swarm' && boss.livingParts ? '蜂群加速 · 击落蜂机' : '核心超载 · 第二阶段'
+        this.pushEvent('boss_phase', boss.x, boss.y, COLORS.red, 2, warning, 90)
       }
       if (boss.health <= 0) {
         const reward = (run.cleared + 1) * 12000
@@ -808,7 +828,7 @@ export class GeometryWorld {
           this.endSuperWeapon()
           this.player.invulnerable = 1.2
           boss.bullets.length = 0
-          this.pushEvent('shield', this.player.x, this.player.y, SUPER_EVENT_ART.shield, 1, '护盾已破')
+          this.emitShieldBreak(SUPER_EVENT_ART.shield, '护盾已破')
         } else {
           this.takePlayerHit(damage)
         }
@@ -862,11 +882,11 @@ export class GeometryWorld {
     if (!run?.choosing || this.state !== 'playing') return false
     const build = this.build
     if (build) {
-      if (this.hullDamaged || !build.refit(index)) return false
+      if (!this.canOpenRefit(run) || !build.refit(index)) return false
       run.choosing = false
       this.awaitingPilot = true
       this.player.invulnerable = Math.max(this.player.invulnerable, 0.6)
-      const color = index === 2 && build.mod ? FLIGHT_MODS[build.mod].color : index === 0 ? BUILD_GOLD : BUILD_TEAL
+      const color = index >= 2 && build.mod ? FLIGHT_MODS[build.mod].color : index === 0 ? BUILD_GOLD : BUILD_TEAL
       this.pushEvent('build_refit', this.player.x, this.player.y, color, build.refits, '')
       return true
     }
@@ -986,7 +1006,9 @@ export class GeometryWorld {
     const c = Math.cos(p.angle), s = Math.sin(p.angle)
     const x = p.x + (forward * c - side * s) * COMBAT_ART_SCALE
     const y = p.y + (forward * s + side * c) * COMBAT_ART_SCALE
-    if (kind === 'aux' && this.aimTarget) angle = Math.atan2(this.aimTarget.y - y, this.aimTarget.x - x)
+    if ((kind === 'aux' || (kind === 'echo' && this.build?.mod === 'hunt')) && this.aimTarget) {
+      angle = Math.atan2(this.aimTarget.y - y, this.aimTarget.x - x)
+    }
     this.bullets.push({
       x, y, vx: Math.cos(angle) * 1000, vy: Math.sin(angle) * 1000, angle,
       radius: (kind === 'aux' ? 2.4 : 3.5) * this.unitsPerPixel, life: 1.05,
@@ -1005,11 +1027,11 @@ export class GeometryWorld {
       const echo = build.echoes.shift()!
       const split = build.mod === 'split'
       const before = this.bullets.length
-      this.buildShot(ECHO_PORT.forward, -ECHO_PORT.side, echo.heading, echo.damage, 'echo', split)
+      this.buildShot(ECHO_PORT.forward, -ECHO_PORT.side, echo.heading, build.mod === 'hunt' ? echo.damage * 2 : echo.damage, 'echo', split)
       if (split) this.buildShot(ECHO_PORT.forward, ECHO_PORT.side, echo.heading, echo.damage, 'echo', true)
       if (this.bullets.length > before) {
         build.echoVolleys++
-        this.pushEvent('build_shot', this.player.x, this.player.y, BUILD_GOLD, this.bullets.length - before, '', 0, echo.heading)
+        this.pushEvent('build_shot', this.player.x, this.player.y, BUILD_GOLD, this.bullets.length - before, '', 0, this.bullets[before].angle)
       }
     }
     build.cooldown = Math.max(0, build.cooldown - dt)
@@ -1117,7 +1139,7 @@ export class GeometryWorld {
       if (build.counter && shots === 0) return
       if (shots > 0) {
         this.pushEvent('build_shot', p.x, p.y, BUILD_TEAL, shots, '', 0, angle)
-        if (build.mod === 'echo' || build.mod === 'split') {
+        if (build.mod === 'echo' || build.mod === 'split' || build.mod === 'hunt') {
           build.echoes.push({ delay: ECHO_DELAY, heading: angle, damage: power * 0.55 })
         }
       }
@@ -1233,6 +1255,12 @@ export class GeometryWorld {
     return Math.min(WEAPON_PATTERNS.length, Math.max(weaponTier(this.score), 1 + (run ? run.cleared + run.upgrades.salvo : 0)))
   }
 
+  // Pickups can change activeWeapon before the frame's events are consumed.
+  private emitShot(angle: number, tier: number, shotKind: ShotKind): void {
+    const color = shotKind === 'cluster' ? WEAPON_PICKUP_ART.split : shotKind === 'ricochet' ? WEAPON_PICKUP_ART.ricochet : COLORS.yellow
+    this.events.push({ kind: 'shoot', x: this.player.x, y: this.player.y, color, amount: tier, text: '', weight: 0, angle, shotKind })
+  }
+
   fire(angle: number): void {
     this.volley++
     const tier = this.primaryWeaponTier()
@@ -1267,7 +1295,7 @@ export class GeometryWorld {
         })
       }
       this.fireClock = 0.155 / rapidScale
-      this.pushEvent('shoot', this.player.x, this.player.y, WEAPON_PICKUP_ART.split, tier, '', 0, angle)
+      this.emitShot(angle, tier, 'cluster')
       return
     }
 
@@ -1295,13 +1323,14 @@ export class GeometryWorld {
         })
       }
       this.fireClock = 0.088 / rapidScale
-      this.pushEvent('shoot', this.player.x, this.player.y, WEAPON_PICKUP_ART.ricochet, tier, '', 0, angle)
+      this.emitShot(angle, tier, 'ricochet')
       return
     }
 
     const overload = this.overloadTimer > 0 || weapon === 'overload'
     const missile = this.missileTimer > 0 || weapon === 'homing'
     const patterns = overload ? OVERLOAD_PATTERN : missile ? WEAPON_PATTERNS[Math.min(tier, 3) - 1] : WEAPON_PATTERNS[tier - 1]
+    const shotKind = missile ? 'missile' : overload ? 'overload' : 'bullet'
     const missileTarget = missile ? this.nearestEnemy(this.player) : null
     const overclock = 1 + (this.expedition?.upgrades.overclock ?? 0) * 0.2
     const bulletSpeed = missile ? MISSILE_SPEED : (860 + tier * 24) * overclock
@@ -1318,14 +1347,14 @@ export class GeometryWorld {
         angle: shotAngle,
         life: missile ? 2.2 : 1.15,
         radius: (missile ? 4.4 : tier >= 4 ? 4 : 3.2) * this.unitsPerPixel,
-        kind: missile ? 'missile' : overload ? 'overload' : 'bullet',
+        kind: shotKind,
         source: 'player',
         volley: this.volley,
         target: missileTarget
       })
     }
     this.fireClock = (overload ? 0.044 : missile ? 0.095 : STANDARD_INTERVAL[tier - 1]) / rapidScale
-    this.pushEvent('shoot', this.player.x, this.player.y, COLORS.yellow, tier, '', 0, angle)
+    this.emitShot(angle, tier, shotKind)
   }
 
   private acquireLightningArc(primary: boolean, life: number): LightningArc {
@@ -2761,9 +2790,14 @@ export class GeometryWorld {
   }
 
   updateGeoms(dt: number): void {
+    if (!this.geoms.length) return
+    const drag = Math.exp(-2.2 * dt)
     const player = this.player
     const baseRange = GEOM_MAGNET_RANGE + (this.geomStreak >= 6 ? GEOM_STREAK_MAGNET_BONUS : 0)
-    const magnetRange = baseRange * (this.build?.guardReady ? 4 / 3 : 1) * this.unitsPerPixel
+    // Help a pilot making short sweeps reach the first frame before the warning.
+    const starterAssist = this.build && !this.build.frame && Math.hypot(player.vx, player.vy) > 25 * this.unitsPerPixel
+      ? clamp((this.elapsed - 8) / 10, 0, 1) : 0
+    const magnetRange = baseRange * (this.build?.guardReady ? 4 / 3 : 1 + starterAssist) * this.unitsPerPixel
     const halfW = this.width * 0.5 - 16
     const halfH = this.height * 0.5 - 16
     for (const geom of this.geoms) {
@@ -2782,7 +2816,6 @@ export class GeometryWorld {
         geom.vx += dx / distance * pull * dt
         geom.vy += dy / distance * pull * dt
       }
-      const drag = Math.exp(-2.2 * dt)
       geom.vx *= drag
       geom.vy *= drag
       geom.x = clamp(geom.x + geom.vx * dt, -halfW, halfW)
@@ -2816,7 +2849,7 @@ export class GeometryWorld {
     this.geomStreakTimer = 1.15
     const prevMultiplier = this.multiplier
     this.multiplier = Math.min(MAX_MULTIPLIER, 1 + Math.floor(this.geomTotal / GEOMS_PER_MULTIPLIER))
-    const color = repairing ? COLORS.green : this.build?.refitCost ? BUILD_GOLD : GEOM_ART.core
+    const color = repairing ? COLORS.green : this.hasRefitAhead ? BUILD_GOLD : GEOM_ART.core
     this.pushEvent('geom', geom.x, geom.y, color, this.geomStreak, '')
     while (this.nextMilestoneIndex < MULTIPLIER_MILESTONES.length && this.multiplier >= MULTIPLIER_MILESTONES[this.nextMilestoneIndex]) {
       const milestone = MULTIPLIER_MILESTONES[this.nextMilestoneIndex]
@@ -2975,7 +3008,7 @@ export class GeometryWorld {
             const ndy = nearby.y - player.y
             if (ndx * ndx + ndy * ndy <= clearSq) this.killEnemy(nearby, true, true, false)
           }
-          this.pushEvent('shield', player.x, player.y, SUPER_EVENT_ART.shield, 1, '护盾已破')
+          this.emitShieldBreak(SUPER_EVENT_ART.shield, '护盾已破')
           return
         }
         this.takePlayerHit()
@@ -3023,14 +3056,20 @@ export class GeometryWorld {
     }
   }
 
+  // A broken shield and a successful armor block can have the same color and amount.
+  private emitShieldBreak(color: string, text: string, amount = 1): void {
+    this.events.push({ kind: 'shield', x: this.player.x, y: this.player.y, color, text, amount, weight: 0, shieldBroken: true })
+  }
+
   private absorbPickupShieldHit(): boolean {
     if (this.pickupShieldHits <= 0) return false
     this.pickupShieldHits -= 1
     this.player.invulnerable = PICKUP_SHIELD_IMPACT_GRACE
-    const message = this.pickupShieldHits > 0
-      ? '已格挡 · 还可抵挡 1 次'
-      : '护盾碎裂'
-    this.pushEvent('shield', this.player.x, this.player.y, WEAPON_PICKUP_ART.shield, this.pickupShieldHits, message)
+    if (this.pickupShieldHits > 0) {
+      this.pushEvent('shield', this.player.x, this.player.y, WEAPON_PICKUP_ART.shield, this.pickupShieldHits, '已格挡 · 还可抵挡 1 次')
+    } else {
+      this.emitShieldBreak(WEAPON_PICKUP_ART.shield, '护盾碎裂', 0)
+    }
     return true
   }
 
@@ -3039,7 +3078,7 @@ export class GeometryWorld {
     if (this.build?.spendGuard()) {
       this.player.invulnerable = 0.65
       const text = this.build.mod === 'recoil' ? '碎盾反击' : '护盾已破'
-      this.pushEvent('shield', this.player.x, this.player.y, BUILD_TEAL, 1, text)
+      this.emitShieldBreak(BUILD_TEAL, text)
       return
     }
     if (this.build?.block()) {

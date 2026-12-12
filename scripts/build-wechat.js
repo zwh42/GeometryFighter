@@ -20,11 +20,6 @@ const outputName = (itchDemo ? undefined : process.argv[2]) || `wechat-${package
 if (!/^[a-zA-Z0-9._-]+$/.test(outputName) || ['.', '..', 'web-preview'].includes(outputName)) {
   throw new Error(`Invalid output name: ${outputName}`)
 }
-const musicFiles = [
-  'game.js', 'bgm.mp3', 'grid-pressure.mp3', 'grid-runner-pulse.mp3', 'gravity-coin.mp3', 'gravity-coin-alt.mp3',
-  'violet-orbit.mp3', 'phosphor-pulse.mp3', 'amber-vector.mp3', 'emerald-current.mp3',
-  'magenta-reactor.mp3', 'cyan-phase-shift.mp3', 'pixel-surge.mp3', 'nebula-pursuit.mp3'
-]
 const fontFiles = [
   'fonts/ChakraPetch-BoldItalic.ttf', 'fonts/OFL-ChakraPetch.txt',
   'fonts/PixelifySans-SemiBold.ttf', 'fonts/OFL-PixelifySans.txt',
@@ -36,7 +31,7 @@ const fontFiles = [
 const OPEN_DATA_DIRECTORY = 'open-data'
 const OPEN_DATA_ENTRY = 'open-data-main'
 // 5:4 card image for shares and invites.
-const SHARE_IMAGE = 'art/share-zh.png'
+const SHARE_IMAGE = 'art/share-nova-breach-zh.png'
 const WEB_ICON = 'art/branding/avatar-square-144.png'
 const sourcesDirectory = join(project, 'assets', 'scripts')
 const target = itchDemo ? 'itch' : 'standalone'
@@ -162,7 +157,9 @@ function writeWeChatPackage(bundleSource, openDataBundle, openDataOrder) {
   writeFileSync(join(wechatOutput, 'project.config.json'), `${JSON.stringify(projectConfig)}\n`)
   const musicDirectory = join(wechatOutput, 'music')
   mkdirSync(musicDirectory, { recursive: true })
-  for (const musicFile of musicFiles) copyFileSync(join(project, 'music', musicFile), join(musicDirectory, musicFile))
+  copyFileSync(join(project, 'music', 'game.js'), join(musicDirectory, 'game.js'))
+  const { MUSIC_TRACKS } = require(join(distDirectory, 'synth.js'))
+  for (const track of MUSIC_TRACKS) copyFileSync(join(project, track), join(wechatOutput, track))
   copyFontFiles(wechatOutput)
   copyFileSync(join(project, SHARE_IMAGE), join(wechatOutput, 'share.png'))
   const openDataDirectory = join(wechatOutput, OPEN_DATA_DIRECTORY)
@@ -217,7 +214,10 @@ function writeWebPackage(bundleSource, gameName) {
     iframe { display: block; width: min(100vw, 56vh); width: min(100vw, 56dvh); height: 100%; border: 0; }
   </style>
 </head>
-<body><iframe src="./" title="${gameName}" allow="autoplay" onload="this.focus()"></iframe></body>
+<body>
+<iframe title="${gameName}" allow="autoplay" onload="this.focus()"></iframe>
+<script>document.querySelector('iframe').src = './' + location.search</script>
+</body>
 </html>`)
   writeFileSync(join(webOutput, 'index.html'), `<!doctype html>
 <html lang="zh-Hans">

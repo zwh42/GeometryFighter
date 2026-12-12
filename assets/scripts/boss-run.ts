@@ -9,7 +9,9 @@ export const BOSS_NAMES = {
   prism: '棱镜极光',
   vortex: '奇点吞噬者',
   twin: '双子星枢',
-  spiral: '万花弹幕塔'
+  spiral: '万花弹幕塔',
+  fission: '裂变母核',
+  swarm: '蜂群女王'
 } as const
 export type BossKind = keyof typeof BOSS_NAMES
 
@@ -24,6 +26,7 @@ export const UPGRADES = {
 export type Upgrade = keyof typeof UPGRADES
 
 export type BossPartKind = 'pylon' | 'satellite' | 'forge' | 'thruster' | 'mirror' | 'anchor' | 'twin' | 'petal'
+  | 'shell' | 'daughter' | 'drone'
 
 export interface BossPart {
   readonly id: number
@@ -64,6 +67,7 @@ export const BOSS_WAVE_INTERVAL = 30
 export const BOSS_WARNING_LEAD = 3
 export const BOSS_CELEBRATION_DURATION = 2.2
 export const BOSS_FINAL_CELEBRATION_DURATION = 2.6
+const FISSION_DURATION = 0.6
 
 function shuffled<T>(values: readonly T[], random: () => number): T[] {
   const result = [...values]
@@ -77,7 +81,7 @@ function shuffled<T>(values: readonly T[], random: () => number): T[] {
 }
 
 export type HazardShape = 'band' | 'hex' | 'arc' | 'lane'
-export type Hazard = { ax: number; ay: number; bx: number; by: number; radius: number; shape?: HazardShape }
+export type Hazard = { ax: number; ay: number; bx: number; by: number; radius: number; shape?: HazardShape; source?: BossPart }
 
 export function hazardTouches(h: Hazard, point: Vector, radius: number): boolean {
   const dx = h.bx - h.ax
@@ -128,7 +132,7 @@ export class BossFight {
   }
 
   get enraged(): boolean {
-    return this.health < this.maxHealth * 0.5
+    return this.health <= this.maxHealth * 0.5
   }
 
   get livingParts(): number {
@@ -217,6 +221,16 @@ export class BossFight {
           health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
         })
       }
+    } else if (this.kind === 'fission' || this.kind === 'swarm') {
+      const hive = this.kind === 'swarm'
+      const hp = hive ? 36 + s * 14 : 30 + s * 12
+      for (let i = 0; i < (hive ? 4 : 2); i++) {
+        this.parts.push({
+          id: i, kind: hive ? 'drone' : 'shell', x: 0, y: 0,
+          offsetAngle: 0, orbitRadius: 0, radius: this.radius * 0.38,
+          health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
+        })
+      }
     } else {
       // spiral — Lotus Danmaku Spire with 4 orbiting shield petals
       const hp = 28 + s * 12
@@ -237,11 +251,12 @@ export class BossFight {
     this.x = Math.sin(this.turn * 1.7) * width * 0.19
     this.y = Math.min(height * 0.21, 220)
     for (const part of this.parts) {
-      const factor = part.kind === 'pylon' || part.kind === 'twin' ? 0.43 : part.kind === 'petal' ? 0.35 : 0.38
+      const factor = part.kind === 'pylon' || part.kind === 'twin' ? 0.43
+        : part.kind === 'daughter' ? 0.52 : part.kind === 'petal' ? 0.35 : 0.38
       part.radius = this.radius * factor
     }
-    this.syncParts()
     this.interrupt()
+    this.syncParts()
   }
 
   interrupt(): void {
@@ -281,19 +296,43 @@ export class BossFight {
     this.checkEnrage()
     if (part.health > 0) return { destroyed: false, armorBreak: false }
     part.dead = true
+    // Destroying a marked attacker cancels just its own pending or active strike.
+    if (part.kind === 'drone' || part.kind === 'daughter') {
+      for (let i = this.hazards.length - 1; i >= 0; i--) {
+        if (this.hazards[i].source === part) this.hazards.splice(i, 1)
+      }
+    }
     const armorBreak = this.livingParts === 0
     if (armorBreak && this.phase !== 'open') this.staggerOpen(2.4)
     return { destroyed: true, armorBreak }
   }
 
   private checkEnrage(): void {
-    if (!this.enragedTriggered && this.health > 0 && this.health <= this.maxHealth * 0.5) {
+    if (!this.enragedTriggered && this.health > 0 && this.enraged) {
       this.enragedTriggered = true
       this.phaseTwoJustTriggered = true
+      if (this.kind === 'fission') {
+        // Split once, preserving shell damage and all existing projectile references.
+        this.interrupt()
+        this.timer = this.phaseDuration = FISSION_DURATION
+        this.armorBroken = false
+        const hp = 24 + this.stage * 10
+        for (let i = 0; i < 2; i++) {
+          this.parts.push({
+            id: i + 2, kind: 'daughter', x: this.x, y: this.y,
+            offsetAngle: 0, orbitRadius: 0, radius: this.radius * 0.52,
+            health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
+          })
+        }
+      }
     }
   }
 
   private syncParts(): void {
+    if (this.kind === 'swarm' || this.kind === 'fission') {
+      this.syncFormation()
+      return
+    }
     const openSpread = this.phase === 'open' ? 1.26 : this.phase === 'strike' ? 1.08 : 1
     const enrageSpread = this.enraged ? 1.08 : 1
     for (const part of this.parts) {
@@ -331,6 +370,40 @@ export class BossFight {
       }
       part.x = this.x + Math.cos(a) * orbitDist
       part.y = this.y + Math.sin(a) * orbitDist
+    }
+  }
+
+  private syncFormation(): void {
+    const progress = Math.max(0, Math.min(1, 1 - this.timer / this.phaseDuration))
+    for (const part of this.parts) {
+      if (part.dead) continue
+      const side = part.id % 2 ? 1 : -1
+      if (part.kind === 'drone') {
+        const outer = part.id >= 2
+        part.x = this.x + side * this.radius * (outer ? 2.55 : 1.38)
+        part.y = this.y + this.radius * ((outer ? -0.24 : -1.05) + Math.sin(this.age * 5 + part.id) * 0.12)
+        part.angle = -Math.PI * 0.5 + side * 0.24
+      } else if (part.kind === 'daughter') {
+        const spread = this.phase === 'arrival' && this.phaseDuration === FISSION_DURATION ? 1 - (1 - progress) ** 3 : 1
+        part.x = this.x + side * this.radius * spread * (2.54 + Math.sin(this.age * 2.6) * 0.22)
+        part.y = this.y - this.radius * spread * (1.42 + Math.cos(this.age * 3.2 + part.id) * 0.45)
+        part.angle = side * this.age * 1.2
+      } else {
+        part.x = this.x + side * this.radius * (this.phase === 'open' ? 1.8 : 1.45)
+        part.y = this.y
+        part.angle = side > 0 ? 0 : Math.PI
+      }
+    }
+    // Freeze the launch points during the warning. The drones sweep out and
+    // return along their marked lanes, so they never teleport back to the hive.
+    if (this.kind !== 'swarm') return
+    const distance = this.phase === 'strike' ? Math.sin(progress * Math.PI) : 0
+    for (const h of this.hazards) {
+      const drone = h.source
+      if (!drone) continue
+      drone.x = h.ax + (h.bx - h.ax) * distance
+      drone.y = h.ay + (h.by - h.ay) * distance
+      drone.angle = Math.atan2(h.by - h.ay, h.bx - h.ax)
     }
   }
 
@@ -423,6 +496,27 @@ export class BossFight {
         const aim = Math.atan2(player.y - this.y, player.x - this.x)
         this.spawnBullet(this.x, this.y, aim, 200, 'diamond', this.color, 2.0)
       }
+    } else if (this.kind === 'fission') {
+      const aim = Math.atan2(player.y - this.y, player.x - this.x)
+      this.spawnBullet(this.x, this.y, aim - 0.32, 184, 'diamond', this.color)
+      this.spawnBullet(this.x, this.y, aim + 0.32, 184, 'diamond', this.color)
+      for (const part of this.parts) {
+        if (part.dead || part.kind !== 'daughter') continue
+        const bearing = Math.atan2(player.y - part.y, player.x - part.x)
+        this.spawnBullet(part.x, part.y, bearing - 0.14, 212, 'diamond', this.color)
+        this.spawnBullet(part.x, part.y, bearing + 0.14, 212, 'diamond', this.color)
+      }
+    } else if (this.kind === 'swarm') {
+      const aim = Math.atan2(player.y - this.y, player.x - this.x)
+      this.spawnBullet(this.x, this.y, aim, 202, 'dart', this.color)
+      if (enraged && !this.livingParts) {
+        this.spawnBullet(this.x, this.y, aim - 0.28, 180, 'dart', this.color)
+        this.spawnBullet(this.x, this.y, aim + 0.28, 180, 'dart', this.color)
+      }
+      for (const drone of this.parts) {
+        if (drone.dead) continue
+        this.spawnBullet(drone.x, drone.y, -Math.PI * 0.5, enraged ? 224 : 180, 'dart', this.color)
+      }
     } else {
       // Spiral (Lotus Danmaku Spire): blooming radial flower ring with readable gaps.
       const petals = (enraged ? 10 : 8) + Math.min(2, this.livingParts)
@@ -500,14 +594,13 @@ export class BossFight {
       const progress = Math.max(0, Math.min(1, 1 - this.timer / Math.max(0.05, this.phaseDuration)))
       this.updatePrismSweep(progress)
     }
-    this.syncParts()
-
     this.timer -= dt
+    this.syncParts()
     if (this.timer > 0) return
     if (this.phase === 'warning') {
       this.phase = 'strike'
       this.strikeBurstFired = false
-      this.timer = this.phaseDuration = this.kind === 'lance' ? 0.65 : this.kind === 'prism' ? 0.52 : 0.44
+      this.timer = this.phaseDuration = this.kind === 'lance' ? 0.65 : this.kind === 'swarm' ? 0.68 : this.kind === 'prism' ? 0.52 : 0.44
       if (this.kind !== 'lance') {
         this.strikeBurstFired = true
         this.fireStrikeVolley(player)
@@ -542,8 +635,8 @@ export class BossFight {
         if (hazardTouches({ ax: this.previousX, ay: this.previousY, bx: this.x, by: this.y, radius: this.radius }, point, radius)) {
           return 2
         }
-      } else if (this.hazards.some((h) => hazardTouches(h, point, radius))) {
-        return 2
+      } else {
+        for (const h of this.hazards) if (hazardTouches(h, point, radius)) return 2
       }
     }
     for (const b of this.bullets) {
@@ -654,6 +747,34 @@ export class BossFight {
           radius: bandRadius * 0.68, shape: 'band'
         })
       }
+    } else if (this.kind === 'fission') {
+      // After fission the daughters flank the original mark. Turn a blocked
+      // flank inward along Y near a wall instead of stacking two blast zones.
+      h.push({ ax: p.x, ay: p.y, bx: p.x, by: p.y, radius: size * 0.076, shape: 'hex' })
+      for (const part of this.parts) {
+        if (part.dead || part.kind !== 'daughter') continue
+        const offset = size * 0.225
+        let x = p.x + (part.id % 2 ? offset : -offset)
+        let y = p.y
+        if (Math.abs(x) > width * 0.5 - size * 0.055) {
+          x = p.x
+          y += p.y > 0 ? -offset : offset
+        }
+        h.push({ ax: x, ay: y, bx: x, by: y, radius: size * 0.055, shape: 'hex', source: part })
+      }
+    } else if (this.kind === 'swarm') {
+      // Alternate inner and outer pairs. The lead locks the player's position,
+      // the wing cuts off one exit, then a third drone joins below half HP.
+      const first = this.turn % 2 ? 0 : 2
+      const flank = p.x > 0 ? -size * 0.23 : size * 0.23
+      for (let i = 0; i < 4 && h.length < (enraged ? 3 : 2); i++) {
+        const drone = this.parts[(first + i) % 4]
+        if (drone.dead) continue
+        const x = p.x + (h.length === 0 ? 0 : h.length === 1 ? flank : -flank)
+        if (h.length === 2 && Math.abs(x) > width / 2 - drone.radius) break
+        h.push({ ax: drone.x, ay: drone.y, bx: x, by: p.y, radius: drone.radius, shape: 'lane', source: drone })
+      }
+      if (!h.length) h.push({ ax: p.x, ay: p.y, bx: p.x, by: p.y, radius: size * 0.052, shape: 'hex' })
     } else if (this.kind === 'spiral') {
       // Lotus Danmaku Spire: symmetrical lotus bloom danger petal on player + radial flanking petals.
       const petalRadius = size * 0.068

@@ -1,4 +1,4 @@
-export const GAME_NAME = '几何空战'
+export const GAME_NAME = '新星裂隙'
 
 type WordmarkContext = Pick<CanvasRenderingContext2D,
   'font' | 'textAlign' | 'textBaseline' | 'lineJoin' | 'lineWidth' | 'strokeStyle' | 'fillStyle' |

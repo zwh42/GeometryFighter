@@ -17,7 +17,7 @@ test('each expedition draws distinct bosses, colors and upgrade pairs, and a see
   const routes = new Set()
   const colors = new Map()
   const bossKinds = Object.keys(BOSS_NAMES)
-  assert.equal(bossKinds.length, 8, 'expedition roster includes all 8 boss archetypes')
+  assert.equal(bossKinds.length, 10, 'expedition roster includes all 10 boss archetypes')
   for (let seed = 1; seed <= 512; seed++) {
     const { stages } = start(Math.imul(seed, 2654435761) >>> 0).expedition
     assert.equal(new Set(stages.map(s => s.kind)).size, 3)
@@ -29,9 +29,9 @@ test('each expedition draws distinct bosses, colors and upgrade pairs, and a see
     }
     routes.add(stages.map(s => s.kind).join('/'))
   }
-  assert.ok(routes.size > 150, `8 bosses produce rich route variety (${routes.size})`)
-  assert.equal(colors.size, 8)
-  assert.deepEqual([...colors.values()].map(set => set.size), [5, 5, 5, 5, 5, 5, 5, 5])
+  assert.ok(routes.size > 250, `10 bosses produce rich route variety (${routes.size})`)
+  assert.equal(colors.size, bossKinds.length)
+  for (const kind of bossKinds) assert.equal(colors.get(kind).size, 5, kind)
   assert.deepEqual(start().expedition.stages, start().expedition.stages)
 })
 

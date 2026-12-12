@@ -72,3 +72,78 @@ export function explosionSamples(size: number): Float32Array {
   if (!explosionPcm) explosionPcm = decodePcm16(EXPLOSION_PCM16_BASE64)
   return pitchSamples(explosionPcm, 1 - size * 0.035)
 }
+
+const frames = (ms: number): number => Math.round(ms * EFFECT_SAMPLE_RATE / 1000)
+
+// Bake all the layers of a sound into one mono buffer on its first use.
+// Offsets, attacks and decay lengths are in ms, including for delayed notes.
+export class SoundClip {
+  private readonly pcm: Float32Array
+  private seed: number
+
+  constructor(ms: number) {
+    this.pcm = new Float32Array(frames(ms))
+    this.seed = this.pcm.length
+  }
+
+  sample(start: number, source: Float32Array, level: number): void {
+    const offset = frames(start)
+    const length = Math.min(source.length, this.pcm.length - offset)
+    for (let i = 0; i < length; i++) this.pcm[offset + i] += source[i] * level
+  }
+
+  private layer(start: number, duration: number, level: number, attack: number, next: () => number): void {
+    const offset = frames(start)
+    const length = Math.min(frames(duration), this.pcm.length - offset)
+    const rise = Math.max(1, frames(attack))
+    const decay = Math.exp(-4.8 / Math.max(1, length - rise))
+    for (let i = 0; i < length; i++) {
+      this.pcm[offset + i] += next() * level * Math.min(1, i / rise, (length - 1 - i) / 24)
+      if (i >= rise) level *= decay
+    }
+  }
+
+  sweep(start: number, duration: number, fromHz: number, toHz: number, level: number, attack = 1): void {
+    const base = toHz * TAU / EFFECT_SAMPLE_RATE
+    let bend = (fromHz - toHz) * TAU / EFFECT_SAMPLE_RATE
+    const glide = Math.exp(-6 / frames(duration))
+    let phase = 0
+    this.layer(start, duration, level, attack, () => {
+      phase += base + bend
+      bend *= glide
+      return Math.sin(phase)
+    })
+  }
+
+  // The difference of two low-pass filters colours the noise. Keep a local
+  // seed so buffer eviction and regeneration never affect gameplay randomness.
+  noise(start: number, duration: number, lowHz: number, highHz: number, level: number, attack = 1): void {
+    const slow = 1 - Math.exp(-TAU * lowHz / EFFECT_SAMPLE_RATE)
+    const fast = 1 - Math.exp(-TAU * highHz / EFFECT_SAMPLE_RATE)
+    let low = 0, high = 0
+    this.layer(start, duration, level, attack, () => {
+      this.seed = (Math.imul(this.seed, 1664525) + 1013904223) | 0
+      const white = this.seed / 2147483648
+      low += (white - low) * slow
+      high += (white - high) * fast
+      return high - low
+    })
+  }
+
+  // A glassy attack dies away faster than the tuned body.
+  bell(start: number, duration: number, hz: number, level: number): void {
+    this.sweep(start, duration, hz * 1.012, hz, level, 2.5)
+    this.sweep(start, duration * 0.6, hz * 2.01, hz * 2.01, level * 0.29)
+    this.sweep(start, duration * 0.24, hz * 3.76, hz * 3.76, level * 0.17)
+    if (duration > 160) this.sweep(start + 37, duration - 37, hz * 0.996, hz * 0.996, level * 0.25, 13)
+  }
+
+  finish(): Float32Array {
+    const end = this.pcm.length - 1
+    for (let i = 0; i <= end; i++) {
+      this.pcm[i] = 0.74 * Math.tanh(this.pcm[i] * 1.35) * Math.min(1, (end - i) / 96)
+    }
+    this.pcm[0] = this.pcm[end] = 0
+    return this.pcm
+  }
+}

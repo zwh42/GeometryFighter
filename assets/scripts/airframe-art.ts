@@ -22,9 +22,16 @@ const POD = [0, 0, -4, 3.5, -10, 4, -16, 0, -10, -4, -4, -3.5]
 const ECHO_VANE = [1, 7, ECHO_PORT.forward, ECHO_PORT.side, -19, 17, -10, 8]
 const ECHO_EDGE = [-4, 12, ECHO_PORT.forward, ECHO_PORT.side, -19, 17]
 const SPLIT_PRONG = [-9, 12, -13, 21, -24, 24, -17, 14]
+// Forward-swept gold pincers frame the new lock. Split's forks trail aft.
+const HUNT_ROOT = [1, 7, ECHO_PORT.forward, ECHO_PORT.side, -15, 14, -9, 7]
+const HUNT_BLADE = [-5, 23, 20, 14, -15, 14]
+const HUNT_BEVEL = [-5, 23, 20, 14, -2, 18]
 const GUARD_FIN = [0, 7, -5, 16, -13, 15, -20, 8, -12, 9]
 const GUARD_EDGE = [-5, 16, -13, 15, -20, 8, -12, 12]
 const RECOIL_SPUR = [-4, 14, 5, 20, 12, 18, 5, 14]
+const PHASE_FIN = [0, 8, -5, 17, -11, 20, -19, 16, -16, 9]
+const PHASE_CRYSTAL = [-5, 14, -10, 18, -16, 15, -11, 12]
+const PHASE_RIM = [-10, 25, -21, 18, -11, 22, -3, 18]
 const PLATES = [
   [2, -4.6, -1.5, -9.5, -7, -9, -9, -5, -4, -3.4],
   [2, 4.6, -1.5, 9.5, -7, 9, -9, 5, -4, 3.4],
@@ -71,9 +78,10 @@ export function drawAirframe(r: VectorRenderer, x: number, y: number, angle: num
   }
   if (bank) {
     const side = Math.sign(bank)
-    const span = frame === 'shear' ? WING_PORT.side : mod ? 15 : 11
+    const tip = mod === 'phase' ? PHASE_RIM : mod === 'hunt' ? HUNT_BLADE : null
+    const span = tip ? tip[1] : frame === 'shear' ? WING_PORT.side : mod ? 15 : 11
     const w = projectedSide(side * span)
-    const f = frame === 'shear' ? -3 : -8
+    const f = tip ? tip[0] : frame === 'shear' ? -3 : -8
     const travel = 24 * Math.abs(bank)
     r.setColor('#bffff2', Math.round(235 * Math.abs(bank)))
     r.spark(x + c * f - s * w, y + s * f + c * w,
@@ -85,6 +93,15 @@ export function drawAirframe(r: VectorRenderer, x: number, y: number, angle: num
       if (mod === 'split') facet(SPLIT_PRONG, sign, '#58453b', '#e4b980', 0.6, offset)
       facet(ECHO_VANE, sign, '#665048', '#c6a589', 0.68, offset)
       facet(ECHO_EDGE, sign, '#f1bd7d', BUILD_GOLD, 0.42, offset)
+    } else if (mod === 'hunt') {
+      facet(HUNT_ROOT, sign, '#664335', '#bc8d68', 0.58, offset)
+      facet(HUNT_BLADE, sign, '#995637', BUILD_GOLD, 0.68, offset)
+      facet(HUNT_BEVEL, sign, '#ffbb58', '#ffedb3', 0.52, offset)
+    } else if (mod === 'phase') {
+      const charged = flight?.guardReady ?? true
+      facet(PHASE_FIN, sign, '#224354', '#78afbd', 0.62, offset)
+      facet(PHASE_CRYSTAL, sign, charged ? BUILD_TEAL : '#193342', charged ? '#d0fff6' : '#55828e', 0.55, offset)
+      facet(PHASE_RIM, sign, charged ? '#5adfd1' : '#344b60', charged ? '#b6fff6' : '#6c929a', 0.7, offset)
     } else if (mod === 'guard' || mod === 'recoil') {
       if (mod === 'recoil') facet(RECOIL_SPUR, sign, '#396368', BUILD_TEAL, 0.7, offset)
       facet(GUARD_FIN, sign, '#31545c', '#80b3b7', 0.62, offset)

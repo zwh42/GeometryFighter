@@ -27,6 +27,8 @@ export class TextLabel {
   string = ''
   colorHex = '#ffffff'
   visible = true
+  // Fade a cached label without changing its raster or uploading a new texture.
+  opacity = 1
   x = 0
   y = 0
   // Per-frame neon bloom strength in [0, 1]; 0 draws only the crisp quad. The

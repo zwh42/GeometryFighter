@@ -29,11 +29,21 @@ const THRUSTER_HULL: readonly number[] = [1.05, 0, -0.45, 0.68, -0.85, 0.24, -0.
 const PRISM_CHASSIS: readonly number[] = [0, 1.18, 0.48, 0.32, 1.04, -0.6, 0, -0.48, -1.04, -0.6, -0.48, 0.32]
 const MIRROR_HULL: readonly number[] = [1.12, 0, 0.28, 0.72, -0.72, 0.44, -0.38, 0, -0.72, -0.44, 0.28, -0.72]
 const PETAL_HULL: readonly number[] = [1.22, 0, 0.44, 0.58, -0.48, 0.46, -0.86, 0, -0.48, -0.46, 0.44, -0.58]
+const FISSION_SHELL: readonly number[] = [0, 1.02, 0.84, 0.46, 1, -0.28, 0.24, -1.08, 0.38, -0.22, 0.04, 0.14, 0.32, 0.48]
+const QUEEN_HULL: readonly number[] = [0, -1.32, -0.72, -0.32, -0.82, 0.42, -0.48, 0.96, 0, 0.68, 0.48, 0.96, 0.82, 0.42, 0.72, -0.32]
+const QUEEN_WING: readonly number[] = [0.58, 0.34, 1.54, 1.08, 1.4, 0.16, 0.76, -0.16]
+const QUEEN_LEFT_WING = QUEEN_WING.map((value, i) => i % 2 ? value : -value)
+const DRONE_HULL: readonly number[] = [1.28, 0, -0.74, 0.9, -0.38, 0, -0.74, -0.9]
+
 const LOTUS_STAR: readonly number[] = [
   1.15, 0, 0.52, 0.24, 0.82, 0.82, 0.24, 0.52, 0, 1.15, -0.24, 0.52,
   -0.82, 0.82, -0.52, 0.24, -1.15, 0, -0.52, -0.24, -0.82, -0.82, -0.24, -0.52,
   0, -1.15, 0.24, -0.52, 0.82, -0.82, 0.52, -0.24
 ]
+
+function daughterColor(part: BossPart): string {
+  return part.id % 2 ? COLORS.magenta : COLORS.cyan
+}
 
 function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void {
   const active = boss.phase === 'strike' && boss.kind !== 'lance'
@@ -55,8 +65,9 @@ function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void 
       r.neonPolygon(HEX_POLY, h.ax, h.ay, h.radius, elapsed * 0.4, active ? 0.95 : 0.78)
       if (!active) {
         r.setWidth(1.8)
-        r.setColor(COLORS.white, Math.floor(135 + (1 - countdown) * 115))
-        r.neonPolygon(HEX_POLY, h.ax, h.ay, h.radius * countdown, -elapsed * 0.7, 0.85)
+        const daughter = h.source?.kind === 'daughter' ? h.source : null
+        r.setColor(daughter ? daughterColor(daughter) : COLORS.white, Math.floor(135 + (1 - countdown) * 115))
+        r.neonPolygon(daughter ? DIAMOND_POLY : HEX_POLY, h.ax, h.ay, h.radius * countdown, -elapsed * 0.7, 0.85)
         const tick = h.radius * 0.35
         r.neonSegment(h.ax - tick, h.ay, h.ax + tick, h.ay, 0.55)
         r.neonSegment(h.ax, h.ay - tick, h.ax, h.ay + tick, 0.55)
@@ -80,9 +91,12 @@ function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void 
     r.neonSegment(h.ax + nx, h.ay + ny, h.bx + nx, h.by + ny, active ? 0.95 : 0.72)
     r.neonSegment(h.ax - nx, h.ay - ny, h.bx - nx, h.by - ny, active ? 0.95 : 0.72)
 
+    if (shape === 'lane' && h.source) {
+      r.shockRing(h.bx, h.by, h.radius, 4, 0.8)
+    }
     if (shape === 'lane' && !active) {
       const step = Math.max(46, h.radius * 1.5)
-      const count = Math.min(8, Math.max(2, Math.floor(length / step)))
+      const count = Math.min(h.source ? 5 : 8, Math.max(2, Math.floor(length / step)))
       const slide = (elapsed * 3.6) % 1
       const wing = h.radius * 0.55
       r.setWidth(2.4)
@@ -107,13 +121,15 @@ function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void 
   }
 }
 
-function drawBossBullets(r: VectorRenderer, bullets: readonly BossBullet[], elapsed: number): void {
+export function drawBossBullets(r: VectorRenderer, bullets: readonly BossBullet[], elapsed: number): void {
   for (const b of bullets) {
     if (b.dead) continue
-    r.setColor(b.color, 240)
-    r.glowOrb(b.x, b.y, b.radius * 1.9, 0.35, 0.88)
-    r.setWidth(2.4)
-    r.setColor(COLORS.white, 245)
+    // A saturated ember without the pickup's white star flare. The direct
+    // renderer uses the same red as a solid disc, both paths retain one core.
+    r.setColor('#ff321e', 255)
+    r.glowOrb(b.x, b.y, b.radius * 1.9, 0, 0.035)
+    r.setWidth(2.8)
+    r.setColor('#fff1db', 255)
     if (b.shape === 'diamond') {
       r.neonPolygon(DIAMOND_POLY, b.x, b.y, b.radius * 1.25, b.angle + elapsed * 4, 0.92)
     } else if (b.shape === 'hex') {
@@ -143,10 +159,12 @@ function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qual
     const flashing = part.hitFlash > 0.02
     const partColor = part.kind === 'twin' ? (part.id === 0 ? COLORS.cyan : COLORS.magenta) : boss.color
     const accent = flashing ? COLORS.white : partColor
-    // Energy tether connecting the geometric sub-part back to the boss chassis.
-    r.setWidth(boss.phase === 'strike' ? 3.2 : 2)
-    r.setColor(partColor, boss.phase === 'strike' ? 190 : 105)
-    r.neonSegment(boss.x, boss.y, part.x, part.y, 0.6)
+    // Free-flying attackers have no cable that could be mistaken for a beam.
+    if (part.kind !== 'drone' && part.kind !== 'daughter') {
+      r.setWidth(boss.phase === 'strike' ? 3.2 : 2)
+      r.setColor(partColor, boss.phase === 'strike' ? 190 : 105)
+      r.neonSegment(boss.x, boss.y, part.x, part.y, 0.6)
+    }
 
     r.setWidth(flashing ? 4.4 : 3)
     r.setColor(accent, 250)
@@ -194,6 +212,16 @@ function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qual
       r.neonPolygon(DIAMOND_POLY, part.x, part.y, part.radius * 0.62, -part.angle * 1.4, 0.94)
       r.setColor(partColor, 220)
       r.glowOrb(part.x, part.y, part.radius * 0.65, 0.35, 0.92)
+    } else if (part.kind === 'shell') {
+      r.neonPolygon(FISSION_SHELL, part.x, part.y, part.radius, part.angle, 0.86)
+    } else if (part.kind === 'daughter') {
+      r.neonPolygon(DIAMOND_POLY, part.x, part.y, part.radius * 1.06, part.angle, 0.92)
+      r.setColor(daughterColor(part), 240)
+      r.neonPolygon(DIAMOND_POLY, part.x, part.y, part.radius * 0.57, -part.angle, 0.86)
+    } else if (part.kind === 'drone') {
+      r.neonPolygon(DRONE_HULL, part.x, part.y, part.radius, part.angle, 0.94)
+      r.setColor(COLORS.gold, 235)
+      r.glowOrb(part.x, part.y, part.radius * 0.72, 0, 0.52)
     } else {
       // petal
       r.neonPolygon(PETAL_HULL, part.x, part.y, part.radius * 1.12, part.angle, 0.9)
@@ -213,7 +241,6 @@ function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qual
 
 export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qualityTier = 2): void {
   drawHazards(r, boss, elapsed)
-  drawBossBullets(r, boss.bullets, elapsed)
 
   const { x, y, radius, color } = boss
   const opening = boss.phase === 'open'
@@ -371,6 +398,26 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
     r.setWidth(2.4)
     r.setColor(COLORS.magenta, 235)
     r.neonPolygon(DIAMOND_POLY, x, y, radius * 0.52, spin * 2.1 + Math.PI * 0.25, 0.94)
+  } else if (boss.kind === 'fission') {
+    const gap = radius * (opening ? 0.32 : boss.enragedTriggered ? 0.18 : 0.03)
+    r.setColor(hullColor, 255)
+    r.setWidth(4.2)
+    r.neonPolygon(FISSION_SHELL, x + gap, y, radius, 0, 0.92)
+    r.neonPolygon(FISSION_SHELL, x - gap, y, radius, Math.PI, 0.92)
+    r.setColor(opening ? COLORS.white : COLORS.cyan, 235)
+    r.setWidth(2.6)
+    r.neonPolygon(DIAMOND_POLY, x, y, radius * 0.62, spin, 0.9)
+  } else if (boss.kind === 'swarm') {
+    // Short, angled wings around a vertical stinger. The bees echo its point.
+    const flap = 0.09 * Math.sin(elapsed * 14)
+    r.setColor(hullColor, 255)
+    r.setWidth(4.2)
+    r.neonPolygon(QUEEN_HULL, x, y, radius, 0, 0.91)
+    r.setColor(COLORS.gold, 238)
+    r.setWidth(2.8)
+    r.neonPolygon(QUEEN_WING, x, y, radius, flap, 0.82)
+    r.neonPolygon(QUEEN_LEFT_WING, x, y, radius, -flap, 0.82)
+    r.neonPolygon(HEX_POLY, x, y, radius * 0.54, Math.PI / 6, 0.92)
   } else {
     // Lotus Danmaku Spire: ornate 8-pointed blooming geometric mandala!
     const bloomScale = boss.phase === 'strike' ? 1.16 : opening ? 1.12 : 1.0
@@ -393,8 +440,8 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
     r.neonArc(x, y, radius * (opening ? 1.24 : 0.78), a, a + 1.15, opening ? 0.95 : 0.72)
   }
   if (opening) {
-    r.setColor(COLORS.white, 240)
-    r.glowOrb(x, y, radius * 0.78, 0.55, 0.98)
+    r.setColor(COLORS.white, 208)
+    r.glowOrb(x, y, radius * 0.59, 0.32, 0.95)
     r.setColor(COLORS.cyan, 230)
     r.shockRing(x, y, radius * (0.55 + 0.1 * Math.sin(elapsed * 16)), 5.5, 0.92)
   } else {
