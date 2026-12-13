@@ -2,6 +2,8 @@
 // browser preview build. The bundle boots the standalone renderer stack —
 // no engine layer sits between the game and WebGL.
 
+import { BOSS_NAMES } from './boss-run.ts'
+import type { BossKind } from './boss-run.ts'
 import { GameApp } from './game-app.ts'
 import { GlSurface } from './gl-surface.ts'
 import { WebPlatform, WeChatPlatform } from './platform.ts'
@@ -43,7 +45,7 @@ function armWebPreview(platform: WebPlatform, win: WebWindow, doc: WebDocument):
 // run so combat frames and silhouettes can be screenshotted without touch input. Inert in WeChat.
 function armWebPreviewDemo(app: GameApp): void {
   const mode = previewFlags().get('demo')
-  if (mode === 'fission' || mode === 'swarm') return app.runHandsFreeDemo('boss', mode)
+  if (mode && Object.prototype.hasOwnProperty.call(BOSS_NAMES, mode)) return app.runHandsFreeDemo('boss', mode as BossKind)
   if (mode !== 'play' && mode !== 'boss' && mode !== 'warning' && mode !== 'missile' && mode !== 'showcase') return
   app.runHandsFreeDemo(mode)
 }

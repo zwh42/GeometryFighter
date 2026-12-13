@@ -668,7 +668,7 @@ test('swept collision rejects near misses and does not replay an already resolve
   assert.equal(enemy.dead, false, 'a later collision pass cannot replay the previous sweep')
 })
 
-test('snake tails far from the head block swept fire without taking damage', function () {
+test('snake tails far from the head break under swept fire without head damage', function () {
   const world = new GeometryWorld()
   world.reset()
   const snake = world.spawnEnemy('snake', 240, 0)
@@ -686,9 +686,10 @@ test('snake tails far from the head block swept fire without taking damage', fun
   assert.equal(snake.health, 2)
   assert.equal(targetBehindTail.dead, false)
   assert.ok(Math.abs(bullet.x + snakeSegmentRadius(1, 0) + bullet.radius) < 1e-9)
-  const impact = world.events.find(event => event.kind === 'hit')
+  const impact = world.events.find(event => event.kind === 'kill')
   assert.equal(impact.amount, 0)
-  assert.equal(impact.x, bullet.x)
+  assert.equal(impact.x, 0)
+  assert.equal(snake.segments.length, 0)
   assert.equal(snake.hitFlash, 0)
 })
 
@@ -817,13 +818,12 @@ test('snake body contact is dangerous only after the spawn telegraph completes',
     const snake = world.spawnEnemy('snake', 240, 0)
     snake.spawnTimer = materializing ? 0.2 : 0
     snake.segments = [{ x: 0, y: 0, angle: 0 }]
-    const bullet = movingBullet(0, 0, 0, 0)
-    world.bullets.push(bullet)
+
 
     world.resolveCollisions()
 
     assert.equal(world.hull, materializing ? 5 : 4)
-    assert.equal(bullet.life > 0, materializing)
+
     assert.equal(snake.health, 2)
   }
 })
@@ -1278,4 +1278,26 @@ test('a supernova still scores across the retired score thresholds without award
     assert.equal('bombs' in world, false)
     assert.ok(!world.events.some(entry => entry.kind === 'award' || entry.kind === 'reward'))
   }
+})
+
+test('cutting a snake releases a separate tail without stale shot or contact collisions', () => {
+  const world = new GeometryWorld()
+  world.reset()
+  world.player.invulnerable = 0
+  const snake = world.spawnEnemy('snake', 100, 0, false)
+  snake.spawnTimer = 0
+  snake.segments = [60, 30, 0, -30, -60].map(x => ({ x, y: 0, angle: 0 }))
+  const second = movingBullet(0, 0, 0, 0)
+  world.bullets.push(movingBullet(0, 0, 0, 0), second)
+  world.resolveCollisions()
+  assert.equal(world.hull, 5)
+  assert.equal(second.life, 1)
+  assert.deepEqual(snake.segments.map(s => s.x), [60, 30])
+  const tail = world.enemies.find(e => e !== snake && e.kind === 'snake')
+  assert.equal(tail.x, -30)
+  assert.deepEqual(tail.segments.map(s => s.x), [-60])
+  assert.ok(tail.spawnTimer > 0)
+  world.updateEnemies(0.33)
+  world.updateEnemies(0.03)
+  assert.ok(tail.x > -30)
 })

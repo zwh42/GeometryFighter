@@ -2,6 +2,20 @@ import { COLORS } from './design-tokens.ts'
 import type { Vector } from './simulation.ts'
 
 export const BOSS_NAMES = {
+  scissors: '剪影双刃',
+  rail: '天轨列车',
+  fan: '风暴扇翼',
+  avalanche: '冰晶雪崩',
+  clock: '时轮指针',
+  web: '雷网编织者',
+  mirror: '镜面幽灵',
+  tide: '潮汐之眼',
+  scythe: '月弧镰刀',
+  comet: '彗星雨',
+  siege: '幽光堡垒',
+  gate: '极光闸阵',
+  trace: '残影猎星',
+  cage: '磁环囚笼',
   rift: '裂相核心',
   orbit: '轨道织机',
   mine: '星簇熔炉',
@@ -15,7 +29,56 @@ export const BOSS_NAMES = {
 } as const
 export type BossKind = keyof typeof BOSS_NAMES
 
+export const FORMATIONS: Partial<Record<BossKind, number>> = {
+  gate: 4, trace: 3, cage: 4, scissors: 2, rail: 2, fan: 3, avalanche: 5,
+  clock: 3, web: 4, mirror: 2, tide: 5, scythe: 3, comet: 2, siege: 4
+}
+
+// Seconds per phase. Short feints, sustained sweeps and dismantling windows
+// must give different reasons to move even when the player has high damage.
+const CADENCE: Record<BossKind, { warning: number; strike: number; open: number }> = {
+  trace:     { warning: 1.08, strike: 0.30, open: 1.38 },
+  comet:     { warning: 1.12, strike: 0.36, open: 1.48 },
+  lance:     { warning: 1.40, strike: 0.65, open: 1.85 },
+  swarm:     { warning: 1.40, strike: 0.68, open: 1.85 },
+  fission:   { warning: 1.40, strike: 0.44, open: 1.85 },
+  prism:     { warning: 1.40, strike: 0.52, open: 1.85 },
+  gate:      { warning: 1.34, strike: 0.76, open: 1.55 },
+  clock:     { warning: 1.50, strike: 1.12, open: 1.62 },
+  tide:      { warning: 1.47, strike: 0.82, open: 1.78 },
+  scythe:    { warning: 1.24, strike: 0.48, open: 1.58 },
+  spiral:    { warning: 1.34, strike: 0.92, open: 1.65 },
+  siege:     { warning: 1.60, strike: 0.58, open: 2.10 },
+  rail:      { warning: 1.52, strike: 0.72, open: 1.98 },
+  web:       { warning: 1.48, strike: 0.54, open: 1.70 },
+  avalanche: { warning: 1.38, strike: 0.38, open: 1.54 },
+  scissors:  { warning: 1.22, strike: 0.42, open: 1.52 },
+  fan:       { warning: 1.28, strike: 0.64, open: 1.64 },
+  mirror:    { warning: 1.32, strike: 0.46, open: 1.76 },
+  cage:      { warning: 1.46, strike: 0.62, open: 1.92 },
+  rift:      { warning: 1.40, strike: 0.44, open: 1.85 },
+  orbit:     { warning: 1.45, strike: 0.70, open: 1.74 },
+  mine:      { warning: 1.30, strike: 0.55, open: 1.70 },
+  vortex:    { warning: 1.48, strike: 0.68, open: 1.95 },
+  twin:      { warning: 1.36, strike: 0.52, open: 1.80 }
+}
+
+export const CLOSE_DISTANCE = 160
+export const FOCUS_DISTANCE = 320
+
 export const UPGRADES = {
+  chrono: ['时缓力场', '近身敌弹减速20%'],
+  magnet: ['磁场扩展', '吸晶范围 +25%'],
+  rebound: ['折射镀膜', '每 2 轮弹墙一次'],
+  cascade: ['碎星弹', '每5轮中央弹裂变'],
+  stun: ['断路器', '破甲开放 +0.6秒'],
+  drill: ['贯穿弹', '每 3 轮穿透一次'],
+  salvage: ['回收电路', '连拾最高 +25%'],
+  close: ['贴身散射', '距离≤160 +30%'],
+  focus: ['远程狙击', '距离≥320 +25%'],
+  rage: ['极限反应', '半血增伤 +40%'],
+  breach: ['弱点锁定', '开核伤害 +35%'],
+  power: ['重弹', '弹伤 +12%'],
   rapid: ['脉冲线圈', '射速 +20%'],
   engine: ['矢量引擎', '移速 +18%'],
   impact: ['破甲弹芯', '闭壳伤害 +100%'],
@@ -61,12 +124,13 @@ export interface BossBullet {
   dead: boolean
 }
 
+export const CHRONO_RADIUS = 118
 export const MAX_BOSS_BULLETS = 32
 export const BOSS_BULLET_HIT_SCALE = 0.68
 export const BOSS_WAVE_INTERVAL = 30
 export const BOSS_WARNING_LEAD = 3
 export const BOSS_CELEBRATION_DURATION = 2.2
-export const BOSS_FINAL_CELEBRATION_DURATION = 2.6
+
 const FISSION_DURATION = 0.6
 
 function shuffled<T>(values: readonly T[], random: () => number): T[] {
@@ -126,7 +190,7 @@ export class BossFight {
     this.kind = kind
     this.color = color
     this.stage = stage
-    this.health = this.maxHealth = 250 + stage * 135
+    this.health = this.maxHealth = 250 + stage * 135 + Math.max(0, stage - 4) ** 2 * 6
     this.initParts()
     this.syncParts()
   }
@@ -232,12 +296,12 @@ export class BossFight {
         })
       }
     } else {
-      // spiral — Lotus Danmaku Spire with 4 orbiting shield petals
-      const hp = 28 + s * 12
-      for (let i = 0; i < 4; i += 1) {
+      const count = FORMATIONS[this.kind] ?? 4
+      const hp = Math.round((28 + s * 12) * 4 / count)
+      for (let i = 0; i < count; i += 1) {
         this.parts.push({
           id: i, kind: 'petal', x: 0, y: 0,
-          offsetAngle: i * Math.PI * 0.5 + Math.PI * 0.25,
+          offsetAngle: i * Math.PI * 2 / count + Math.PI * 0.25,
           orbitRadius: 1.84, radius: 11,
           health: hp, maxHealth: hp, hitFlash: 0, angle: 0, dead: false
         })
@@ -297,7 +361,7 @@ export class BossFight {
     if (part.health > 0) return { destroyed: false, armorBreak: false }
     part.dead = true
     // Destroying a marked attacker cancels just its own pending or active strike.
-    if (part.kind === 'drone' || part.kind === 'daughter') {
+    if (part.kind === 'drone' || part.kind === 'daughter' || this.kind === 'siege' || this.kind === 'rail') {
       for (let i = this.hazards.length - 1; i >= 0; i--) {
         if (this.hazards[i].source === part) this.hazards.splice(i, 1)
       }
@@ -409,6 +473,7 @@ export class BossFight {
 
   private spawnBullet(x: number, y: number, angle: number, speed: number, shape: BossBulletShape, color: string, life = 2.6): void {
     if (this.bullets.length >= MAX_BOSS_BULLETS) return
+    speed *= 1 + Math.min(0.55, Math.max(0, this.stage - 2) * 0.045)
     this.bullets.push({
       x, y,
       vx: Math.cos(angle) * speed,
@@ -424,7 +489,32 @@ export class BossFight {
 
   private fireStrikeVolley(player: Vector): void {
     const enraged = this.enraged
-    if (this.kind === 'rift') {
+    if (this.kind === 'gate' || this.kind === 'trace' || this.kind === 'cage') {
+      for (const part of this.parts) {
+        if (part.dead) continue
+        const aim = Math.atan2(player.y - part.y, player.x - part.x)
+        if (this.kind === 'gate' && this.turn % 2 === 0) {
+          const outward = part.x < 0 ? -1 : 1
+          this.spawnBullet(part.x, part.y, -Math.PI / 2 + outward * 0.62, 164, 'dart', this.color)
+          continue
+        }
+        const offset = this.kind === 'gate' ? 0.42 : this.kind === 'trace' ? 0 : Math.PI / 2
+        this.spawnBullet(part.x, part.y, aim + (part.id % 2 ? offset : -offset), 175, 'dart', this.color)
+        if (enraged) this.spawnBullet(part.x, part.y, aim + Math.PI, 135, 'orb', COLORS.gold)
+      }
+    } else if (FORMATIONS[this.kind]) {
+      const radial = this.kind === 'clock' || this.kind === 'tide' || this.kind === 'web'
+      for (const part of this.parts) {
+        if (part.dead) continue
+        const aim = Math.atan2(player.y - part.y, player.x - part.x)
+        const base = radial ? part.offsetAngle + this.turn * 0.63 : aim
+        const spread = this.kind === 'rail' || this.kind === 'comet' ? 0 : radial ? 0.52 : 0.22
+        const count = enraged ? 2 : 1
+        for (let j = -count; j <= count; j++) {
+          this.spawnBullet(part.x, part.y, base + j * spread, 164 + j * 32, radial ? 'orb' : 'diamond', this.color, 3.6)
+        }
+      }
+    } else if (this.kind === 'rift') {
       for (const part of this.parts) {
         if (part.dead) continue
         const aim = Math.atan2(player.y - part.y, player.x - part.x)
@@ -517,21 +607,28 @@ export class BossFight {
         if (drone.dead) continue
         this.spawnBullet(drone.x, drone.y, -Math.PI * 0.5, enraged ? 224 : 180, 'dart', this.color)
       }
-    } else {
-      // Spiral (Lotus Danmaku Spire): blooming radial flower ring with readable gaps.
-      const petals = (enraged ? 10 : 8) + Math.min(2, this.livingParts)
-      const offset = this.turn * 0.48
-      for (let i = 0; i < petals; i += 1) {
-        const a = offset + i * Math.PI * 2 / petals
-        const speed = i % 2 === 0 ? 175 : 140
-        this.spawnBullet(this.x + Math.cos(a) * this.radius, this.y + Math.sin(a) * this.radius, a, speed, i % 2 === 0 ? 'hex' : 'orb', i % 2 === 0 ? this.color : COLORS.gold, 2.5)
+    } else if (this.kind === 'spiral') {
+      this.firePetals(false)
+    }
+  }
+
+  // A pair reads as one obstacle. The second bloom slides into the first gaps.
+  private firePetals(second: boolean): void {
+    const count = 4 + Math.ceil(this.livingParts / 2) + Number(this.enraged)
+    const step = Math.PI * 2 / count
+    const offset = this.turn * 0.48 + (second ? step * 0.45 : 0)
+    for (let i = 0; i < count; i++) {
+      for (const side of [-1, 1]) {
+        const a = offset + i * step + side * 0.055
+        this.spawnBullet(this.x + Math.cos(a) * this.radius, this.y + Math.sin(a) * this.radius,
+          a, second ? 158 : 184, second ? 'orb' : 'hex', this.color, 3.2)
       }
     }
   }
 
-  private updatePrismSweep(progress: number): void {
+  private updateBeamSweep(progress: number): void {
     const dir = this.turn % 2 === 0 ? 1 : -1
-    const sweepSpan = this.enraged ? 0.34 : 0.24
+    const sweepSpan = this.kind === 'clock' ? (this.enraged ? 0.55 : 0.40) : this.enraged ? 0.34 : 0.24
     const currentBase = this.sweepBaseAngle + dir * sweepSpan * progress
     const spokes = this.sweepSpokes
     const h = this.hazards
@@ -545,7 +642,7 @@ export class BossFight {
     }
   }
 
-  update(dt: number, player: Vector & { vx: number; vy: number }, width: number, height: number): void {
+  update(dt: number, player: Vector & { vx: number; vy: number }, width: number, height: number, chrono = 0): void {
     this.age += dt
     this.hitFlash = Math.max(0, this.hitFlash - dt)
     for (const part of this.parts) {
@@ -558,10 +655,19 @@ export class BossFight {
     let aliveBullets = 0
     for (const b of this.bullets) {
       if (b.dead) continue
+      if (this.kind === 'scythe' || this.kind === 'clock' || this.kind === 'tide') {
+        const turnRate = this.kind === 'clock' ? 0.75 : this.kind === 'tide' ? Math.sin(b.life * 5) : -0.48
+        const speed = Math.hypot(b.vx, b.vy)
+        b.angle += turnRate * dt
+        b.vx = Math.cos(b.angle) * speed
+        b.vy = Math.sin(b.angle) * speed
+      }
       b.previousX = b.x
       b.previousY = b.y
-      b.x += b.vx * dt
-      b.y += b.vy * dt
+      const travel = chrono && (player.x - b.x) ** 2 + (player.y - b.y) ** 2 < CHRONO_RADIUS ** 2
+        ? dt * (1 - chrono * 0.2) : dt
+      b.x += b.vx * travel
+      b.y += b.vy * travel
       b.life -= dt
       if (b.life <= 0 || Math.abs(b.x) > halfW || Math.abs(b.y) > halfH) {
         b.dead = true
@@ -583,16 +689,21 @@ export class BossFight {
     }
     if (this.kind === 'lance' && this.phase === 'strike' && this.hazards.length > 0) {
       const path = this.hazards[0]
-      const progress = Math.min(1, 1 - (this.timer - dt) / 0.65)
+      const progress = Math.min(1, 1 - (this.timer - dt) / CADENCE.lance.strike)
       this.x = path.ax + (path.bx - path.ax) * progress
       this.y = path.ay + (path.by - path.ay) * progress
       if (!this.strikeBurstFired && progress >= 0.45) {
         this.strikeBurstFired = true
         this.fireStrikeVolley(player)
       }
-    } else if (this.kind === 'prism' && this.phase === 'strike' && this.hazards.length > 0) {
-      const progress = Math.max(0, Math.min(1, 1 - this.timer / Math.max(0.05, this.phaseDuration)))
-      this.updatePrismSweep(progress)
+    } else if (this.kind === 'spiral' && this.phase === 'strike' && !this.strikeBurstFired) {
+      if (this.timer - dt <= this.phaseDuration * 0.46) {
+        this.firePetals(true)
+        this.strikeBurstFired = true
+      }
+    } else if ((this.kind === 'prism' || this.kind === 'clock') && this.phase === 'strike' && this.hazards.length > 0) {
+      const progress = Math.max(0, Math.min(1, 1 - (this.timer - dt) / Math.max(0.05, this.phaseDuration)))
+      this.updateBeamSweep(progress)
     }
     this.timer -= dt
     this.syncParts()
@@ -600,9 +711,9 @@ export class BossFight {
     if (this.phase === 'warning') {
       this.phase = 'strike'
       this.strikeBurstFired = false
-      this.timer = this.phaseDuration = this.kind === 'lance' ? 0.65 : this.kind === 'swarm' ? 0.68 : this.kind === 'prism' ? 0.52 : 0.44
+      this.timer = this.phaseDuration = CADENCE[this.kind].strike
       if (this.kind !== 'lance') {
-        this.strikeBurstFired = true
+        this.strikeBurstFired = this.kind !== 'spiral'
         this.fireStrikeVolley(player)
       }
     } else if (this.phase === 'strike') {
@@ -614,7 +725,7 @@ export class BossFight {
         this.pattern(player, width, height)
       } else {
         this.phase = 'open'
-        this.timer = this.phaseDuration = this.livingParts === 0 ? 2.15 : 1.85
+        this.timer = this.phaseDuration = CADENCE[this.kind].open + (this.livingParts === 0 ? 0.30 : 0) - Math.min(0.32, Math.max(0, this.stage - 4) * 0.025)
       }
     } else {
       this.turn += 1
@@ -622,7 +733,7 @@ export class BossFight {
       const enraged = this.enraged
       // Breaking wing thrusters gives the player slightly extra windup on lance.
       const thrusterPenalty = this.kind === 'lance' && this.livingParts === 0 ? 0.18 : 0
-      this.timer = this.phaseDuration = (enraged ? 1.15 : 1.4) + thrusterPenalty
+      this.timer = this.phaseDuration = Math.max(0.85, (enraged ? Math.min(1.15, CADENCE[this.kind].warning - 0.14) : CADENCE[this.kind].warning) - Math.max(0, this.stage - 2) * 0.035) + thrusterPenalty
       this.dashChain = this.kind === 'lance' && enraged ? 1 : 0
       this.pattern(player, width, height)
     }
@@ -657,7 +768,109 @@ export class BossFight {
     h.length = 0
     const size = Math.min(width, height)
     const enraged = this.enraged
-    if (this.kind === 'rift') {
+    if (this.kind === 'gate') {
+      const vertical = this.turn % 2 === 0
+      const lanes = Math.min(2, Math.max(1, this.livingParts))
+      for (let i = -lanes; i <= lanes; i++) {
+        // Every second gate leaves a fixed central corridor instead of tracking the ship.
+        if (vertical && i === 0) continue
+        const x = vertical ? Math.sign(i) * (Math.abs(i) - 0.5) * size * 0.26 : p.x
+        const y = p.y + i * size * 0.23
+        h.push(vertical
+          ? { ax: x, bx: x, ay: -height / 2, by: height / 2, radius: size * 0.036, shape: 'band' }
+          : { ax: -width / 2, bx: width / 2, ay: y, by: y, radius: size * 0.036, shape: 'band' })
+      }
+    } else if (this.kind === 'trace') {
+      // Snapshot velocity at warning time. Reversing course escapes the projected trail.
+      for (let i = 0; i <= this.livingParts + 1; i++) {
+        const x = p.x + p.vx * i * 0.18
+        const y = p.y + p.vy * i * 0.18
+        h.push({ ax: x, bx: x, ay: y, by: y, radius: size * (enraged ? 0.09 : 0.07), shape: 'hex' })
+      }
+    } else if (this.kind === 'cage') {
+      h.push({ ax: p.x, bx: p.x, ay: p.y, by: p.y, radius: size * 0.065, shape: 'hex' })
+      for (let i = 0; i < this.livingParts * 2; i++) {
+        const a = this.turn + i * Math.PI / 5
+        const x = p.x + Math.cos(a) * size * 0.22
+        const y = p.y + Math.sin(a) * size * 0.22
+        h.push({ ax: x, bx: x, ay: y, by: y, radius: size * 0.059, shape: 'hex' })
+      }
+    } else if (FORMATIONS[this.kind]) {
+      const reach = Math.hypot(width, height)
+      const aim = Math.atan2(p.y - this.y, p.x - this.x)
+      const sign = this.turn % 2 ? 1 : -1
+      const spot = (x: number, y: number, r = 0.06) =>
+        h.push({ ax: x, ay: y, bx: x, by: y, radius: size * r, shape: 'hex' })
+      const beam = (x: number, y: number, a: number, back = reach, radius = 0.032) =>
+        h.push({ ax: x - back * Math.cos(a), ay: y - back * Math.sin(a),
+          bx: x + reach * Math.cos(a), by: y + reach * Math.sin(a), radius: size * radius, shape: 'band' })
+      switch (this.kind) {
+        case 'scissors':
+          beam(p.x, p.y, sign * 0.56)
+          if (this.livingParts) beam(p.x, p.y, -sign * 0.56)
+          if (enraged) beam(p.x, p.y, Math.PI / 2)
+          break
+        case 'rail':
+          beam(this.x, this.y, aim, 0, 0.062)
+          for (const part of this.parts) if (!part.dead) {
+            beam(part.x, part.y, aim, 0)
+            h[h.length - 1].source = part
+          }
+          break
+        case 'fan':
+          for (let i = 0; i <= this.livingParts; i++) beam(this.x, this.y, aim + sign * i * 0.32, 0)
+          break
+        case 'avalanche':
+          for (let i = -2; i <= 2; i++) {
+            for (let j = -1; j <= 1; j++) spot(p.x + (i + j * sign * 0.5) * size * 0.22, p.y + j * size * 0.2, enraged ? 0.072 : 0.055)
+          }
+          break
+        case 'clock': {
+          this.sweepSpokes = 3 + this.livingParts
+          this.sweepBaseAngle = aim
+          this.sweepReach = reach
+          this.sweepBandRadius = size * 0.024
+          for (let i = 0; i < this.sweepSpokes; i++) beam(this.x, this.y, aim, 0)
+          this.updateBeamSweep(0)
+          break
+        }
+        case 'web':
+          for (let i = -1; i <= 1; i++) {
+            beam(p.x + i * size * 0.32, p.y, Math.PI / 2)
+            if (this.livingParts || !i) beam(p.x, p.y + i * size * 0.32, 0)
+          }
+          break
+        case 'mirror':
+          spot(p.x, p.y, 0.11)
+          spot(-p.x, -p.y, 0.11)
+          beam(0, 0, sign * Math.PI / 4)
+          if (enraged) spot(-p.x, p.y, 0.1)
+          break
+        case 'tide': {
+          const d = Math.hypot(p.x - this.x, p.y - this.y)
+          for (const r of [d, d + size * 0.29]) {
+            for (let i = -4; i <= 4; i++) spot(this.x + r * Math.cos(aim + i * 0.24), this.y + r * Math.sin(aim + i * 0.24))
+          }
+          break
+        }
+        case 'scythe':
+          for (let i = 0; i < 10; i++) {
+            const a = sign * i * 0.32
+            spot(p.x + size * 0.24 * (Math.cos(a) - 1), p.y + size * 0.24 * Math.sin(a))
+          }
+          break
+        case 'comet':
+          for (let i = -4; i <= 4; i++) spot(p.x + i * size * 0.105, p.y + sign * i * size * 0.14, 0.08 + i * 0.012)
+          break
+        case 'siege':
+          spot(p.x, p.y)
+          for (const part of this.parts) if (!part.dead) {
+            beam(part.x, part.y, Math.atan2(p.y - part.y, p.x - part.x), 0, 0.021)
+            h[h.length - 1].source = part
+          }
+          break
+      }
+    } else if (this.kind === 'rift') {
       const bandRadius = size * (this.livingParts > 0 ? 0.064 : 0.052)
       if (enraged && this.turn % 3 === 0) {
         // Phase 2 diagonal X-rift centered on the player for geometric variety!
@@ -808,7 +1021,11 @@ export class BossFight {
 
 export class BossRun {
   readonly stages: { kind: BossKind; color: string; choices: Upgrade[] }[]
-  readonly upgrades: Record<Upgrade, number> = { rapid: 0, engine: 0, impact: 0, reserve: 0, salvo: 0, overclock: 0 }
+  readonly upgrades: Record<Upgrade, number> = {
+    chrono: 0, magnet: 0, rebound: 0, cascade: 0, stun: 0, drill: 0, salvage: 0,
+    close: 0, focus: 0, rage: 0, breach: 0, power: 0, rapid: 0,
+    engine: 0, impact: 0, reserve: 0, salvo: 0, overclock: 0
+  }
   cleared = 0
   approach = BOSS_WAVE_INTERVAL
   waveElapsed = 0
@@ -818,15 +1035,44 @@ export class BossRun {
   celebrationTimer = 0
   celebrationBurstClock = 0
   celebrationBurstIndex = 0
-  celebrationFinal = false
+  drafting = false
   boss: BossFight | null = null
+  private deck: BossKind[] = []
+  private readonly random: () => number
+
   constructor(random: () => number) {
-    const colors = shuffled([COLORS.magenta, COLORS.violet, COLORS.orange, COLORS.red, COLORS.gridHot], random)
-    const kinds = shuffled(Object.keys(BOSS_NAMES) as BossKind[], random)
-    this.stages = kinds.slice(0, 3).map((kind, i) => ({
-      kind,
-      color: colors[i],
-      choices: shuffled(Object.keys(UPGRADES) as Upgrade[], random).slice(0, 2)
-    }))
+    this.random = random
+    this.stages = []
+    this.extend()
+  }
+
+  extend(): void {
+    const colors = shuffled([COLORS.magenta, COLORS.violet, COLORS.orange, COLORS.red, COLORS.gridHot,
+      '#99ff46', '#ff79ae', '#40ffd5', '#ffcb49', '#989aff'], this.random)
+    for (const color of colors.slice(0, 3)) {
+      if (!this.deck.length) {
+        this.deck = shuffled(Object.keys(BOSS_NAMES) as BossKind[], this.random)
+        const last = this.deck.length - 1
+        if (this.deck[last] === this.stages[this.stages.length - 1]?.kind) {
+          ;[this.deck[0], this.deck[last]] = [this.deck[last], this.deck[0]]
+        }
+      }
+      this.stages.push({ kind: this.deck.pop()!, color, choices: this.options() })
+    }
+  }
+
+  options(maxTier = false, fullHull = false, previous: readonly Upgrade[] = []): Upgrade[] {
+    const limits: Partial<Record<Upgrade, number>> = {
+      chrono: 2, magnet: 3, rebound: 1, cascade: 1, stun: 3, rapid: 5, engine: 2, impact: 3, overclock: 3, salvo: maxTier ? 0 : 4,
+      reserve: fullHull ? 0 : 2, drill: 1
+    }
+    const pool = (Object.keys(UPGRADES) as Upgrade[]).filter(k => this.upgrades[k] < (limits[k] ?? Infinity))
+    // Conditional damage remains a viable long-run tradeoff. Keep at least one
+    // card fresh even after every utility upgrade reaches its mechanical cap.
+    const cards = shuffled(pool, this.random)
+    if (previous.includes(cards[0]) && previous.includes(cards[1])) {
+      cards[1] = cards.find(card => !previous.includes(card)) ?? cards[1]
+    }
+    return cards.slice(0, 2)
   }
 }

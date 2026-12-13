@@ -18,7 +18,7 @@ export function sampleDifficulty(elapsed: number, out: Difficulty): void {
   out.batch = Math.min(9, 2 + Math.floor(seconds / 24))
   out.interval = Math.max(0.22, 0.96 - seconds * 0.0034)
   out.speed = Math.min(2.05, 1 + seconds * 0.0042)
-  out.healthBonus = Math.min(3, Math.floor(seconds / 65))
+  out.healthBonus = Math.min(3, Math.floor(seconds / 65)) + Math.floor(Math.max(0, seconds - 195) / 95)
   out.armoredChance = seconds < 42 ? 0 : Math.min(0.11, 0.055 + (seconds - 42) * 0.0003)
   if (out.phase === 'surge') {
     out.batch = Math.min(10, out.batch + 2)

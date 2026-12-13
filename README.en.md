@@ -2,9 +2,9 @@
 
 [简体中文](README.md) · **English**
 
-Geometry Fighter is a portrait arcade shooter for WeChat. Steer with one thumb while the ship tracks nearby threats. The 3.1.1 development build includes Ship Foundry, Boss Expedition, and mode-specific WeChat friend leaderboards. The WeChat game and browser demo use Simplified Chinese by default.
+Geometry Fighter is a portrait arcade shooter for WeChat. Steer with one thumb while the ship tracks nearby threats. The 3.2.0 development build includes Ship Foundry, Boss Expedition, and mode-specific WeChat friend leaderboards. The WeChat game and browser demo use Simplified Chinese by default.
 
-The game uses TypeScript, a custom WebGL 1 vector renderer, offscreen Canvas text, and Web Audio. It runs without a game engine. The current rules, balance values, and verification notes are recorded in the [game design document](docs/game-design.md).
+The game uses TypeScript, a custom WebGL 1 vector renderer, offscreen Canvas text, and Web Audio. It runs without a game engine. See the [endless combat guide](docs/endless.md) for current rules and the [3.1.1 design document](docs/game-design.md) for earlier balance values.
 
 ## Play on WeChat
 
@@ -24,15 +24,15 @@ These frames were captured from the 3.0 development build in the WeChat DevTools
 
 - **Ship Foundry (战机构筑)** opens by default. Collect fragments at full hull to pay for up to three refits costing **16, 32, and 64** fragments, with one refit per sector. Surplus carries forward. The refit screen stays closed from the boss warning through the victory fireworks. After each of the first two bosses, it opens when the fireworks end if your hull is full and you have enough fragments. Otherwise, you can meet the requirements during the next enemy wave.
 - **First refit.** Before you fit an airframe, your pickup radius while moving gradually doubles between 8 and 18 seconds into the run. Choose one of two airframes. Lancer pierces enemy ranks with sustained aim, Shearwing fires from both wings during a strafe, and Wayfarer sends out a pod that fires when you circle back to it. Every refit raises the main gun by one tier. Drag again or press a movement key to resume combat. [Ship build design history](docs/roguelite-airframe-plan-2026-12-09.md)
-- **Boss Expedition (首领远征)** is the classic mode. Select it on the home screen after a run or press **2**. Once the fireworks end after each of the first two bosses, tap a card or press **1** or **2** to choose an upgrade. [Expedition design notes](docs/boss-expedition.md)
-- **Boss encounters.** Both modes draw three of ten bosses per run, with about 30 seconds of enemy waves before each fight. The Fission Core splits at half health. Destroy a smaller core to cancel its blast zone. Against the Swarm Queen, shoot down a diving drone to clear its attack lane. Defeat the third boss to clear the run.
+- **Boss Expedition (首领远征)** is the classic mode. Select it on the home screen after a run or press **2**. Once the fireworks end after each boss, tap a card or press **1** or **2** to choose an upgrade. [Expedition design notes](docs/boss-expedition.md)
+- **Boss encounters.** Both modes cycle through shuffled decks of 24 bosses until hull depletion, with about 30 seconds of enemy waves before each fight. The Fission Core splits at half health. Destroy a smaller core to cancel its blast zone. Against the Swarm Queen, shoot down a diving drone to clear its attack lane. Ship Foundry adds a choice of upgrades after every boss starting with the third. From sector two, fly to the left beacon for an attack escort or the right for a collector. The escort lasts one sector.
 - **Steering and aiming.** Drag in the lower half of the portrait screen. The ship tracks nearby targets, including pursuers behind it. With no target, it fires along the drag direction and remembers that heading when you center the stick. Ship Foundry continues to fire at a locked target when you let go. Boss Expedition stops firing on release. A close pursuit lasting about 1.6 seconds can give a moving ship a 32% speed boost for about 1.25 seconds. Centering or releasing the stick ends the boost.
 - **Keyboard and display.** Use **WASD** or the arrow keys to move in the browser and **P** or **Escape** to pause. Rotate back to portrait to continue if the browser shows the landscape notice. In WeChat, the results screen may show an interstitial if rewarded video is unavailable. Closing the ad or a failed display returns control to the results screen.
 
 ## Hull, salvage, and equipment
 
 - **Hull.** Both modes start at 5 hull. Enemy collisions and normal boss projectiles deal 1 damage. Heavy boss attacks deal 2 after their warning. Taking hull damage grants 1.25 seconds of protection. Hits that leave 2 or 1 hull briefly tint the screen red and show a reminder to collect green fragments for repairs. At 2 hull, the hull bar, arena border, and red chevrons beside your ship pulse together. The pulse speeds up at 1 hull. Reaching zero hull ends the run after the destruction effect. The Hull Expansion card in Boss Expedition increases maximum hull by 1 and restores 1 point, up to a maximum of 7.
-- **Salvage.** Destroyed enemies drop fragments. The three boss bodies drop **24, 36, and 48**, respectively. While damaged, every 6 collected fragments restore 1 hull. Once the hull is full, subsequent fragments count toward the next Ship Foundry refit. Each pickup also raises the score multiplier by one, up to ×999. The HUD shows hull, repair progress, and refit progress. Pickup drops for temporary weapons, shields, and super weapons are currently suspended in both modes.
+- **Salvage.** Destroyed enemies drop fragments. Bosses drop **24** fragments in sector one, **36** in sector two and **48** thereafter. While damaged, every 6 collected fragments restore 1 hull. Once the hull is full, subsequent fragments count toward the next Ship Foundry refit. Each pickup also raises the score multiplier by one, up to ×999. The HUD shows hull, repair progress, and refit progress. Pickup drops for temporary weapons, shields, and super weapons are currently suspended in both modes.
 - **Refit cards.** After choosing an airframe, tap a card or press **1–4**. The first two cards upgrade fire control or armor. The other two offer Echo Vanes and Recovery Fins, or two ways to upgrade the wing module you already have. When every auxiliary shot lands, Fire Control I, II, and III add 25%, 50%, and 75% of the main gun volley’s base damage, respectively. Each armor tier adds one plate that absorbs a hit. Recover one plate per sector by collecting 6 fragments while at full hull or landing 3 main-gun volleys in a single core exposure window. With both fire control and armor installed, the first plate break in each sector charges a counterattack.
 - **Echo Vanes** fire a follow-up shot in the same direction 0.32 seconds after the airframe attack. Split Echo fires two parallel piercing shots. Hunter Echo locks on again before firing a single shot for double echo damage. It also cuts the Slip Counter cooldown to 1.5 seconds.
 - **Recovery Fins** grant a one-hit guard and extend pickup range by one-third while charged. After the guard breaks, wait 8 seconds and collect 6 fragments at full hull to recharge it. Recoil Fins reduce that cost to 3 fragments and trigger an airframe counterattack when the guard breaks. Phase Fins fully restore the guard on a successful Slip Counter, even during the guard cooldown.
@@ -64,7 +64,7 @@ npm run check
 npm run build:wechat
 ```
 
-Import `build/wechat-3-1-1` into WeChat DevTools. To serve the browser preview locally, run the following command.
+Import `build/wechat-3-2-0` into WeChat DevTools. To serve the browser preview locally, run the following command.
 
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory build/web-preview

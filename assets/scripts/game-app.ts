@@ -2,7 +2,7 @@ import { AirframeBuild, BUILD_GOLD, BUILD_TEAL, FLIGHT_MODS, FRAME_NAMES, SLIP_B
 import { drawAirframe } from './airframe-art.ts'
 import { GAME_NAME } from './branding.ts'
 import { drawBoss, drawBossBullets, drawBossOpaqueMasks } from './boss-art.ts'
-import { BOSS_WARNING_LEAD, BossFight, UPGRADES } from './boss-run.ts'
+import { CLOSE_DISTANCE, FOCUS_DISTANCE, CHRONO_RADIUS, BOSS_WARNING_LEAD, BossFight, UPGRADES } from './boss-run.ts'
 import type { BossKind } from './boss-run.ts'
 // allow: SIZE_OK — one scene-owned state surface keeps the frame loop flat.
 // Standalone game shell: simulation, firework VFX, audio, and touch logic stay
@@ -132,6 +132,21 @@ function refitColor(build: AirframeBuild, i: number): string {
   return i === 0 ? BUILD_GOLD : BUILD_TEAL
 }
 const BOSS_TACTICS = {
+  gate: '横墙换道，竖墙守中',
+  trace: '反向摆脱预测轨迹',
+  cage: '从缺口离开包围圈',
+  scissors: '沿夹角脱离交点',
+  rail: '侧移避开轨道',
+  fan: '贴近扇面外侧',
+  avalanche: '穿过交错冰阵',
+  clock: '跟随指针转向',
+  web: '斜穿网格',
+  mirror: '避开镜像落点',
+  tide: '在双环间停留',
+  scythe: '绕过弧形刀锋',
+  comet: '横穿彗星尾迹',
+  siege: '拆塔减少交叉火力',
+
   rift: '避开光束通道',
   orbit: '从弹幕缺口穿过',
   mine: '绕开雷区',
@@ -139,7 +154,7 @@ const BOSS_TACTICS = {
   prism: '跟着光束间隙移动',
   vortex: '逆着引力飞行',
   twin: '避开核心间的连线光束',
-  spiral: '沿螺旋弹幕的缺口移动',
+  spiral: '穿过两轮错位弹组',
   fission: '半血分裂，优先击破子核',
   swarm: '击落蜂机，解除俯冲预警'
 } as const
@@ -197,6 +212,9 @@ const PACKED_ENEMY_COLORS: Readonly<Record<keyof typeof ENEMY_ART_COLOR, number>
   grunt: parseHexRgb(ENEMY_ART_COLOR.grunt),
   weaver: parseHexRgb(ENEMY_ART_COLOR.weaver),
   spinner: parseHexRgb(ENEMY_ART_COLOR.spinner),
+  flanker: parseHexRgb(ENEMY_ART_COLOR.flanker),
+  pouncer: parseHexRgb(ENEMY_ART_COLOR.pouncer),
+  interceptor: parseHexRgb(ENEMY_ART_COLOR.interceptor),
   snake: parseHexRgb(ENEMY_ART_COLOR.snake),
   rocket: parseHexRgb(ENEMY_ART_COLOR.rocket),
   repulsar: parseHexRgb(ENEMY_ART_COLOR.repulsar),
@@ -774,7 +792,7 @@ export class GameApp {
     }
     if (this.world.expedition?.choosing) {
       if (this.world.state === 'paused') this.world.state = 'playing'
-      else if (this.world.build && this.world.state === 'playing') {
+      else if (this.world.build && !this.world.expedition.drafting && this.world.state === 'playing') {
         if (this.fingers.size === 1) {
           const index = this.refitCards(this.world.build).findIndex(card => Math.abs(worldPoint.x) <= card.width / 2 && Math.abs(worldPoint.y - card.y) <= card.height / 2)
           this.pickForgeUpgrade(index)
@@ -840,7 +858,7 @@ export class GameApp {
       }
     }
     if (!held && this.world.expedition?.choosing && (key === '1' || key === '2' || ((key === '3' || key === '4') && this.world.build?.frame))) {
-      if (this.world.build) this.pickForgeUpgrade(Number(key) - 1)
+      if (this.world.build && !this.world.expedition.drafting) this.pickForgeUpgrade(Number(key) - 1)
       else this.world.chooseUpgrade(Number(key) - 1)
       this.hudClock = 0
       return
@@ -947,8 +965,7 @@ export class GameApp {
   private resultMessage(): string {
     const build = this.world.build
     if (build) {
-      const success = this.world.expedition?.cleared === 3
-      const title = success ? EXPEDITION_RESULT.cleared : EXPEDITION_RESULT.ended
+      const title = '首领击破 ' + (this.world.expedition?.cleared ?? 0)
       if (!build.frame) return title
       const hull = FRAME_NAMES[build.frame]
       if (build.mod) {
@@ -959,7 +976,7 @@ export class GameApp {
       return `${title}\n${hull} · 火控 ${build.fire} / 装甲 ${build.armor} · ${stat}`
     }
     const cleared = this.world.expedition?.cleared ?? 0
-    return cleared === 3 ? `${EXPEDITION_RESULT.cleared}\n已击破全部首领` : `${EXPEDITION_RESULT.ended}\n首领击破 ${cleared}/3`
+    return `${EXPEDITION_RESULT.ended}\n首领击破 ${cleared}`
   }
 
   private showRanking(mode: GameMode = this.world.mode): void {
@@ -1181,7 +1198,7 @@ export class GameApp {
     this.updateHighScoreFlash(dt)
     this.processWorldEvents(this.world.consumeEvents())
     if (this.world.state === 'gameover' && !this.leaderboardPanel.visible && !this.demoMode) this.showResults()
-    if (!(this.world.build && this.world.expedition?.choosing)) this.updateVisualState(this.frameDt)
+    if (!(this.world.build && this.world.expedition?.choosing && !this.world.expedition.drafting)) this.updateVisualState(this.frameDt)
     this.updateFeedback(dt)
     this.updateInterface(dt)
     this.render()
@@ -1263,6 +1280,11 @@ export class GameApp {
         this.effects.spawnFlare(event.x, event.y, blocked ? 14 : 20, event.color, 0.08, 0.65)
         this.synth.cue(blocked ? 'block' : 'hit')
       } else if (event.kind === 'kill') {
+        if (event.enemyKind === 'snake' && event.amount === 0) {
+          this.effects.spawnShatter(event.x, event.y, 8, event.color, 5, 155)
+          this.effects.spawnFlare(event.x, event.y, 18, COLORS.white, 0.08, 0.65)
+          continue
+        }
         const count = Math.floor((event.weight > 0 ? event.weight : 42) * 1.25)
         const rgb = hexToRgb(event.color)
         const radius = event.enemyKind ? ENEMY_ART_RADIUS[event.enemyKind] * COMBAT_ART_SCALE : 20
@@ -1283,7 +1305,7 @@ export class GameApp {
           strength: Math.min(34, 16 + count * 0.2), color: event.color, bandWidth: 6.5
         })
         this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 185 + count * 0.9, 320 + count * 3.8, rgb.r, rgb.g, rgb.b, 0.72)
-        if (event.amount >= 500 || this.world.killChain >= 8) {
+        if (event.amount >= 500 || (event.amount > 0 && this.world.killChain >= 8)) {
           this.effects.spawnPopup(event.x, event.y + 8, `+${event.amount}`, event.color, event.amount >= 5000 ? 1.18 : 0.92, 0.72)
         }
         this.shakeIntensity = Math.max(this.shakeIntensity, Math.min(6.5, 1.8 + count * 0.045))
@@ -1373,12 +1395,13 @@ export class GameApp {
         this.synth.cue('split')
       } else if (event.kind === 'boss_part') {
         const rgb = hexToRgb(event.color)
-        this.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.gold, count: 64, minSpeed: 160, maxSpeed: 680, duration: 0.7, width: 3.6 })
+        this.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.gold, count: 32, minSpeed: 160, maxSpeed: 480, duration: 0.45, width: 3.0 })
         this.effects.spawnShatter(event.x, event.y, 26, COLORS.gold, 8, 340)
         this.effects.spawnFlare(event.x, event.y, 76, COLORS.white, 0.16, 1.12)
         this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 10, speed: 740, life: 0.54, strength: 48, color: COLORS.gold, bandWidth: 11 })
         this.gridLattice.applyExplosion(this.gridLayout, GRID_SPACING, event.x, event.y, 320, 780, rgb.r, rgb.g, rgb.b, 0.9)
-        if (event.text) this.effects.spawnPopup(event.x, event.y + 16, event.text, COLORS.gold, 1.15, 0.95)
+        // The HUD already shows remaining parts. Keep the firing lane clear.
+        if (!this.world.expedition?.boss && event.text) this.effects.spawnPopup(event.x, event.y + 16, event.text, COLORS.gold, 1.15, 0.95)
         this.addShake(8)
         this.chromaIntensity = Math.max(this.chromaIntensity, 0.009)
         bossCue ??= 'part'
@@ -1444,6 +1467,10 @@ export class GameApp {
           secondaryColor: COLORS.cyan, count: event.color === BUILD_GOLD ? 7 : 5, minSpeed: 70, maxSpeed: 190, duration: 0.28, width: 3.0, bounce: false })
         streak = Math.max(streak, event.amount)
       } else if (event.kind === 'milestone') {
+        if (this.world.expedition?.boss) {
+          this.synth.cue('milestone')
+          continue
+        }
         const rgb = hexToRgb(COLORS.hud)
         this.effects.spawnShockwave({ x: event.x, y: event.y, radius: 16, speed: 540, life: 0.55, strength: 28, color: COLORS.hud, bandWidth: 20 })
         this.effects.spawnPopup(event.x, event.y + 20, `×${event.amount}!`, COLORS.hud, 1.35, 1.05)
@@ -1642,7 +1669,7 @@ export class GameApp {
     const renderer = this.renderer
     const deathPaused = this.world.inDeathPause
     renderer.begin()
-    const inHangar = Boolean(this.world.build && this.world.expedition?.choosing && this.world.state === 'playing')
+    const inHangar = Boolean(this.world.build && this.world.expedition?.choosing && !this.world.expedition.drafting && this.world.state === 'playing')
     // The HUD keeps pulsing while damaged. Only a new hit can flash the screen.
     const { hull, elapsed } = this.world
     const danger = hull > 0 && hull <= 2 && this.world.player.alive && this.world.state === 'playing' &&
@@ -1972,7 +1999,7 @@ export class GameApp {
       PROJECTILE_ART.coreWidth * 1.35,
       PACKED_BULLET_GLOW,
       PACKED_CYAN,
-      250,
+      this.world.expedition?.boss?.bullets.length ? 180 : 250,
       0.88,
       this.drawSpecialBullet
     )
@@ -2040,6 +2067,11 @@ export class GameApp {
     }
     const forwardX = Math.cos(bullet.angle)
     const forwardY = Math.sin(bullet.angle)
+    if (this.world.expedition?.boss?.bullets.length && (bullet.kind === 'shard' || bullet.kind === 'ricochet')) {
+      renderer.setColor(COLORS.cyan, 150)
+      renderer.spark(bullet.x, bullet.y, bullet.x - forwardX * 14, bullet.y - forwardY * 14, 3.6, 0.82)
+      return
+    }
     if (bullet.kind === 'cluster') {
       const r = bullet.radius * 1.45
       renderer.setColor(WEAPON_PICKUP_ART.split, 240)
@@ -2172,6 +2204,17 @@ export class GameApp {
     for (const pickup of this.world.weaponPickups) if (!pickup.dead) this.drawWeaponPickup(renderer, pickup)
     for (const supply of this.world.supplies) if (!supply.dead) this.drawSupply(renderer, supply)
     for (const wing of this.world.wingmen) if (wing.life > 0) this.drawWingman(renderer, wing)
+    for (const beacon of this.world.rescue) {
+      this.drawAlly(renderer, beacon)
+      renderer.setWidth(2.4)
+      renderer.setColor(COLORS.gold, beacon.life < 3 ? 155 + 90 * Math.sin(this.time * 16) : 220)
+      renderer.neonPolygon(POLY_6, beacon.x, beacon.y, 34, this.time, 0.9)
+      renderer.shockRing(beacon.x, beacon.y, 48 + 8 * Math.sin(this.time * 5), 4, 0.65)
+    }
+    if (this.world.expedition?.boss && this.world.expedition.upgrades.chrono) {
+      renderer.setColor('#77eaff', 85)
+      renderer.shockRing(this.world.player.x, this.world.player.y, CHRONO_RADIUS, 2, 0.55)
+    }
     for (const ally of this.world.allies) if (ally.life > 0) this.drawAlly(renderer, ally)
     this.drawSupport(renderer)
     if (this.world.player.alive) {
@@ -2360,10 +2403,19 @@ export class GameApp {
   }
 
   private drawAimReticle(renderer: VectorRenderer, target: Vector): void {
+    if (target === this.world.aimedSegment) {
+      renderer.setWidth(2.2)
+      renderer.setColor(COLORS.white, 245)
+      renderer.neonPolygon(POLY_4, target.x, target.y, 13, 0, 0.88)
+      return
+    }
+    const upgrades = this.world.expedition?.upgrades
+    const distance = Math.hypot(target.x - this.world.player.x, target.y - this.world.player.y)
+    const bonus = upgrades && ((upgrades.close && distance <= CLOSE_DISTANCE) || (upgrades.focus && distance >= FOCUS_DISTANCE))
     const r = (22 + Math.sin(this.time * 12) * 2.5) * this.unitsPerCssPixel
     const len = 7 * this.unitsPerCssPixel
     renderer.setWidth(2.6 * this.unitsPerCssPixel)
-    renderer.setColor(COLORS.cyan, 135)
+    renderer.setColor(bonus ? COLORS.gold : COLORS.cyan, bonus ? 225 : 135)
     for (let corner = 0; corner < 4; corner += 1) {
       const a = corner * Math.PI * 0.5 + this.time * 1.6
       const cx = target.x + Math.cos(a) * r
@@ -2768,7 +2820,13 @@ export class GameApp {
     renderer.setWidth(stroke)
     renderer.setPackedColor(packedColor, alphaValue)
 
-    if (enemy.kind === 'wanderer') {
+    if (enemy.kind === 'flanker' || enemy.kind === 'interceptor' || enemy.kind === 'pouncer') {
+      const charging = enemy.kind === 'pouncer' && enemy.age % 2.4 > 1.25
+      const shape = enemy.kind === 'flanker' ? POLY_6 : enemy.kind === 'interceptor' ? POLY_3 : POLY_4
+      renderer.neonPolygon(shape, enemy.x, enemy.y, radius, enemy.angle, 0.94)
+      renderer.neonPolygon(POLY_3, enemy.x, enemy.y, radius * 0.55, enemy.angle, 0.92)
+      if (charging) renderer.neonPolygon(POLY_4, enemy.x, enemy.y, radius * (1.6 + 0.22 * Math.sin(enemy.age * 30)), enemy.angle, 0.84)
+    } else if (enemy.kind === 'wanderer') {
       // Canonical GW Violet 4-Blade Pinwheel (2 trig calls total instead of 32!).
       let cx = Math.cos(enemy.angle)
       let cy = Math.sin(enemy.angle)
@@ -3094,7 +3152,7 @@ export class GameApp {
     }
 
     const systems = this.labelOf('buildStatus')
-    const build = world.build
+    const build = world.expedition?.drafting ? null : world.build
     const salvage = this.labelOf('salvage')
     salvage.visible = Boolean(fighting && !panelVisible && build && !choosingNow)
     if (salvage.visible && build) {
@@ -3148,13 +3206,13 @@ export class GameApp {
             ? `首领接近 · ${countdown} 秒`
             : `清剿敌群 · 首领 ${countdown} 秒后到达`
       const waveNumber = Math.min(world.wave, run.stages.length)
-      const wave = `波次 ${waveNumber}/3`
+      const wave = `波次 ${waveNumber}`
       const next = '首领已击破 · 选择升级'
-      status.setText(`${wave}   ×${world.multiplier}\n${run.choosing && world.build ? '等待改装' : run.choosing ? next : phase}`)
+      status.setText(`${wave}   ×${world.multiplier}\n${run.choosing && !run?.drafting && world.build ? '等待改装' : run.choosing ? next : phase}`)
     } else {
       const highest = this.rankCollection.highestRank
       const rankLine = highest ? `${highest.grade} · ${highest.title}` : '准备出击'
-      status.setText(`波次 1/3\n${rankLine}`)
+      status.setText(`无尽远征\n${rankLine}`)
     }
 
     const title = this.labelOf('title')
@@ -3223,16 +3281,18 @@ export class GameApp {
       const card = forgeCards[i + 2]
       note.visible = Boolean(card)
       if (!card || !build) continue
-      note.setText(build.modNote(i + 2, world.wave < 3))
+      note.setText(build.modNote(i + 2, true))
       note.setColor('#bfcecc')
       note.x = 76
       note.y = card.y - (compact ? 36 : 40)
     }
     for (const [i, name] of (['leftUpgrade', 'rightUpgrade'] as const).entries()) {
       const label = this.labelOf(name)
-      label.visible = choosing && !world.build
+      label.visible = choosing && !build
       if (label.visible && run) {
-        const [upgrade, detail] = UPGRADES[run.stages[run.cleared - 1].choices[i]]
+        const card = run.stages[run.cleared - 1].choices[i]
+        const [name, detail] = UPGRADES[card]
+        const upgrade = run.upgrades[card] ? name + ' ×' + (run.upgrades[card] + 1) : name
         label.setText((i + 1) + ' · ' + upgrade + '\n' + detail)
         label.setColor(i === 0 ? COLORS.cyan : COLORS.violet)
         label.x = i === 0 ? -154 : 154
@@ -3243,12 +3303,15 @@ export class GameApp {
       this.labelOf('message').visible = false
       prompt.visible = true
       prompt.y = 54
-      prompt.setText('选择战机升级')
+      if (run?.drafting) {
+        const next = run.stages[run.cleared].kind
+        prompt.setText(world.bossName(next) + ' · ' + BOSS_TACTICS[next])
+      } else prompt.setText('选择战机升级')
     }
     const heading = this.labelOf('refitTitle')
     const briefing = this.labelOf('refitHint')
-    heading.visible = briefing.visible = Boolean(choosing && world.build)
-    if (choosing && world.build && run) {
+    heading.visible = briefing.visible = Boolean(choosing && !run?.drafting && world.build)
+    if (choosing && !run?.drafting && world.build && run) {
       // Text surfaces put the first line at the top of the raster.
       const subtitleY = compact ? 222 : world.build.frame ? 324 : 184
       prompt.y = subtitleY - (prompt.config.height - prompt.config.lineHeight) / 2

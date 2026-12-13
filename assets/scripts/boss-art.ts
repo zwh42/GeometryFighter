@@ -1,3 +1,4 @@
+import { FORMATIONS } from './boss-run.ts'
 import type { BossBullet, BossFight, BossPart } from './boss-run.ts'
 import { COLORS } from './design-tokens.ts'
 import type { VectorRenderer } from './renderer.ts'
@@ -15,6 +16,13 @@ const TRI_POLY = makeRegular(3)
 const DIAMOND_POLY = makeRegular(4)
 const HEX_POLY = makeRegular(6)
 const OCT_POLY = makeRegular(8, Math.PI / 8)
+
+const FORMATION_HULLS = {
+  scissors: TRI_POLY, rail: DIAMOND_POLY, mirror: HEX_POLY, comet: OCT_POLY,
+  trace: TRI_POLY, fan: DIAMOND_POLY, clock: OCT_POLY, scythe: HEX_POLY,
+  gate: DIAMOND_POLY, cage: OCT_POLY, web: HEX_POLY, siege: TRI_POLY,
+  tide: HEX_POLY, avalanche: TRI_POLY
+}
 
 const RIFT_RIGHT_HALF: readonly number[] = [0.06, 1.05, 0.96, 0.42, 0.56, 0, 0.96, -0.42, 0.06, -1.05, 0.3, -0.34, 0.14, 0, 0.3, 0.34]
 const RIFT_LEFT_HALF: readonly number[] = [-0.06, 1.05, -0.96, 0.42, -0.56, 0, -0.96, -0.42, -0.06, -1.05, -0.3, -0.34, -0.14, 0, -0.3, 0.34]
@@ -282,7 +290,21 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
   }
 
   // Distinct multi-layered geometric chassis per BossKind!
-  if (boss.kind === 'rift') {
+  const arms = FORMATIONS[boss.kind]
+  if (arms) {
+    const frame = FORMATION_HULLS[boss.kind as keyof typeof FORMATION_HULLS]
+    r.setWidth(3.6)
+    r.setColor(hullColor, 250)
+    const rotation = spin * (enraged ? 0.8 : 0.36)
+    r.neonPolygon(frame, x, y, radius, rotation, 0.94)
+    for (let i = 0; i < arms; i++) {
+      const a = rotation + i * Math.PI * 2 / arms
+      const d = radius * (opening ? 1.12 : 0.79)
+      r.neonPolygon(TRI_POLY, x + Math.cos(a) * d, y + Math.sin(a) * d, radius * 0.39, a, 0.86)
+    }
+    r.setColor(opening ? COLORS.white : COLORS.gold, 235)
+    r.neonPolygon(DIAMOND_POLY, x, y, radius * 0.48, -spin, 0.92)
+  } else if (boss.kind === 'rift') {
     const splitGap = (opening ? 0.34 : enraged ? 0.14 : 0.04) * radius
     const c = Math.cos(spin * 0.4)
     const s = Math.sin(spin * 0.4)

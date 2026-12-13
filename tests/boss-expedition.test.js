@@ -17,7 +17,7 @@ test('each expedition draws distinct bosses, colors and upgrade pairs, and a see
   const routes = new Set()
   const colors = new Map()
   const bossKinds = Object.keys(BOSS_NAMES)
-  assert.equal(bossKinds.length, 10, 'expedition roster includes all 10 boss archetypes')
+  assert.equal(bossKinds.length, 24)
   for (let seed = 1; seed <= 512; seed++) {
     const { stages } = start(Math.imul(seed, 2654435761) >>> 0).expedition
     assert.equal(new Set(stages.map(s => s.kind)).size, 3)
@@ -29,9 +29,9 @@ test('each expedition draws distinct bosses, colors and upgrade pairs, and a see
     }
     routes.add(stages.map(s => s.kind).join('/'))
   }
-  assert.ok(routes.size > 250, `10 bosses produce rich route variety (${routes.size})`)
+  assert.ok(routes.size > 250, `24 bosses produce rich route variety (${routes.size})`)
   assert.equal(colors.size, bossKinds.length)
-  for (const kind of bossKinds) assert.equal(colors.get(kind).size, 5, kind)
+  for (const kind of bossKinds) assert.equal(colors.get(kind).size, 10, kind)
   assert.deepEqual(start().expedition.stages, start().expedition.stages)
 })
 
@@ -55,13 +55,17 @@ test('every boss telegraphs the attack and a resize gives a fresh warning withou
     assert.equal(boss.timer, 1.2)
     world.state = 'playing'
     for (let i = 0; i < 180; i++) world.update(1 / 60, idle)
+    if (kind === 'gate') {
+      assert.equal(world.hull, START_HULL, 'the second gate leaves the center clear')
+      for (let i = 0; i < 220; i++) world.update(1 / 60, idle)
+    }
     assert.ok(world.hull < START_HULL, kind + ' can damage a stationary unprotected ship')
     assert.equal(boss.health, health)
   }
   assert.equal(hazardTouches({ ax: 0, ay: 0, bx: 0, by: 0, radius: 12 }, { x: 18, y: 0 }, 6), true)
 })
 
-test('a single-thumb run can clear all stages and choose exactly one upgrade at each stop', () => {
+test('a single-thumb run can continue past the third boss and choose exactly one upgrade at each stop', () => {
   for (const fps of [30, 60, 120]) {
     const world = start(3)
     const run = world.expedition
@@ -75,15 +79,17 @@ test('a single-thumb run can clear all stages and choose exactly one upgrade at 
         choices.push(run.stages[run.cleared - 1].choices[0])
         assert.equal(world.chooseUpgrade(0), true)
         assert.equal(world.chooseUpgrade(0), false)
+        if (world.wave === 4) break
       }
       const angle = world.elapsed * 1.3
       world.update(1 / fps, { ...idle, engaged: true, move: { x: Math.cos(angle), y: Math.sin(angle) } })
       world.consumeEvents()
     }
-    assert.equal(world.state, 'gameover')
+    assert.equal(world.state, 'playing')
+    assert.equal(world.wave, 4)
     assert.equal(run.cleared, 3)
-    assert.equal(choices.length, 2)
-    assert.equal(Object.values(run.upgrades).reduce((a, b) => a + b), 2)
+    assert.equal(choices.length, 3)
+    assert.equal(Object.values(run.upgrades).reduce((a, b) => a + b), 3)
     assert.ok(world.score >= 72000)
     world.reset(1)
     assert.equal(world.expedition.cleared, 0)
@@ -284,4 +290,101 @@ test('geometric bosses construct destructible sub-parts, stagger on armor break,
     assert.ok(r.instanceCount > 15, `${kind} emits rich geometric primitives`)
     assert.ok(r.expand() > 0)
   }
+})
+
+test('both modes continue through two full decks with live drafts and no automatic ending', () => {
+  for (const mode of ['forge', 'expedition']) {
+    const world = start()
+    world.reset(184, mode)
+    const run = world.expedition
+    const deck = []
+    for (let stage = 0; stage < 49; stage++) {
+      if (run.choosing) {
+        assert.ok(world.chooseUpgrade(0))
+        world.update(1 / 60, { ...idle, engaged: true })
+      }
+      run.approach = 0
+      world.update(1 / 60, idle)
+      const boss = run.boss
+      assert.ok(boss, JSON.stringify({mode,stage,choosing:run.choosing,waiting:world.awaitingPilot}))
+      deck.push(boss.kind)
+      boss.health = 0
+      world.update(1 / 60, idle)
+      for (let i = 0; i < 90 && run.celebrationTimer > 0; i++) world.update(1 / 30, idle)
+      if (mode === 'expedition' || stage >= 2) {
+        assert.ok(run.drafting)
+        assert.equal(new Set(run.stages[stage].choices).size, 2)
+        assert.ok(world.chooseUpgrade(stage % 2))
+      }
+      assert.equal(world.wave, stage + 2)
+      assert.equal(world.state, 'playing')
+      assert.ok(run.stages[run.cleared])
+      world.consumeEvents()
+    }
+    assert.equal(new Set(deck.slice(0, 24)).size, 24)
+    assert.equal(new Set(deck.slice(24, 48)).size, 24)
+    assert.notEqual(deck[23], deck[24])
+    assert.notEqual(deck[47], deck[48])
+  }
+})
+
+test('a siege turret loses its own warning immediately when destroyed', () => {
+  const boss = new BossFight('siege', '#ffffff', 10)
+  boss.layout(720, 1400, 1)
+  boss.update(1.21, { x: 0, y: -100, vx: 0, vy: 0 }, 720, 1400)
+  assert.equal(boss.hazards.length, 5)
+  const part = boss.parts[1]
+  boss.damagePart(part, part.health)
+  assert.equal(boss.hazards.length, 4)
+  assert.ok(boss.hazards.every(h => h.source !== part))
+})
+
+test('periodic weapon upgrades overlap on the same volley', () => {
+  const world = start()
+  Object.assign(world.expedition.upgrades, { rebound: 1, cascade: 1, drill: 1 })
+  for (let n = 1; n <= 30; n++) {
+    world.bullets.length = 0
+    world.fire(0)
+    assert.equal(world.bullets.filter(b => b.fragmentsOnImpact).length, Number(n % 5 === 0))
+    assert.ok(world.bullets.every(b => b.pierces === (n % 3 === 0)))
+    assert.ok(world.bullets.every(b => (b.kind === 'ricochet') === (n % 2 === 0)))
+  }
+})
+
+test('rescue offers one optional escort per sector and clears it after the fight', () => {
+  for (const choice of [0, 1, -1]) {
+    const world = start()
+    const run = world.expedition
+    run.cleared = 1
+    run.approach = 24.01
+    world.update(0.02, idle)
+    assert.equal(world.rescue.length, 2)
+    if (choice >= 0) {
+      world.player.x = world.rescue[choice].x
+      world.player.y = world.rescue[choice].y
+      world.update(0.02, idle)
+      assert.equal(world.allies.length, 1)
+      assert.equal(world.allies[0].role, choice ? 'collector' : 'attack')
+    } else {
+      world.player.invulnerable = 100
+      for (let i = 0; i < 310; i++) world.update(1 / 30, idle)
+      assert.equal(world.allies.length, 0)
+    }
+    assert.equal(world.rescue.length, 0)
+    run.approach = 0
+    world.update(0.02, idle)
+    run.boss.health = 0
+    for (let i = 0; i < 80; i++) world.update(1 / 30, idle)
+    assert.ok(world.chooseUpgrade(0))
+    assert.equal(world.allies.length, 0)
+  }
+})
+
+test('chrono slows only nearby bullets and preserves warning time', () => {
+  const boss = new BossFight('rift', '#fff', 0)
+  boss.layout(720, 1400, 1)
+  for (const x of [80, 200]) boss.spawnBullet(x, 0, 0, 100, 'orb', '#fff')
+  boss.update(0.1, { x: 0, y: 0, vx: 0, vy: 0 }, 720, 1400, 2)
+  assert.deepEqual(boss.bullets.map(b => b.x), [86, 210])
+  assert.ok(Math.abs(boss.timer - 1.1) < 1e-8)
 })

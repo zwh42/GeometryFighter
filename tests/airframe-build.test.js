@@ -81,6 +81,11 @@ test('playing a full forge run freezes each of its three refits and waits for fr
         w.update(1, idle)
         assert.equal(w.elapsed, elapsed)
         assert.equal(w.chooseUpgrade(9), false)
+        if (w.expedition.drafting) {
+          assert.ok(w.chooseUpgrade(0))
+          assert.equal(w.wave, 4)
+          break
+        }
         const salvage = w.build.salvage
         const cost = w.build.refitCost
         const boss = w.expedition.boss
@@ -106,7 +111,7 @@ test('playing a full forge run freezes each of its three refits and waits for fr
     }
     assert.deepEqual(stops, [16, 32, 64])
     assert.equal(w.expedition.cleared, 3)
-    assert.equal(w.state, 'gameover')
+    assert.equal(w.state, 'playing')
     assert.deepEqual([w.build.frame, w.build.fire, w.build.armor], ['lance', 2, 1])
     w.reset(1)
     assert.equal(w.build, null)
@@ -222,12 +227,15 @@ test('boss wrecks scatter 24, 36 and 48 fragments that fund refits only on colle
     assert.equal(w.multiplier, 1 + fragments)
     assert.equal(run.choosing, false, 'the celebration finishes before opening a refit')
     for (let i = 0; i < 180 && run.celebrationTimer > 0; i++) w.update(1 / 60, idle)
-    assert.equal(run.choosing, stage < 2)
+    assert.equal(run.choosing, true)
     if (stage < 2) {
       assert.ok(w.chooseUpgrade(1))
       assert.equal(w.build.salvage, salvage - 32)
     } else {
-      assert.equal(w.state, 'gameover')
+      assert.ok(run.drafting)
+      assert.ok(w.chooseUpgrade(0))
+      assert.equal(w.state, 'playing')
+      assert.equal(w.wave, 4)
     }
   }
 })

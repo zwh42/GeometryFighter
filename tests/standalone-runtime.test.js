@@ -1030,7 +1030,7 @@ test('hull HUD shows repairs separately from banked refit fragments and the hull
   assert.equal(app.labelOf('salvage').string, '改装碎片 3/16')
 })
 
-test('final defeat copy persists in the result title and expedition victory shows triumph copy', () => {
+test('final defeat copy persists in the result title even after the third boss', () => {
   const {DEATH_COPY} = require('../assets/scripts/design-tokens.ts')
   const {app} = makeApp()
   app.startMode()
@@ -1050,7 +1050,7 @@ test('final defeat copy persists in the result title and expedition victory show
   app.world.expedition.cleared = 3
   app.world.state = 'gameover'
   app.update(0)
-  assert.ok(app.leaderboardPanel.labels.some(label => label.visible && label.string === '远征通关'))
+  assert.ok(app.leaderboardPanel.labels.some(label => label.visible && label.string === '首领击破 3'))
 })
 
 test('nonfatal hits keep the expedition in combat and only zero hull records a result', () => {
@@ -1803,4 +1803,20 @@ test('guard depletion, armor contact and hull damage have separate cues', () => 
   app.synth.cue = name => heard.push(name)
   app.processWorldEvents(world.consumeEvents())
   assert.deepEqual(heard, ['shieldBreak', 'shield', 'damage'])
+})
+
+test('every boss renders warning, strike and enraged projectiles in browser preview', () => {
+  const { BOSS_NAMES } = require('../assets/scripts/boss-run.ts')
+  const { app } = makeApp()
+  for (const kind of Object.keys(BOSS_NAMES)) {
+    app.runHandsFreeDemo('boss', kind)
+    const w = app.world
+    const boss = w.expedition.boss
+    boss.health = boss.maxHealth * 0.4
+    for (const dt of [1.21, 1.17, 0.08]) {
+      boss.update(dt, w.player, w.width, w.height)
+      app.render()
+    }
+    assert.equal(boss.phase, 'strike', kind)
+  }
 })

@@ -12,8 +12,8 @@ function worldAt(seconds, random = 0) {
   return world
 }
 
-test('durability grows at interval boundaries, stays capped, and never heals existing enemies', () => {
-  for (const [time, bonus] of [[0, 0], [64.99, 0], [65, 1], [129.99, 1], [130, 2], [195, 3], [3600, 3]]) {
+test('durability grows at interval boundaries, slows after 195 seconds, and never heals existing enemies', () => {
+  for (const [time, bonus] of [[0, 0], [64.99, 0], [65, 1], [129.99, 1], [130, 2], [195, 3], [290, 4], [3600, 38]]) {
     const world = worldAt(time, 0.99)
     for (const [kind, base] of [['grunt',1],['snake',2],['repulsar',2],['blackhole',12]]) {
       const enemy = world.spawnEnemy(kind, 300, 400)

@@ -312,7 +312,7 @@ test('standalone projectiles, enemies, allies, and super supplies use the curren
     detonationSpokes: 6, detonationInner: 3, detonationOuter: 11, alliesRadius: 9, iconRadius: 2.8
   })
   assert.deepEqual(ENEMY_ART_RADIUS, {
-    wanderer: 11, grunt: 13, weaver: 14, spinner: 14.5, snake: 15, rocket: 15.5, repulsar: 17.5, blackhole: 25, mutator: 15, proton: 7.5
+    wanderer: 11, grunt: 13, weaver: 14, spinner: 14.5, flanker: 15, pouncer: 15, interceptor: 16, snake: 15, rocket: 15.5, repulsar: 17.5, blackhole: 25, mutator: 15, proton: 7.5
   })
 })
 
