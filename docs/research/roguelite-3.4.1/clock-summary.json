@@ -1,0 +1,32 @@
+{
+  "seeds": 48,
+  "hz": 60,
+  "limit": 120,
+  "current": {
+    "n": 96,
+    "entered": 96,
+    "opponents": 23,
+    "near": 89,
+    "automatic": 0,
+    "natural": 18,
+    "slowed": 18,
+    "hullDamage": 131,
+    "cleared": 92
+  },
+  "preview": {
+    "n": 96,
+    "entered": 96,
+    "opponents": 23,
+    "near": 89,
+    "automatic": 89,
+    "natural": 17,
+    "slowed": 89,
+    "hullDamage": 135,
+    "cleared": 93
+  },
+  "damage": {
+    "less": 4,
+    "same": 86,
+    "more": 6
+  }
+}

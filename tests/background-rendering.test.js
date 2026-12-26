@@ -147,3 +147,45 @@ test('neonPolygon preserves transformed regular geometry with two trigonometric 
     assert.equal(actual.vertexCount, 24)
   }
 })
+
+test('the shaft tracks flight behind a fixed combat camera, freezes on pause and yields to wireframe at low quality', () => {
+  const metrics = { width: 390, height: 844, safeLeft: 0, safeRight: 0, safeTop: 0, safeBottom: 0, menuBottom: 0 }
+  let frame
+  const app = new GameApp({
+    glCanvas: { width: 0, height: 0 },
+    createRaster: (width, height) => ({ width, height }),
+    rasterizeLabel: label => { label.dirty = false },
+    storageGet: () => '',
+    metrics: () => metrics
+  }, { drawFrame: (renderer, labels, options) => { frame = options } })
+  app.world.reset(7)
+  app.world.player.x = 300
+  app.updateVisualState(1 / 60)
+  app.render()
+  const depth = frame.depth
+  assert.ok(depth.eyeX < 0 && depth.eyeX > -15)
+  for (let i = 0; i < 60; i++) app.updateVisualState(1 / 60)
+  assert.ok(depth.eyeX < -100)
+  assert.equal(app.world.player.x, 300)
+  assert.equal(Math.abs(frame.camera.offsetX), 0)
+  assert.equal(frame.camera.halfWidth, app.world.width / 2)
+
+  app.world.state = 'paused'
+  const paused = { ...depth }
+  app.world.player.x = -300
+  app.updateVisualState(1 / 30)
+  assert.deepEqual({ ...depth }, paused)
+  metrics.height = 667
+  app.resizeWorld()
+  assert.equal(depth.halfHeight, app.world.height / 2)
+
+  app.world.state = 'playing'
+  app.qualityTier = 0
+  app.updateVisualState(1 / 60)
+  app.render()
+  assert.equal(frame.depth, undefined)
+  assert.ok(depth.eyeX > paused.eyeX)
+  app.qualityTier = 1
+  app.render()
+  assert.equal(frame.depth, depth)
+})

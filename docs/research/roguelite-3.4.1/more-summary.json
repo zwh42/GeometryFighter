@@ -1,0 +1,273 @@
+{
+  "seeds": 64,
+  "hz": 30,
+  "limit": 180,
+  "different": 492,
+  "pairs": 552,
+  "circle": {
+    "current": {
+      "n": 256,
+      "refits": [
+        {
+          "n": 256,
+          "median": 14.52
+        },
+        {
+          "n": 256,
+          "median": 43
+        },
+        {
+          "n": 249,
+          "median": 87.47
+        }
+      ],
+      "firstBefore20": 256,
+      "bosses": [
+        256,
+        249,
+        200
+      ],
+      "draft": 200,
+      "draftMedian": 131.57,
+      "alternate": 195,
+      "evolved": 187,
+      "faults": 636,
+      "unresolved": 14,
+      "lost": 98,
+      "lostWing": 66,
+      "lostEvolved": 0,
+      "alive": 26,
+      "trigger": {
+        "hive": {
+          "full": 66,
+          "silent": 0
+        },
+        "gravity": {
+          "full": 55,
+          "silent": 0
+        },
+        "fission": {
+          "full": 74,
+          "silent": 0
+        },
+        "prism": {
+          "full": 68,
+          "silent": 0
+        },
+        "clock": {
+          "full": 52,
+          "silent": 39
+        },
+        "mirror": {
+          "full": 81,
+          "silent": 0
+        },
+        "web": {
+          "full": 53,
+          "silent": 0
+        }
+      }
+    },
+    "alternative": {
+      "n": 256,
+      "refits": [
+        {
+          "n": 256,
+          "median": 14.52
+        },
+        {
+          "n": 256,
+          "median": 43
+        },
+        {
+          "n": 252,
+          "median": 85.97
+        }
+      ],
+      "firstBefore20": 256,
+      "bosses": [
+        256,
+        252,
+        223
+      ],
+      "draft": 223,
+      "draftMedian": 129.77,
+      "alternate": 218,
+      "evolved": 234,
+      "faults": 669,
+      "unresolved": 8,
+      "lost": 33,
+      "lostWing": 20,
+      "lostEvolved": 0,
+      "alive": 33,
+      "trigger": {
+        "hive": {
+          "full": 73,
+          "silent": 0
+        },
+        "gravity": {
+          "full": 56,
+          "silent": 0
+        },
+        "fission": {
+          "full": 79,
+          "silent": 0
+        },
+        "prism": {
+          "full": 74,
+          "silent": 0
+        },
+        "clock": {
+          "full": 54,
+          "silent": 42
+        },
+        "mirror": {
+          "full": 82,
+          "silent": 0
+        },
+        "web": {
+          "full": 57,
+          "silent": 0
+        }
+      }
+    },
+    "firstDraftDelta": {
+      "added": 31,
+      "missed": 8,
+      "same": 217
+    }
+  },
+  "seek": {
+    "current": {
+      "n": 256,
+      "refits": [
+        {
+          "n": 256,
+          "median": 14.52
+        },
+        {
+          "n": 256,
+          "median": 43
+        },
+        {
+          "n": 244,
+          "median": 88
+        }
+      ],
+      "firstBefore20": 256,
+      "bosses": [
+        256,
+        246,
+        210
+      ],
+      "draft": 210,
+      "draftMedian": 132.8,
+      "alternate": 203,
+      "evolved": 242,
+      "faults": 640,
+      "unresolved": 5,
+      "lost": 2,
+      "lostWing": 2,
+      "lostEvolved": 0,
+      "alive": 35,
+      "trigger": {
+        "hive": {
+          "full": 71,
+          "silent": 0
+        },
+        "gravity": {
+          "full": 51,
+          "silent": 0
+        },
+        "fission": {
+          "full": 75,
+          "silent": 0
+        },
+        "prism": {
+          "full": 67,
+          "silent": 0
+        },
+        "clock": {
+          "full": 58,
+          "silent": 47
+        },
+        "mirror": {
+          "full": 79,
+          "silent": 0
+        },
+        "web": {
+          "full": 55,
+          "silent": 0
+        }
+      }
+    },
+    "alternative": {
+      "n": 256,
+      "refits": [
+        {
+          "n": 256,
+          "median": 14.52
+        },
+        {
+          "n": 256,
+          "median": 43
+        },
+        {
+          "n": 243,
+          "median": 87.33
+        }
+      ],
+      "firstBefore20": 256,
+      "bosses": [
+        256,
+        246,
+        206
+      ],
+      "draft": 206,
+      "draftMedian": 132.05,
+      "alternate": 199,
+      "evolved": 243,
+      "faults": 651,
+      "unresolved": 4,
+      "lost": 0,
+      "lostWing": 0,
+      "lostEvolved": 0,
+      "alive": 45,
+      "trigger": {
+        "hive": {
+          "full": 69,
+          "silent": 0
+        },
+        "gravity": {
+          "full": 54,
+          "silent": 0
+        },
+        "fission": {
+          "full": 75,
+          "silent": 0
+        },
+        "prism": {
+          "full": 65,
+          "silent": 0
+        },
+        "clock": {
+          "full": 56,
+          "silent": 41
+        },
+        "mirror": {
+          "full": 78,
+          "silent": 0
+        },
+        "web": {
+          "full": 55,
+          "silent": 0
+        }
+      }
+    },
+    "firstDraftDelta": {
+      "added": 29,
+      "missed": 33,
+      "same": 194
+    }
+  }
+}

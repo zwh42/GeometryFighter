@@ -198,6 +198,8 @@ test('portrait controls keep firing through center hold and stop on release', fu
   controls.resize(720, 1280, 0.5)
   world.resize(720, 1280)
   world.reset()
+  world.update(0, { ...controls.vectors(), start: false, pause: false })
+  world.enemies.length = world.bullets.length = world.fireClock = 0
   controls.start({ id: 3, x: 160, y: -300 })
 
   // When: the single lower-screen touch moves to the right.
@@ -741,10 +743,10 @@ test('WeChat boot loads the arcade faces and gives the friend canvas its registe
     }
     assert.deepEqual(loadFontCalls, Object.keys(families))
     assert.deepEqual(messages, [])
-    platform.ranking.postMessage({ type: 'ranking', key: 'forge' })
+    platform.ranking.postMessage({ type: 'ranking', key: 'expedition' })
     assert.deepEqual(messages, [
       { type: 'ranking-fonts', body: 'Arcade Body', mono: 'Arcade Digits', chinese: 'Game Han' },
-      { type: 'ranking', key: 'forge' }
+      { type: 'ranking', key: 'expedition' }
     ])
   } finally {
     globalThis.wx = originalPlatform

@@ -1,0 +1,10 @@
+{
+  "cannon": [0.55, "Single compact spacecraft pulse cannon one shot, immediate punch, crisp magnetic pluck with a fast downward plasma chirp and a tight warm low-mid thump, fast decay, dry isolated game sound effect. No music or voice."],
+  "rupture": [0.9, "Single small drone hull bursting in a sci-fi dogfight, sharp metallic snap then a tight pressurized implosion thud and brief scattering titanium debris. Close perspective, no ambience, music or speech."],
+  "rail": [0.85, "Single heavy electromagnetic railgun discharge from inside a starfighter. Immediate dense electric snap, fierce falling ion whistle and a fast subsonic shock wave. Tight, dry, no music or voices."],
+  "glass": [0.75, "A single energy shield shattering, electric glass breaks into fizzy crystal particles, sudden concave electronic pitch drop. Isolated short sci fi game effect, no music, no voices."],
+  "fold": [1.0, "A tiny warp rift opens and collapses. Inward stereo vacuum suction, sparkling plasma bending upwards then a short resonant magnetic pop. Isolated sci fi sound design, no voice, no music."],
+  "reactor": [1.6, "One enormous starship reactor exploding into deep space. Immediate sharp rupture, dense layered bass boom, crackling metal tearing apart then low fading engine groan. Isolated cinematic sci-fi game effect. No music or speech."],
+  "dock": [0.8, "A single precise spacecraft hardpoint locking into place. Two staggered titanium servo clacks with a quick rising capacitor whirr and a clean latch click. Dry, no music, no voices."],
+  "thrust": [0.9, "Short fighter flyby, electric ion thruster accelerating past with rising turbine harmonics and smooth doppler fall, sleek and powerful. Clean isolated effect without music or voice."]
+}

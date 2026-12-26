@@ -11,7 +11,7 @@ const idle = { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, engaged: false }
 function start() {
   const w = new GeometryWorld()
   w.resize(720, 720 * 844 / 390, 720 / 390)
-  w.reset(1, 'forge', true)
+  w.reset(1, 'expedition', true)
   return w
 }
 
@@ -38,6 +38,7 @@ test('kills, score and elapsed time cannot buy a refit until their salvage is co
   const w = start()
   w.score = 9999999
   // Keep the opening drop beyond magnet range regardless of the shuffled route.
+  w.update(0, idle)
   w.enemies[0].y = 310 * w.unitsPerPixel
   for (let frame = 0; frame < 780; frame++) w.update(1 / 60, idle)
   assert.deepEqual([w.player.x, w.player.y], [0, 0])
@@ -62,12 +63,12 @@ test('kills, score and elapsed time cannot buy a refit until their salvage is co
   assert.equal(w.chooseUpgrade(2), false)
   assert.equal(w.build.salvage, 17)
   assert.ok(w.chooseUpgrade(0))
-  assert.equal(w.build.salvage, 1)
+  assert.equal(w.build.salvage, 9)
   assert.equal(w.build.refitCost, 32)
   assert.equal(w.consumeEvents().filter(event => event.kind === 'build_refit').length, 1)
 })
 
-test('playing a full forge run freezes each of its three refits and waits for fresh piloting', () => {
+test('playing a full expedition run freezes each of its three refits and waits for fresh piloting', () => {
   for (const fps of [30, 60, 120]) {
     const w = start()
     w.update(1 / fps, idle)
@@ -83,8 +84,9 @@ test('playing a full forge run freezes each of its three refits and waits for fr
         assert.equal(w.chooseUpgrade(9), false)
         if (w.expedition.drafting) {
           assert.ok(w.chooseUpgrade(0))
-          assert.equal(w.wave, 4)
-          break
+          assert.equal(w.wave, w.expedition.cleared + 1)
+          if (w.wave === 4) break
+          continue
         }
         const salvage = w.build.salvage
         const cost = w.build.refitCost
@@ -105,16 +107,17 @@ test('playing a full forge run freezes each of its three refits and waits for fr
         assert.equal(boss?.timer, bossTimer)
         if (stops.length < 3) assert.equal(w.build.salvage, salvage - cost)
       }
-      const t = w.elapsed * 1.3
+      // Wider turns also collect enough fragments for field repairs.
+      const t = w.elapsed * 1.25
       w.update(1 / fps, { ...idle, engaged: true, move: { x: Math.cos(t), y: Math.sin(t) } })
       w.consumeEvents()
     }
-    assert.deepEqual(stops, [16, 32, 64])
+    assert.deepEqual(stops, [8, 32, 64])
     assert.equal(w.expedition.cleared, 3)
     assert.equal(w.state, 'playing')
     assert.deepEqual([w.build.frame, w.build.fire, w.build.armor], ['lance', 2, 1])
     w.reset(1)
-    assert.equal(w.build, null)
+    assert.equal(w.build.frame, null)
     assert.equal(w.awaitingPilot, false)
   }
 })
@@ -144,6 +147,7 @@ test('a boss clear advances the sector and preserves carried salvage when it can
   assert.equal(w.geoms.length, 24)
   for (let i = 0; i < 180 && run.celebrationTimer > 0; i++) w.update(1 / 60, idle)
   assert.equal(run.celebrationTimer, 0)
+  assert.ok(run.drafting && w.chooseUpgrade(0))
   assert.equal(run.choosing, false)
   assert.equal(w.wave, 2)
   assert.equal(w.build.salvage, 3)
@@ -229,6 +233,10 @@ test('boss wrecks scatter 24, 36 and 48 fragments that fund refits only on colle
     for (let i = 0; i < 180 && run.celebrationTimer > 0; i++) w.update(1 / 60, idle)
     assert.equal(run.choosing, true)
     if (stage < 2) {
+      assert.ok(run.drafting && w.chooseUpgrade(0))
+      assert.equal(run.refitDelay, 5)
+      run.refitDelay = 0
+      w.update(0, idle)
       assert.ok(w.chooseUpgrade(1))
       assert.equal(w.build.salvage, salvage - 32)
     } else {
@@ -438,7 +446,7 @@ test('maneuver shots leave a delayed echo on the original heading, with a second
     for (const shot of w.bullets) {
       assert.equal(shot.kind, 'echo')
       assert.equal(shot.angle, 0)
-      assert.equal(shot.pierces, split)
+      assert.equal(shot.pierces, true, 'the baseline lance echo now pierces too')
       assert.ok(Math.abs(Math.abs(shot.x - 20) - ECHO_PORT.side * COMBAT_ART_SCALE) < 1e-6)
       assert.ok(Math.abs(shot.y - 15 - ECHO_PORT.forward * COMBAT_ART_SCALE) < 1e-6)
     }
@@ -472,6 +480,9 @@ test('pickup shields, the crystal guard and structural plates absorb separate hi
   assert.deepEqual([b.guardCharge, b.plates, b.blocks, w.hull], [0, 1, 1, START_HULL])
   assert.equal(b.counter, false)
   assert.equal(b.guardCooldown, GUARD_COOLDOWN)
+  assert.equal(w.bullets.filter(shot => shot.kind === 'pulse').length, 8)
+  // Keep the contact fixture alive so the next layer can be exercised.
+  w.bullets.length = 0
   for (let i = 0; i < 6; i++) collect()
   assert.equal(b.guardCharge, 0)
   w.resolveCollisions()
@@ -492,6 +503,8 @@ test('pickup shields, the crystal guard and structural plates absorb separate hi
   collide()
   assert.ok(b.counter)
   assert.equal(b.counterUsed, false)
+  assert.equal(w.bullets.length, 8)
+  w.bullets.length = 0
   w.aimTarget = enemy
   w.updateAirframe(0, 0)
   assert.equal(w.bullets.filter(shot => shot.kind === 'pulse').length, 2)
@@ -559,7 +572,7 @@ test('charged fins can pull a crystal across the normal pickup gap until the gua
   assert.equal(pull('spent'), 0)
 })
 
-function setUpBossPass({ mode = 'forge', picks = [0, 2], move = { x: 0, y: 1 }, protection = 0 } = {}) {
+function setUpBossPass({ mode = 'expedition', picks = [0, 2], move = { x: 0, y: 1 }, protection = 0 } = {}) {
   const w = start()
   w.reset(1, mode, true)
   if (w.build) {
@@ -618,10 +631,10 @@ test('a clean lateral boss skim triggers the equipped frame and its echo at 30, 
   }
 })
 
-test('hits, invulnerability, wide or parallel passes, idle ships and classic fights cannot earn a slip counter', () => {
+test('hits, invulnerability, wide or parallel passes, idle ships and frameless ships cannot earn a slip counter', () => {
   for (const [setup, gap] of [
     [{}, -6], [{}, 16], [{ protection: 1 }, 7], [{ move: { x: 0, y: 0 } }, 7],
-    [{ move: { x: 1, y: 0 } }, 7], [{ mode: 'expedition' }, 7], [{ picks: [] }, 7]
+    [{ move: { x: 1, y: 0 } }, 7], [{ picks: [] }, 7]
   ]) {
     const { w, controls, addRound } = setUpBossPass(setup)
     const round = addRound(gap)
@@ -711,7 +724,11 @@ test('a funded refit waits through warning, boss phases and fireworks, then spen
     w.update(1 / 60, idle)
   }
   assert.ok(run.choosing)
-  const carried = w.build.salvage - 16
+  assert.ok(run.drafting && w.chooseUpgrade(0))
+  assert.equal(run.refitDelay, 5)
+  run.refitDelay = 0
+  w.update(0, idle)
+  const carried = w.build.salvage - 8
   assert.ok(carried >= 32)
   assert.ok(w.chooseUpgrade(0))
   assert.equal(w.build.salvage, carried)
@@ -725,7 +742,7 @@ test('a damaged pilot with enough salvage must finish repairs before the next wa
   const w = start()
   const run = w.expedition
   w.enemies.length = 0
-  w.spawnGeoms(0, 0, 16)
+  w.spawnGeoms(0, 0, 8)
   w.update(1 / 60, idle)
   assert.ok(w.chooseUpgrade(0))
   w.awaitingPilot = false
@@ -734,9 +751,11 @@ test('a damaged pilot with enough salvage must finish repairs before the next wa
   assert.equal(run.choosing, false)
   run.cleared = 1
   run.celebrationTimer = 1 / 60
-  w.hull--
+  w.hull -= 2
   w.spawnGeoms(0, 0, HULL_REPAIR_COST - 1)
   w.update(1 / 60, idle)
+  assert.ok(run.drafting && w.chooseUpgrade(0))
+  run.refitDelay = 0
   assert.equal(w.wave, 2)
   assert.equal(run.choosing, false)
   assert.equal(w.build.salvage, 32)
@@ -815,4 +834,131 @@ test('phase guard recharges on a clean slip even during cooldown, but never from
   w.takePlayerHit()
   assert.equal(w.hull, START_HULL)
   assert.equal(b.guardReady, false)
+})
+
+test('a field repair disables the faulty gun, pauses with play and shares new pickups with hull repairs', () => {
+  const w = start()
+  const b = w.build
+  b.install(0)
+  w.enemies.length = 0
+  w.expedition.cleared = 1
+  w.expedition.rush = true
+  w.expedition.approach = 8.01
+  w.hull--
+  w.update(0.02, idle)
+  assert.equal(b.fault.kind, 'fire')
+  assert.equal(b.fault.remaining, 5)
+  assert.equal(b.activeFire, 0)
+  assert.equal(b.fire, 1)
+  w.state = 'paused'
+  w.update(1, idle)
+  assert.equal(b.fault.remaining, 5)
+  w.state = 'playing'
+  w.spawnGeoms(0, 0, 11)
+  w.update(0.02, idle)
+  assert.equal(b.fault.collected, 11)
+  assert.equal(w.hull, START_HULL)
+  assert.equal(b.salvage, 0)
+  w.spawnGeoms(0, 0, 2)
+  w.update(0.02, idle)
+  assert.equal(b.fault, null)
+  assert.equal(b.activeFire, 1)
+  assert.equal(b.salvage, 1)
+  assert.equal(w.events.filter(e => e.text === '副炮已修复').length, 1)
+})
+
+test('expired gun and armor faults remove one level without refunding refits or losing the frame', () => {
+  for (const index of [0, 1]) {
+    const w = start()
+    const b = w.build
+    b.install(index)
+    w.expedition.cleared = 1
+    w.expedition.rush = true
+    w.expedition.approach = 8.01
+    w.update(0.02, idle)
+    assert.equal(b.block(), false)
+    w.spawnGeoms(0, 0, 11)
+    w.updateGeoms(0)
+    for (let i = 0; i < 300; i++) {
+      w.spawnClock = 10
+      w.update(1 / 60, idle)
+    }
+    assert.equal(w.events.filter(e => e.kind === 'build_lost').length, 1)
+    assert.equal(b.fault, null)
+    assert.equal(b.installedLevels, 0)
+    assert.equal(b.plates, 0)
+    assert.equal(b.refitCost, 32)
+    assert.equal(b.frame, b.starters[index])
+    assert.equal(w.primaryWeaponTier(), 1)
+    assert.equal(b.install(0), true)
+    assert.equal(b.refitCost, 64)
+  }
+})
+
+test('broken wings lose their abilities until repaired, expired evolutions detach with their wing', () => {
+  for (const mod of ['guard', 'echo']) {
+    const b = new AirframeBuild(1, true)
+    b.install(0)
+    b.install(b.offeredMod(2) === mod ? 2 : 3)
+    b.install(3)
+    const wing = b.mod
+    b.echoes.push({ delay: 0.1, heading: 0, damage: 1 })
+    b.startFault()
+    assert.equal(b.fault.kind, 'mod')
+    assert.equal(b.activeMod, null)
+    assert.equal(b.echoes.length, 0)
+    assert.equal(b.spendGuard(), false)
+    assert.equal(b.rechargeOnSlip(), false)
+    assert.equal(b.slipInterval, 3)
+    for (let i = 0; i < 12; i++) b.collectRepairFragment()
+    assert.equal(b.activeMod, wing)
+    assert.equal(b.guardReady, mod === 'guard')
+    b.startFault()
+    assert.equal(b.fault.kind, 'fire')
+    for (let i = 0; i < 12; i++) b.collectRepairFragment()
+    b.startFault()
+    assert.ok(b.tickFault(5))
+    assert.equal(b.mod, null)
+    assert.equal(b.guardCharge, 0)
+    assert.equal(b.installedLevels, 1)
+    assert.equal(b.refits, 3)
+    assert.equal(b.refitCost, 0)
+    assert.equal(b.install(1), false)
+  }
+})
+
+test('a faulty outer plate cannot block or regenerate while the inner one still works', () => {
+  const b = new AirframeBuild(17, false)
+  b.install(1)
+  b.install(1)
+  b.startFault()
+  assert.equal(b.plates, 1)
+  assert.equal(b.block(), true)
+  assert.equal(b.block(), false)
+  for (let i = 0; i < 12; i++) {
+    assert.equal(b.collectCrystal(), false)
+    b.collectRepairFragment()
+  }
+  assert.equal(b.plates, 1)
+  assert.equal(b.armor, 2)
+})
+
+test('clock core activates only on a clean counter and slows motion without extending boss telegraphs', () => {
+  const { w, boss, addRound, controls } = setUpBossPass()
+  w.build.core = 'clock'
+  addRound(6, 0.008)
+  w.update(1/60, controls)
+  assert.equal(w.build.dilation, 2)
+  assert.deepEqual(w.consumeEvents().filter(e => e.kind === 'core_trigger').map(e => e.core), ['clock'])
+  const shot = addRound(60, 0)
+  const x = shot.x, timer = boss.timer
+  w.update(1/60, controls)
+  assert.ok(Math.abs(shot.x - x - 2) < 1e-6)
+  assert.ok(Math.abs(boss.timer - timer + 1/60) < 1e-6)
+  w.state = 'paused'
+  const left = w.build.dilation
+  w.update(1, controls)
+  assert.equal(w.build.dilation, left)
+  w.build.clearFlight()
+  assert.equal(w.build.dilation, 0)
 })

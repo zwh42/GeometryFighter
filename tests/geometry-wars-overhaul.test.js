@@ -110,8 +110,8 @@ test('Chinese battle popups draw full-height glyphs alongside the original numer
   assert.equal(height(score), 14)
 })
 
-test('classic and ship-building expeditions are available', () => {
-  assert.deepStrictEqual(GAME_MODES, ['expedition', 'forge'])
+test('only boss expedition is available', () => {
+  assert.deepStrictEqual(GAME_MODES, ['expedition'])
 })
 
 test('portrait one-thumb Smart Kiting Aim locks onto close pursuers behind the ship', () => {
@@ -131,8 +131,8 @@ test('portrait one-thumb Smart Kiting Aim locks onto close pursuers behind the s
   assert.strictEqual(world.aimTarget, pursuer)
 })
 
-test('GW2 Geom economy grants +1 multiplier per geom and 5-tier weapon evolution scales cleanly', () => {
-  assert.strictEqual(GEOMS_PER_MULTIPLIER, 1)
+test('opening geoms grant +1 multiplier per geom and 5-tier weapon evolution scales cleanly', () => {
+  assert.strictEqual(GEOMS_PER_MULTIPLIER, 12)
   assert.strictEqual(weaponTier(0), 1)
   assert.strictEqual(weaponTier(10000), 2)
   assert.strictEqual(weaponTier(45000), 3)

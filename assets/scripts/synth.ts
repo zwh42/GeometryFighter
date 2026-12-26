@@ -1,34 +1,40 @@
+import { BOSS_LEVELS, STRIKE_TRAVEL, renderBoss } from './boss-audio.ts'
+import type { BossCue } from './boss-audio.ts'
+import type { BossKind } from './boss-run.ts'
 import { BEATMAPS } from './beatmaps.ts'
 import { EFFECT_SAMPLE_RATE, toneSamples } from './combat-audio.ts'
 import type { ShotKind } from './simulation.ts'
-import { SOUND_BANK } from './sound-bank.ts'
+import { IMPACT, SOUND_BANK } from './sound-bank.ts'
 import type { Cue } from './sound-bank.ts'
 
 const MUSIC_NOTES = [110, 110, 164.81, 130.81, 110, 220, 146.83, 164.81] as const
 const MUSIC_STEP_SECONDS = 0.36
-// The WeChat builder copies these same paths into the music subpackage.
-export const MUSIC_TRACKS: readonly string[] = [
-  'music/bgm.mp3',
-  'music/grid-pressure.mp3',
-  'music/grid-runner-pulse.mp3',
-  'music/gravity-coin.mp3',
-  'music/gravity-coin-alt.mp3',
-  'music/violet-orbit.mp3',
-  'music/phosphor-pulse.mp3',
-  'music/amber-vector.mp3',
-  'music/emerald-current.mp3',
-  'music/magenta-reactor.mp3',
-  'music/cyan-phase-shift.mp3',
-  'music/pixel-surge.mp3',
-  'music/nebula-pursuit.mp3',
-  'music/neon-vector-space.mp3',
-  'music/neon-vector-space-alt.mp3'
-]
 const MUSIC_HISTORY_KEY = 'geometry-fighter-music-v1'
 const MUSIC_VOLUME = 0.24
-const MUSIC_DIP = 0.085
+// Integrated LUFS of the shipped MP3s (FFmpeg ebur128). Match bgm.mp3
+// without transcoding, shifting the beat map, or changing the music clock.
+const TRACK_LUFS: Record<string, number> = {
+  'music/bgm.mp3': -16.4,
+  'music/grid-pressure.mp3': -14.7,
+  'music/grid-runner-pulse.mp3': -14.5,
+  'music/gravity-coin.mp3': -13.5,
+  'music/gravity-coin-alt.mp3': -13.2,
+  'music/violet-orbit.mp3': -15.4,
+  'music/phosphor-pulse.mp3': -15.4,
+  'music/amber-vector.mp3': -15.4,
+  'music/emerald-current.mp3': -15.4,
+  'music/magenta-reactor.mp3': -15.4,
+  'music/cyan-phase-shift.mp3': -15.3,
+  'music/pixel-surge.mp3': -15.4,
+  'music/nebula-pursuit.mp3': -15.4,
+  'music/neon-vector-space.mp3': -18.5,
+  'music/neon-vector-space-alt.mp3': -18.5
+}
+export const MUSIC_TRACKS: readonly string[] = Object.keys(TRACK_LUFS)
+const REFERENCE_LUFS = TRACK_LUFS['music/bgm.mp3']
+const MUSIC_DIP = 0.4
 const FOCUS_CUES = new Set<string>([
-  'shieldBreak', 'damage', 'death', 'refit', 'counter', 'warning', 'exposed', 'phase', 'victory', 'supernova'
+  'shieldBreak', 'damage', 'death', 'refit', 'counter', 'warning', 'arrival', 'strike', 'lockOn', 'exposed', 'phase', 'victory', 'supernova'
 ])
 // Fallback rotation for environments that expose neither onEnded nor duration;
 // every observable InnerAudioContext rotates at the natural track end instead.
@@ -44,6 +50,7 @@ const MAX_CACHED_BUFFERS = 48
 // Slight variations on repeated transients without duplicating PCM or advancing the music RNG.
 const STRIKE_GROUPS = new Set(['shot', 'explosion', 'hit', 'block', 'lightning'])
 const STRIKE_RATES = [1, 0.975, 1.017, 0.992, 1.032, 0.982, 1.009]
+const SHOT_ACCENTS = [1, 0.74, 0.87, 0.69, 0.96, 0.72, 0.8]
 const MAX_VOICES = 20
 const EFFECT_VOICES = 16
 const IMPORTANT_VOLUME = 0.05
@@ -58,13 +65,21 @@ interface MusicHistory {
   readonly played: readonly string[]
 }
 
-function loadMusicHistory(): MusicHistory {
+export interface MusicHost {
+  readonly tracks?: readonly string[]
+  createInnerAudioContext?(): InnerAudioContext
+  loadSubpackage?(options: { readonly name: string; readonly success: () => void }): void
+  getStorageSync?(key: string): string
+  setStorageSync?(key: string, value: string): void
+}
+
+function loadMusicHistory(host?: MusicHost): MusicHistory {
   try {
-    const raw = globalThis.wx?.getStorageSync?.(MUSIC_HISTORY_KEY)
+    const raw = host?.getStorageSync?.(MUSIC_HISTORY_KEY)
     const saved = raw && JSON.parse(raw)
     if (typeof saved?.opening === 'string' && Array.isArray(saved.played)) {
       // Paths survive catalog reordering. New tracks are immediately eligible.
-      const played = saved.played.filter((path: string) => MUSIC_TRACKS.includes(path))
+      const played = saved.played.filter((path: string) => (host?.tracks ?? MUSIC_TRACKS).includes(path))
       return { opening: saved.opening, played: [...new Set<string>(played)] }
     }
   } catch { /* Storage may be unavailable or contain invalid JSON. */ }
@@ -93,6 +108,7 @@ interface InnerAudioContext {
 interface Voice {
   readonly source: AudioBufferSourceNode
   readonly gain: GainNode
+  readonly panner: StereoPannerNode | null
   readonly end: number
   readonly volume: number
   readonly group: string
@@ -111,6 +127,33 @@ function varyPlayback(source: AudioBufferSourceNode, strike: number): number {
   return 1
 }
 
+// WeChat adapters may expose a partial Web Audio API. Fall back to the
+// original mono route even when a panner factory exists but throws.
+function connectOutput(context: AudioContext, gain: GainNode, pan: number, travel: number, duration: number): StereoPannerNode | null {
+  let panner: StereoPannerNode | null = null
+  if ((travel || Math.abs(pan) > 0.025) && context.createStereoPanner) {
+    try {
+      panner = context.createStereoPanner()
+      const bound = (value: number) => Math.max(-0.72, Math.min(0.72, value))
+      const motion = panner.pan
+      motion.value = bound(pan)
+      if (travel && motion.linearRampToValueAtTime && motion.setValueAtTime) {
+        const start = context.currentTime
+        const side = pan < 0 ? -travel : travel
+        motion.setValueAtTime(bound(pan + side), start)
+        motion.linearRampToValueAtTime(bound(pan - side), start + duration * 0.79)
+      }
+      panner.connect(context.destination)
+      gain.connect(panner)
+      return panner
+    } catch {
+      panner?.disconnect?.()
+    }
+  }
+  gain.connect(context.destination)
+  return null
+}
+
 function createAudioContext(): AudioContext | null {
   const platform = globalThis.wx
   if (platform?.createWebAudioContext) return platform.createWebAudioContext()
@@ -123,14 +166,18 @@ export class Synth {
   private music: InnerAudioContext | null = null
   private readonly contextFactory: AudioContextFactory
   private readonly random: RandomSource
+  private readonly musicHost?: MusicHost
   private musicPackageReady: boolean
   private musicUnlocked = false
   private musicHistory: MusicHistory | null = null
   private nextMusicTrackAt: number | null = null
   private trackEndObservable = false
   private musicPosition = 0
+  private musicLevel = MUSIC_VOLUME
   private musicDip = 0
   private dipUntil = 0
+  private focusUntil = 0
+  private lockUntil = 0
   private lastRotateGuardAt = -Infinity
   private lastSynthTime: number | null = null
   private timeline = 0
@@ -143,10 +190,10 @@ export class Synth {
   private nextBeat = 0
   private beatStep = 0
 
-  constructor(contextFactory: AudioContextFactory = createAudioContext, random: RandomSource = Math.random) {
+  constructor(contextFactory: AudioContextFactory = createAudioContext, random: RandomSource = Math.random, platform: MusicHost | undefined = globalThis.wx) {
     this.contextFactory = contextFactory
     this.random = random
-    const platform = globalThis.wx
+    this.musicHost = platform
     this.musicPackageReady = !platform?.loadSubpackage
     platform?.loadSubpackage?.({
       name: 'music',
@@ -159,12 +206,13 @@ export class Synth {
 
   private playNextTrack(music: InnerAudioContext): void {
     const starting = this.musicHistory === null
-    const { played, opening } = this.musicHistory ?? loadMusicHistory()
-    let choices = MUSIC_TRACKS.filter(track => !played.includes(track))
+    const { played, opening } = this.musicHistory ?? loadMusicHistory(this.musicHost)
+    const tracks = this.musicHost?.tracks ?? MUSIC_TRACKS
+    let choices = tracks.filter(track => !played.includes(track))
     const newRound = choices.length === 0
     if (newRound) {
       // Change the order at the round boundary and never replay the last song.
-      choices = MUSIC_TRACKS.filter(track => track !== played[0] && track !== played[played.length - 1])
+      choices = tracks.filter(track => (tracks.length < 3 || track !== played[0]) && (tracks.length === 1 || track !== played[played.length - 1]))
     }
     if (starting && choices.length > 1) {
       choices = choices.filter(track => track !== opening)
@@ -174,12 +222,15 @@ export class Synth {
       if (choices.includes(opening)) choices = [opening]
     }
     const track = choices[Math.min(choices.length - 1, Math.floor(this.random() * choices.length))]
+    const loudness = TRACK_LUFS[track] ?? REFERENCE_LUFS
+    this.musicLevel = MUSIC_VOLUME * 10 ** ((REFERENCE_LUFS - loudness) / 20)
     music.src = track
+    music.volume = this.musicLevel * (1 - this.musicDip)
     this.musicPosition = 0
     music.play?.()
     this.musicHistory = { opening: starting ? track : opening, played: newRound ? [track] : [...played, track] }
     try {
-      globalThis.wx?.setStorageSync?.(MUSIC_HISTORY_KEY, JSON.stringify(this.musicHistory))
+      this.musicHost?.setStorageSync?.(MUSIC_HISTORY_KEY, JSON.stringify(this.musicHistory))
     } catch { /* Keep shuffling in memory if the cache is full. */ }
   }
 
@@ -193,7 +244,7 @@ export class Synth {
   }
 
   private startMusic(): void {
-    const platform = globalThis.wx
+    const platform = this.musicHost
     if (this.paused || !this.musicUnlocked || !this.musicPackageReady || this.music || !platform?.createInnerAudioContext) return
     try {
       const music = platform.createInnerAudioContext()
@@ -201,7 +252,6 @@ export class Synth {
       // Tracks play through in full; rotation happens at the natural end.
       music.loop = false
       music.autoplay = false
-      music.volume = MUSIC_VOLUME
       this.trackEndObservable = typeof music.onEnded === 'function' || typeof music.duration === 'number'
       if (typeof music.onEnded === 'function') music.onEnded(() => this.rotateMusic())
       this.music = music
@@ -221,6 +271,7 @@ export class Synth {
       while (this.voices.length > 0) this.releaseVoice(this.voices[0], false)
       this.buffers.clear()
       this.lastTones.clear()
+      this.focusUntil = this.dipUntil = this.lockUntil = 0
       try {
         this.context = this.contextFactory()
       } catch {
@@ -238,7 +289,7 @@ export class Synth {
     this.lastSynthTime = null
     if (paused) {
       this.beat = null
-      this.musicDip = this.dipUntil = 0
+      this.musicDip = this.dipUntil = this.focusUntil = this.lockUntil = 0
       if (this.music) {
         this.music.pause?.()
         this.music.volume = 0
@@ -250,7 +301,7 @@ export class Synth {
       const music = this.music
       this.unlock()
       if (music) {
-        music.volume = MUSIC_VOLUME
+        music.volume = this.musicLevel
         music.play?.()
       }
     }
@@ -287,12 +338,12 @@ export class Synth {
     if (this.music) {
       // Ease the backing track down for short, consequential cues, then let
       // it recover over 320 ms. Ordinary shots and kills never pump the mix.
-      const dip = time < this.dipUntil
+      const dip = time < Math.max(this.dipUntil, this.lockUntil)
         ? Math.min(MUSIC_DIP, this.musicDip + step * MUSIC_DIP / 0.045)
         : Math.max(0, this.musicDip - step * MUSIC_DIP / 0.32)
       if (dip !== this.musicDip) {
         this.musicDip = dip
-        this.music.volume = MUSIC_VOLUME - dip
+        this.music.volume = this.musicLevel * (1 - dip)
       }
       this.musicPosition += step
       const observed = this.music.currentTime
@@ -365,13 +416,41 @@ export class Synth {
     }
   }
 
-  shoot(power = 1, kind: ShotKind = 'bullet'): void {
-    this.cue(kind, power - 1, 'shot')
+  boss(kind: BossKind, cue: BossCue, seconds = 0, enraged = false, pan = 0): void {
+    const ms = cue === 'lockOn' ? Math.round(Math.max(0.85, seconds) * 1000) :
+      cue === 'strike' ? Math.round(Math.max(0.3, seconds) * 1000) : 0
+    const key = `boss:${kind}:${cue}:${ms}:${Number(enraged)}`
+    this.playEffect(key, () => renderBoss(kind, cue, ms, enraged), BOSS_LEVELS[cue], true, cue, 0.16,
+      pan, cue === 'strike' ? STRIKE_TRAVEL[kind] : 0)
   }
 
-  explosion(count = 1): void {
+  // A stagger, split or defeat can interrupt a charge before the last pulse.
+  cancelLock(): void {
+    this.lockUntil = 0
+    for (let i = this.voices.length - 1; i >= 0; i--) {
+      const voice = this.voices[i]
+      if (voice.group !== 'lockOn') continue
+      const level = voice.gain.gain
+      if (this.context && level.linearRampToValueAtTime && level.setValueAtTime) {
+        try {
+          const now = this.context.currentTime
+          level.setValueAtTime(level.value, now)
+          level.linearRampToValueAtTime(0, now + 0.012)
+          voice.source.stop(now + 0.013)
+          continue
+        } catch { /* Some adapters cannot reschedule stop. */ }
+      }
+      this.releaseVoice(voice, true)
+    }
+  }
+
+  shoot(power = 1, kind: ShotKind = 'bullet', pan = 0): void {
+    this.cue(kind, power - 1, pan, 'shot')
+  }
+
+  explosion(count = 1, pan = 0): void {
     const name = count >= 65 ? 'largeBlast' : count >= 36 ? 'mediumBlast' : 'smallBlast'
-    this.cue(name, 0, 'explosion')
+    this.cue(name, 0, pan, 'explosion')
   }
 
   geomPickup(streak = 1): void {
@@ -388,11 +467,15 @@ export class Synth {
     this.cue('supernova')
   }
 
-  cue(name: Cue, step = 0, group: Cue | 'shot' | 'explosion' = name): void {
+  cue(name: Cue, step = 0, pan = 0, group: Cue | 'shot' | 'explosion' = name): void {
     const sound = SOUND_BANK[name]
     const variant = Math.max(0, Math.min(sound.steps - 1, Math.floor(step)))
     const important = group !== 'shot' && group !== 'explosion' && sound.volume >= IMPORTANT_VOLUME
-    this.playEffect(`${name}:${variant}`, () => sound.render(variant), sound.volume, important, group, sound.cooldown)
+    // A real pass-through should survive a nearby ordinary hit. The two
+    // events still share one voice group and cannot stack on the same frame.
+    const cooldown = name === 'hit' && variant === IMPACT.pierce ? 0.04 : sound.cooldown
+    this.playEffect(`${name}:${variant}`, () => sound.render(variant), sound.volume, important, group, cooldown, pan,
+      name === 'counter' ? 0.62 : name === 'boost' ? 0.39 : name === 'shear' ? 0.34 : 0)
   }
 
   tone(frequency: number, duration: number, volume: number, type: OscillatorType, slide = 1): void {
@@ -402,7 +485,7 @@ export class Synth {
       `${important ? 'important' : 'effect'}:${type}`, important ? IMPORTANT_COOLDOWN_SECONDS : EFFECT_COOLDOWN_SECONDS)
   }
 
-  private playEffect(key: string, render: () => Float32Array, volume: number, important: boolean, group: string, cooldown: number): void {
+  private playEffect(key: string, render: () => Float32Array, volume: number, important: boolean, group: string, cooldown: number, pan = 0, travel = 0): void {
     const context = this.context
     if (this.paused || !this.musicUnlocked || !context || (context.state && context.state !== 'running')) return
     const now = context.currentTime
@@ -430,7 +513,10 @@ export class Synth {
     let voice: Voice | null = null
     try {
       let buffer = this.buffers.get(key)
-      if (!buffer) {
+      if (buffer) {
+        this.buffers.delete(key)
+        this.buffers.set(key, buffer)
+      } else {
         const samples = render()
         buffer = context.createBuffer(1, samples.length, EFFECT_SAMPLE_RATE)
         buffer.getChannelData(0).set(samples)
@@ -445,21 +531,47 @@ export class Synth {
       source.buffer = buffer
       const strike = previous ? (previous.strike + 1) % STRIKE_RATES.length : 0
       const rate = STRIKE_GROUPS.has(group) ? varyPlayback(source, strike) : 1
-      // Keep successive explosions from drowning out the next player cue.
-      const level = group === 'explosion' ? volume / Math.sqrt(1 + 0.45 * overlapping) : volume
+      // Attenuate overlapping tails without changing the backing track.
+      const overlapWeight = group === 'explosion' ? 0.55 : group === 'hit' ? 0.7 : group === 'shot' ? 0.45 : 0
+      const room = important ? 1 : 1 / Math.sqrt(1 + Math.max(0, this.voices.length - 6) * 0.15)
+      // Let gunfire return with the music rather than jumping by 6 dB on
+      // the first shot after an alert. A zero deadline means no active dip.
+      const release = Math.min(this.focusUntil ? eventTime - this.focusUntil : Infinity,
+        this.lockUntil ? this.timeline - this.lockUntil : Infinity)
+      const focus = important ? 1 : 0.49 + 0.51 * Math.min(1, Math.max(0, release / 0.23))
+      // Preserve the leading shot. Let successive rounds breathe slightly
+      // between accents, especially when the salvo interval drops below 60 ms.
+      const accent = group === 'shot' && overlapping && key.startsWith('bullet:') ? SHOT_ACCENTS[strike] : 1
+      const level = volume * room * focus * accent / Math.sqrt(1 + overlapWeight * overlapping)
       const start = context.currentTime
       const end = start + buffer.duration / rate
-      voice = { source, gain, end, volume: level, group, important }
+      const panner = connectOutput(context, gain, pan, travel, end - start)
+      voice = { source, gain, panner, end, volume: level, group, important }
       this.voices.push(voice)
       const activeVoice = voice
       source.onended = () => this.releaseVoice(activeVoice, false)
       gain.gain.value = level
       source.connect(gain)
-      gain.connect(context.destination)
       source.start(start)
       source.stop(end)
-      if (this.music && FOCUS_CUES.has(group)) {
-        this.dipUntil = Math.max(this.dipUntil, this.timeline + Math.min(0.45, buffer.duration * 0.65))
+      if (FOCUS_CUES.has(group)) {
+        // Hold through the charge and into the strike. Don't pump between
+        // pulses. Ordinary attacks and kills never restart this envelope.
+        if (group === 'lockOn' && key.startsWith('boss:')) {
+          this.lockUntil = this.timeline + buffer.duration + 0.09
+        } else {
+          const hold = buffer.duration * 0.64
+          this.focusUntil = Math.max(this.focusUntil, eventTime + hold)
+          this.dipUntil = Math.max(this.dipUntil, this.timeline + hold)
+        }
+        for (const tail of this.voices) {
+          if (tail.important || tail.volume === 0) continue
+          const level = tail.gain.gain
+          // Only lower existing tails. Leave partial mini-game adapters alone.
+          try {
+            if (level.value > tail.volume * 0.55) level.setTargetAtTime?.(tail.volume * 0.55, start, 0.009)
+          } catch { /* Incoming voices are already attenuated. */ }
+        }
       }
       this.lastTones.set(group, { time: eventTime, volume, strike })
     } catch {
@@ -481,5 +593,6 @@ export class Synth {
     }
     voice.source.disconnect?.()
     voice.gain.disconnect?.()
+    voice.panner?.disconnect?.()
   }
 }

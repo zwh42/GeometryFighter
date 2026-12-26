@@ -65,7 +65,7 @@ export function createPreviewRanking(doc: PreviewDocument, storage: PreviewStora
     onMessage(handler) { listener = handler },
     getFriendCloudStorage({ keyList, success }) {
       const key = keyList[0]
-      const scoreSlot = key === 'forge' ? 1 : 0
+      const scoreSlot = 0
       const data = friends.filter(friend => friend.scores[scoreSlot] !== undefined).map((friend) => ({
         nickname: friend.nickname,
         avatarUrl: '',
@@ -74,7 +74,7 @@ export function createPreviewRanking(doc: PreviewDocument, storage: PreviewStora
       // The viewer appears the way the real domain shows them: a row holding
       // their own stored best and their install token.
       const records = new LocalLeaderboard({ storageGet: k => storage.getItem(k) ?? '', storageSet: (k, value) => storage.setItem(k, value) })
-      const best = records.snapshot(key === 'forge' ? 'forge' : 'expedition').entries[0]
+      const best = records.snapshot('expedition').entries[0]
       const viewer = storage.getItem(PREVIEW_VIEWER_KEY) ?? ''
       if (best) {
         data.push({ nickname: '你', avatarUrl: '', KVDataList: [{ key, value: cloudScoreValue(best.score, viewer, Date.now() / 1000) }] })

@@ -52,6 +52,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 export class LocalLeaderboard {
   private readonly storage: LeaderboardStorage
   private readonly records: ScoreRecord[] = []
+  private readonly archived: unknown[] = []
   private readonly ids = new Set<string>()
   private readonly legacyImported = new Set<GameMode>()
   private mode: GameMode = DEFAULT_MODE
@@ -129,6 +130,11 @@ export class LocalLeaderboard {
         this.recovered = true
       } else {
         for (const entry of saved.entries) {
+          if (isObject(entry) && entry.mode === 'forge' && typeof entry.id === 'string' && isScore(entry.score)) {
+            this.archived.push(entry)
+            this.ids.add(entry.id)
+            continue
+          }
           if (!isObject(entry) || typeof entry.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(entry.id)
             || !isMode(entry.mode) || !isScore(entry.score) || typeof entry.legacy !== 'boolean'
             || this.ids.has(entry.id)) {
@@ -141,6 +147,7 @@ export class LocalLeaderboard {
         }
         if (!Array.isArray(saved.legacyImported)) this.recovered = true
         else for (const mode of saved.legacyImported) {
+          if (mode === 'forge') continue
           if (isMode(mode)) this.legacyImported.add(mode)
           else this.recovered = true
         }
@@ -154,7 +161,7 @@ export class LocalLeaderboard {
   private save(): void {
     if (this.loadUnavailable) return
     try {
-      const serialized = JSON.stringify({ version: 1, entries: this.records, legacyImported: [...this.legacyImported] })
+      const serialized = JSON.stringify({ version: 1, entries: [...this.records, ...this.archived], legacyImported: [...this.legacyImported] })
       this.storage.storageSet(LEADERBOARD_KEY, serialized)
       this.persistence = this.storage.storageGet(LEADERBOARD_KEY) === serialized
         ? this.recovered ? 'recovered' : 'saved'

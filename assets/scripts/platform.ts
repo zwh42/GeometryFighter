@@ -1,3 +1,5 @@
+import { webMusic } from './web-music.ts'
+import type { MusicHost } from './synth.ts'
 // One platform seam for the standalone runtime: WeChat mini-game on one side,
 // browsers on the other. The game shell sees logical-pixel touches, window
 // metrics with a y-down safe area, cached storage, and a rasterizing text
@@ -86,11 +88,15 @@ export interface PlatformHost {
   // Present only where a rewarded video can actually be offered; its absence
   // hides every offer that depends on one.
   readonly showRewardedAd?: () => Promise<RewardedAdResult>
+  prepareRewardedAd?(): void
+  rewardedAdReady?(): boolean
+  readonly musicHost?: MusicHost
   // WeChat's open data domain, when the runtime and package provide one.
   readonly ranking?: RankingHost
   onNeedPrivacyAuthorization?(listener: (reply: PrivacyReply) => void): void
   openPrivacyContract?(onFailure: () => void): void
   // An active share from a tap, plus the passive menu's default card.
+  readonly rewardAuthor?: () => void
   readonly share?: (payload: SharePayload) => void
   setDefaultShare?(payload: SharePayload): void
   launchOptions?(): LaunchOptions
@@ -220,7 +226,7 @@ interface MiniGameOpenDataContext {
 }
 
 const INTERSTITIAL_AD_UNIT_ID = 'adunit-9e8d80cc06b9d374'
-// Rewarded videos fund the revive and the time extension. The unit has to be
+// Rewarded videos fund one revive per run. The unit has to be
 // created first (mp.weixin.qq.com → 流量主 → 广告位管理 → 激励视频) and its
 // ID pasted here; while this is empty no reward offer is shown.
 const REWARDED_AD_UNIT_ID = ''
@@ -229,7 +235,7 @@ const REWARDED_AD_UNIT_ID = ''
 const REWARDED_AD_TIMEOUT_MS = 180000
 const SHARE_IMAGE = 'share.png'
 
-interface MiniGameApi {
+interface MiniGameApi extends MusicHost {
   onNeedPrivacyAuthorization?(listener: (reply: PrivacyReply) => void): void
   openPrivacyContract?(options: { fail: () => void }): void
   createCanvas(): unknown
@@ -242,18 +248,6 @@ interface MiniGameApi {
   shareAppMessage?(options: { title: string; query: string; imageUrl?: string }): void
   createOffscreenCanvas?(options?: { readonly type?: '2d' | 'webgl'; readonly width?: number; readonly height?: number }): unknown
   createWebAudioContext?(): AudioContext
-  createInnerAudioContext?(): {
-    loop: boolean
-    autoplay: boolean
-    volume: number
-    src: string
-    play?(): void
-    pause?(): void
-    readonly currentTime?: number
-    readonly duration?: number
-    onEnded?(callback: () => void): void
-  }
-  loadSubpackage?(options: { readonly name: string; readonly success: () => void }): void
   getWindowInfo?(): MiniGameWindowInfo
   getSystemInfoSync?(): MiniGameWindowInfo
   getMenuButtonBoundingClientRect?(): { readonly bottom: number }
@@ -655,16 +649,18 @@ interface PointerEventLike {
   preventDefault?(): void
 }
 
-async function loadWebFonts(win: WebWindow, doc: WebDocument, fonts: ArcadeFonts): Promise<void> {
+async function loadWebFonts(win: WebWindow, doc: WebDocument, fonts: ArcadeFonts, format: string): Promise<void> {
   const FontFace = win.FontFace
   const fontSet = doc.fonts
   if (!FontFace || !fontSet) return
-  await Promise.allSettled((Object.keys(ARCADE_FONTS) as (keyof ArcadeFonts)[]).map(async role => {
+  await Promise.all((Object.keys(ARCADE_FONTS) as (keyof ArcadeFonts)[]).map(async role => {
     const { family, source } = ARCADE_FONTS[role]
-    const face = new FontFace(family, `url(${source})`)
-    await face.load()
-    fontSet.add(face)
-    fonts[role] = family
+    try {
+      const face = new FontFace(family, `url(${source.replace(/\.ttf$/, format)})`)
+      await face.load()
+      fontSet.add(face)
+      fonts[role] = family
+    } catch { /* Use the system fallback for this face. */ }
   }))
 }
 
@@ -687,19 +683,21 @@ export interface WebDocument {
   addEventListener(type: string, listener: () => void): void
 }
 
-export class WebPlatform implements PlatformHost {
+export abstract class WebCanvasPlatform implements PlatformHost {
+  abstract storageGet(key: string): string
+  abstract storageSet(key: string, value: string): void
   readonly kind = 'web' as const
   readonly touchFirst: boolean
   readonly glCanvas: unknown
   readonly createRaster: RasterFactory
-  private readonly win: WebWindow
+  protected readonly win: WebWindow
   private readonly doc: WebDocument
   private readonly canvas: DomCanvas
   private readonly embedded: boolean
   private readonly fontReady = new FontReady()
   private readonly fonts: ArcadeFonts = {}
 
-  constructor(win: WebWindow, doc: WebDocument, canvas: DomCanvas, embedded = false) {
+  constructor(win: WebWindow, doc: WebDocument, canvas: DomCanvas, embedded = false, fontFormat = '.ttf') {
     this.win = win
     this.doc = doc
     this.canvas = canvas
@@ -716,7 +714,7 @@ export class WebPlatform implements PlatformHost {
       canvas.style.width = '100vw'
       canvas.style.height = '100vh'
     }
-    void loadWebFonts(win, doc, this.fonts).then(() => this.fontReady.notify())
+    void loadWebFonts(win, doc, this.fonts, fontFormat).then(() => this.fontReady.notify())
     canvas.style.touchAction = 'none'
     canvas.style.display = 'block'
   }
@@ -774,9 +772,11 @@ export class WebPlatform implements PlatformHost {
       const event = raw as PointerEventLike
       handlers.move(point(event))
     })
-    const finish = (raw: unknown) => handlers.end((raw as PointerEventLike).pointerId)
-    canvas.addEventListener('pointerup', finish)
-    canvas.addEventListener('pointercancel', finish)
+    canvas.addEventListener('pointerup', raw => {
+      const release = point(raw as PointerEventLike)
+      handlers.end(release.id, release)
+    })
+    canvas.addEventListener('pointercancel', raw => handlers.end((raw as PointerEventLike).pointerId))
   }
 
   onKey(handlers: KeyHandlers): void {
@@ -803,6 +803,18 @@ export class WebPlatform implements PlatformHost {
     })
   }
 
+  requestFrame(callback: () => void): void {
+    requestAnimationFrame(callback)
+  }
+
+  now(): number {
+    return Date.now()
+  }
+}
+
+export class WebPlatform extends WebCanvasPlatform {
+  readonly musicHost = webMusic(this)
+
   vibrateSuperWeapon(): void {
     this.vibrate(35)
   }
@@ -826,13 +838,5 @@ export class WebPlatform implements PlatformHost {
 
   storageSet(key: string, value: string): void {
     this.win.localStorage.setItem(key, value)
-  }
-
-  requestFrame(callback: () => void): void {
-    requestAnimationFrame(callback)
-  }
-
-  now(): number {
-    return Date.now()
   }
 }

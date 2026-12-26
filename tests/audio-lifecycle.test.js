@@ -17,6 +17,7 @@ test('paused packaged music resumes the same playhead and beat without processin
     music.currentTime = 10.3
     synth.update(10.3, true)
     const beforePause = synth.beatSnapshot()
+    const level = music.volume
     const track = music.src
     synth.setPaused(true)
     synth.setPaused(true)
@@ -33,7 +34,7 @@ test('paused packaged music resumes the same playhead and beat without processin
     synth.update(1000, true)
     assert.equal(music.playCount, 2)
     assert.equal(music.currentTime, 10.3)
-    assert.equal(music.volume, 0.24)
+    assert.equal(music.volume, level)
     assert.equal(music.src, track)
     assert.deepEqual(synth.beatSnapshot(), beforePause)
   } finally {
@@ -227,7 +228,7 @@ test('embedded combat PCM decodes exactly and all strength variants stay at redu
   synth.unlock()
   const cases = [
     ...[0, 1, 2, 3].map(power => ({ play: () => synth.shoot(power), volume: 0.055, minimum: 0.16, maximum: 0.2 })),
-    ...[12, 36, 65].map((count, size) => ({ play: () => synth.explosion(count), volume: 0.085 + size * 0.01, minimum: 0.4, maximum: 0.5 }))
+    ...[12, 36, 65].map((count, size) => ({ play: () => synth.explosion(count), volume: 0.064 + size * 0.008, minimum: 0.4, maximum: 0.5 }))
   ]
   for (const effect of cases) {
     context.currentTime += 1
@@ -258,6 +259,9 @@ test('combat event storms are throttled before source creation', function () {
   assert.equal(context.sources.length, 2)
   context.currentTime = 0.041
   synth.shoot(1)
+  synth.explosion(12)
+  assert.equal(context.sources.length, 3)
+  context.currentTime = 0.056
   synth.explosion(12)
   assert.equal(context.sources.length, 4)
 })
@@ -453,31 +457,279 @@ test('packaged music dips only around key cues, recovers smoothly and resets on 
       synth.update(time, true)
     }
     tick(0)
+    const level = music.volume
     synth.shoot()
     synth.explosion(72)
     tick(0.1)
-    assert.equal(music.volume, 0.24)
+    assert.equal(music.volume, level)
     synth.cue('warning')
     tick(0.12)
     const attack = music.volume
     tick(0.19)
     const dipped = music.volume
-    assert.ok(0 < dipped && dipped < attack && attack < 0.24)
+    assert.ok(0 < dipped && dipped < attack && attack < level)
     tick(0.42)
     tick(0.5)
-    assert.ok(dipped < music.volume && music.volume < 0.24)
+    assert.ok(dipped < music.volume && music.volume < level)
     tick(0.9)
-    assert.equal(music.volume, 0.24)
+    assert.equal(music.volume, level)
     assert.equal(music.playCount, 1)
     synth.cue('death')
     tick(1)
-    assert.ok(music.volume < 0.24)
+    assert.ok(music.volume < level)
     synth.setPaused(true)
     assert.equal(music.volume, 0)
     synth.setPaused(false)
     tick(1.1)
-    assert.equal(music.volume, 0.24)
+    assert.equal(music.volume, level)
   } finally {
     globalThis.wx = saved
   }
+})
+
+test('a dense burst of impacts leaves room for the soundtrack and reuses the softened tail', () => {
+  const context = new AudioContextFake()
+  const synth = new Synth(() => context)
+  synth.unlock()
+  for (const t of [0, 0.035, 0.065, 0.09, 0.13]) {
+    context.currentTime = t
+    synth.cue('hit')
+  }
+  assert.equal(context.sources.length, 3)
+  const [a, b, c] = context.gains.map(g => g.gain.value)
+  assert.ok(a > b && b > c)
+  const buffer = context.sources[0].buffer
+  assert.equal(buffer, context.sources[2].buffer)
+  const pcm = buffer.getChannelData(0)
+  assert.ok(buffer.duration >= 0.14 && buffer.duration <= 0.16)
+  assert.ok(Math.max(...pcm.map(Math.abs)) * a < 0.025)
+  assert.ok(Math.sqrt(pcm.reduce((n, x) => n + x * x, 0) / pcm.length) * a < 0.0065)
+})
+
+test('directional effects route through bounded panners and release on natural end or pause', () => {
+  const context = new AudioContextFake()
+  const pans = []
+  context.createStereoPanner = () => {
+    const panner = Object.assign(new AudioNodeFake(), { pan: { value: 0 } })
+    pans.push(panner)
+    return panner
+  }
+  const synth = new Synth(() => context)
+  synth.unlock()
+  synth.shoot(1, 'bullet', -0.24)
+  synth.explosion(36, 1.5)
+  synth.cue('lockOn')
+  assert.deepEqual(pans.map(node => node.pan.value), [-0.24, 0.72])
+  assert.ok(pans.every(node => node.connected))
+  context.sources[0].end()
+  assert.ok(!pans[0].connected && pans[1].connected)
+  synth.setPaused(true)
+  assert.ok(pans.every(node => !node.connected))
+  assert.equal(context.connectedNodes(), 0)
+})
+
+test('missing and failing stereo adapters preserve centered combat playback', () => {
+  for (const adapter of [undefined, () => { throw new Error('unavailable') }]) {
+    const context = new AudioContextFake()
+    context.createStereoPanner = adapter
+    const synth = new Synth(() => context)
+    synth.unlock()
+    synth.cue('hive', 0, -0.4)
+    assert.equal(context.connectedNodes(), 2)
+    context.sources[0].end()
+    assert.equal(context.connectedNodes(), 0)
+  }
+})
+
+test('lock-on ducks incoming gunfire, preserves the strike and releases on time or pause', async () => {
+  const context = new AudioContextFake()
+  const synth = new Synth(() => context)
+  synth.unlock()
+  synth.cue('lockOn')
+  synth.shoot()
+  synth.cue('strike')
+  assert.ok(context.gains[1].gain.value < 0.04)
+  assert.equal(context.gains[2].gain.value, 0.069)
+  context.currentTime = 0.6
+  synth.shoot()
+  assert.equal(context.gains.at(-1).gain.value, 0.055)
+  synth.cue('damage', 1)
+  synth.setPaused(true)
+  synth.setPaused(false)
+  await settleTransitions()
+  assert.equal(context.state, 'running')
+  synth.shoot()
+  assert.equal(context.gains.at(-1).gain.value, 0.055)
+})
+
+test('the release bank audibly mixes all eight bundled ElevenLabs layers without losing their tails', t => {
+  const { SoundClip } = require('../assets/scripts/combat-audio.ts')
+  const { SPACE_AUDIO } = require('../assets/scripts/space-audio-data.ts')
+  const { SOUND_BANK } = require('../assets/scripts/sound-bank.ts')
+  const prompts = require('../scripts/space-sfx-prompts.json')
+  assert.deepEqual(Object.keys(SPACE_AUDIO).sort(), Object.keys(prompts).sort())
+  const original = SoundClip.prototype.texture
+  const used = new Set()
+  let muted = false
+  let current
+  t.mock.method(SoundClip.prototype, 'texture', function (name, start, gain) {
+    if (muted) return
+    current = name
+    used.add(name)
+    return original.call(this, name, start, gain)
+  })
+  for (const [cue, sound] of Object.entries(SOUND_BANK)) {
+    current = null
+    const pcm = sound.render(0)
+    if (!current) continue
+    const frames = Buffer.from(SPACE_AUDIO[current], 'base64').length / 2
+    assert.ok(frames >= pcm.length, cue + ' needs a longer ' + current + ' sample')
+    muted = true
+    const dry = sound.render(0)
+    muted = false
+    assert.ok(pcm.some((sample, i) => Math.abs(sample - dry[i]) > 0.01), cue)
+  }
+  assert.deepEqual([...used].sort(), Object.keys(prompts).sort())
+})
+
+test('every boss has distinct, bounded PCM at every stage and a shorter enraged charge', () => {
+  const { BOSS_NAMES } = require('../assets/scripts/boss-run.ts')
+  const { BOSS_LEVELS, renderBoss } = require('../assets/scripts/boss-audio.ts')
+  const kinds = Object.keys(BOSS_NAMES)
+  for (const [cue, level] of Object.entries(BOSS_LEVELS)) {
+    const previous = []
+    for (const kind of kinds) {
+      // Equal duration even across bosses with different attack cadences.
+      const ms = cue === 'lockOn' ? 1400 : 610
+      const pcm = renderBoss(kind, cue, ms, false)
+      const label = kind + '/' + cue
+      assert.equal(pcm[0], 0, label)
+      assert.equal(pcm.at(-1), 0, label)
+      assert.ok(pcm.every(x => Number.isFinite(x) && Math.abs(x) <= 0.75), label)
+      const rms = Math.sqrt(pcm.reduce((a, b) => a + b * b, 0) / pcm.length)
+      assert.ok(rms * level > 0.009 && rms * level < 0.032, label)
+      for (const other of previous) {
+        let energy = 0
+        for (let i = 0; i < pcm.length; i++) energy += (pcm[i] - other[i]) ** 2
+        assert.ok(Math.sqrt(energy / pcm.length) > 0.025, label)
+      }
+      previous.push(pcm)
+      if (cue === 'lockOn') {
+        const fast = renderBoss(kind, cue, 850, true)
+        assert.equal(fast.length, Math.round(EFFECT_SAMPLE_RATE * 0.785), label)
+        assert.equal(pcm.length, Math.round(EFFECT_SAMPLE_RATE * 1.335), label)
+      }
+      if (cue === 'strike') {
+        assert.deepEqual(renderBoss(kind, cue, ms, false), pcm)
+        assert.notDeepEqual(renderBoss(kind, cue, ms, true), pcm)
+      }
+    }
+  }
+})
+
+test('the music trim follows track changes and a stagger releases the charge dip early', () => {
+  const context = new AudioContextFake()
+  const music = new MusicContext()
+  const synth = new Synth(() => context, () => 0, {
+    createInnerAudioContext: () => music,
+    tracks: ['music/gravity-coin-alt.mp3', 'music/neon-vector-space.mp3']
+  })
+  synth.unlock()
+  const tick = t => {
+    context.currentTime = t
+    synth.update(t, true)
+  }
+  tick(0)
+  const first = music.volume
+  synth.boss('siege', 'lockOn', 1.6)
+  tick(0.1)
+  assert.ok(Math.abs(music.volume / first - 0.6) < 1e-6)
+  music.ended()
+  const second = music.volume / 0.6
+  assert.ok(Math.abs(20 * Math.log10(second / first) - 5.3) < 1e-6)
+  tick(0.5)
+  assert.equal(music.volume, second * 0.6)
+  synth.cancelLock()
+  assert.equal(context.connectedVoices(), 0)
+  tick(0.87)
+  assert.equal(music.volume, second)
+  synth.shoot()
+  assert.equal(context.gains.at(-1).gain.value, 0.055)
+  synth.setPaused(true)
+  assert.equal(music.volume, 0)
+  synth.setPaused(false)
+  assert.equal(music.volume, second)
+})
+
+test('a moving boss strike sweeps across stereo while alerts stay centered and cache keys preserve the boss', () => {
+  const context = new AudioContextFake()
+  const points = []
+  context.createStereoPanner = () => Object.assign(new AudioNodeFake(), {
+    pan: {
+      value: 0,
+      setValueAtTime: (value, time) => points.push([value, time]),
+      linearRampToValueAtTime: (value, time) => points.push([value, time])
+    }
+  })
+  const synth = new Synth(() => context)
+  synth.unlock()
+  synth.boss('mirror', 'lockOn', 1.32)
+  assert.equal(points.length, 0)
+  context.currentTime = 1.32
+  synth.boss('mirror', 'strike', 0.46, false, -0.15)
+  assert.equal(points.length, 2)
+  assert.equal(points[0][0], -0.72)
+  assert.ok(points[1][0] > 0 && points[1][1] > points[0][1])
+  const first = context.sources.at(-1).buffer
+  context.currentTime += 2
+  synth.boss('trace', 'strike', 0.46)
+  assert.notEqual(context.sources.at(-1).buffer, first)
+  context.currentTime += 2
+  synth.boss('mirror', 'strike', 0.46)
+  assert.equal(context.sources.at(-1).buffer, first)
+})
+
+test('cannon tiers keep a strong onset and a short tail, with a second crack only on pass-through', () => {
+  const { SOUND_BANK, IMPACT } = require('../assets/scripts/sound-bank.ts')
+  function rms(pcm, fromMs, toMs) {
+    const part = pcm.subarray(Math.round(fromMs * EFFECT_SAMPLE_RATE / 1000), Math.round(toMs * EFFECT_SAMPLE_RATE / 1000))
+    return Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length)
+  }
+  for (let i = 0; i < SOUND_BANK.bullet.steps; i++) {
+    const shot = SOUND_BANK.bullet.render(i)
+    assert.ok(rms(shot, 0, 20) > 0.4)
+    assert.ok(rms(shot, 100, 180) < 0.08)
+  }
+  for (const surface of Object.values(IMPACT)) {
+    const hit = SOUND_BANK.hit.render(surface)
+    const exit = rms(hit, 25, 41)
+    assert.ok(rms(hit, 0, 8) > 0.29)
+    if (surface === IMPACT.pierce) assert.ok(exit > 0.3)
+    else assert.ok(exit < 0.24)
+  }
+})
+
+test('rapid pass-through feedback shares the hit budget and leaves music and boss priority intact', () => {
+  const { IMPACT } = require('../assets/scripts/sound-bank.ts')
+  const context = new AudioContextFake()
+  const music = new MusicContext()
+  const synth = new Synth(() => context, () => 0, { createInnerAudioContext: () => music })
+  synth.unlock()
+  const level = music.volume
+  for (let i = 0; i < 30; i++) {
+    context.currentTime = i * 0.056
+    synth.update(context.currentTime, true)
+    synth.shoot(5)
+    const before = context.sources.length
+    for (let n = 0; n < 6; n++) synth.cue('hit', i % 3 === 0 ? IMPACT.pierce : IMPACT.armor)
+    assert.ok(context.sources.length <= before + 1)
+    if (i % 3 === 0) assert.equal(context.sources.length, before + 1)
+    assert.ok(context.connectedVoices() <= 7)
+    assert.equal(music.volume, level)
+  }
+  const before = context.sources.length
+  synth.boss('rail', 'lockOn', 1.52)
+  assert.equal(context.sources.length, before + 1)
+  synth.update(context.currentTime + 0.05, true)
+  assert.ok(music.volume < level)
 })

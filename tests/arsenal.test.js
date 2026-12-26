@@ -24,8 +24,8 @@ function fresh() {
 
 // ---------------------------------------------------------------- The modes
 
-test('classic and ship-building modes are available and initialize with five hull points', () => {
-  assert.deepEqual([...GAME_MODES], ['expedition', 'forge'])
+test('only expedition is available and initialize with five hull points', () => {
+  assert.deepEqual([...GAME_MODES], ['expedition'])
   const world = fresh()
   assert.equal(world.mode, 'expedition')
   assert.equal(world.hull, 5)
@@ -79,7 +79,7 @@ test('weapon tiers follow the 5-tier score milestones', () => {
   assert.equal(weaponTier(350000), 5)
 })
 
-test('the multiplier grows +1 per geom like Geometry Wars 2 without the old 25 cap', () => {
+test('the multiplier grows every fragment to ×50 and every twelve thereafter', () => {
   const world = fresh()
   for (let index = 0; index < 250; index += 1) {
     world.spawnGeoms(0, 0, 1)
@@ -88,7 +88,9 @@ test('the multiplier grows +1 per geom like Geometry Wars 2 without the old 25 c
     geom.y = world.player.y
     world.updateGeoms(FRAME)
     world.cleanup()
+    if (index === 48 || index === 59) assert.equal(world.multiplier, 50)
+    if (index === 60) assert.equal(world.multiplier, 51)
   }
-  assert.equal(world.multiplier, 251)
+  assert.equal(world.multiplier, 66)
   assert.equal(MAX_MULTIPLIER, 999)
 })

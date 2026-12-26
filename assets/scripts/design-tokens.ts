@@ -365,6 +365,5 @@ export const GEOM_ART = {
 } as const
 
 export const MODE_COPY = {
-  expedition: { name: '首领远征', color: COLORS.violet },
-  forge: { name: '战机构筑', color: '#87e6d5' }
+  expedition: { name: '首领远征', color: '#87f5e5' }
 } as const

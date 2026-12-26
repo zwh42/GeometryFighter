@@ -38,6 +38,18 @@ const PLATES = [
   [-7, 0, -10, -4.6, -15, -3.6, -18, 0, -15, 3.6, -10, 4.6]
 ]
 const RAILS = [1, 3].map(level => [2, 6.8, 10, 10.3, gunForward(level), GUN_SIDE, gunForward(level)-3, 7.6, 8, 7.2])
+// Outer vanes open in two stages, beyond the module silhouette. They
+// deliberately leave the canopy, plate indicators and weapon tips exposed.
+const OUTER = {
+  lance: [10, 9, 26, 12, 1, 16, -13, 10],
+  shear: [3, 18, -2, 30, -11, 24, -13, 12],
+  relay: [0, 9, -5, 15, -22, 15, -15, 8]
+}
+const TIP = {
+  lance: [9, 14, 25, 15, -9, 20, -15, 16],
+  shear: [-4, 24, -8, 32, -21, 24, -11, 21],
+  relay: [-9, 14, -14, 21, -28, 17, -23, 12]
+}
 const transformed: number[] = []
 
 export interface AirframeTravelArt {
@@ -89,6 +101,10 @@ export function drawAirframe(r: VectorRenderer, x: number, y: number, angle: num
   }
   for (let sign = -1; sign <= 1; sign += 2) {
     const offset = flight?.modOffset ?? 0
+    const stage = fire + armor + (mod ? (mod === 'echo' || mod === 'guard' ? 1 : 2) : 0)
+    const trim = mod === 'echo' || mod === 'hunt' || mod === 'split' || (!mod && fire > armor) ? BUILD_GOLD : BUILD_TEAL
+    if (stage >= 3) facet(TIP[frame], sign, '#315062', trim, 0.85, offset)
+    if (stage >= 2) facet(OUTER[frame], sign, '#1c3747', '#87a9c0', 0.64, offset)
     if (mod === 'echo' || mod === 'split') {
       if (mod === 'split') facet(SPLIT_PRONG, sign, '#58453b', '#e4b980', 0.6, offset)
       facet(ECHO_VANE, sign, '#665048', '#c6a589', 0.68, offset)

@@ -71,7 +71,7 @@ test('armored motion remains much slower through difficulty growth and incoming-
 test('armor obeys spawn grace, takes one damage per shot and dies only on its last hit', () => {
   const world = worldAt(45)
   const enemy = world.spawnEnemy('grunt', 200, 0)
-  assert.equal(enemy.health, 8)
+  assert.equal(enemy.health, 6)
   const shoot = () => {
     world.bullets = [{
       x: 200, y: 0, previousX: 200, previousY: 0, vx: 1, vy: 0,
@@ -80,15 +80,15 @@ test('armor obeys spawn grace, takes one damage per shot and dies only on its la
     world.resolveCollisions()
   }
   shoot()
-  assert.equal(enemy.health, 8)
+  assert.equal(enemy.health, 6)
   enemy.spawnTimer = 0
   world.updateEnemies(0)
-  for (let hit = 1; hit <= 8; hit++) {
+  for (let hit = 1; hit <= 6; hit++) {
     shoot()
-    assert.equal(enemy.health, 8 - hit)
-    assert.equal(enemy.dead, hit === 8)
+    assert.equal(enemy.health, 6 - hit)
+    assert.equal(enemy.dead, hit === 6)
     world.resolveCollisions()
-    assert.equal(enemy.health, 8 - hit)
+    assert.equal(enemy.health, 6 - hit)
   }
   assert.equal(world.kills, 1)
   assert.equal(world.score, 100)
@@ -98,7 +98,7 @@ test('armored spinner children and eruption Protons stay unarmored', () => {
   const world = worldAt(130)
   const parent = world.spawnEnemy('spinner', 200, 0)
   assert.equal(parent.armored, true)
-  assert.equal(parent.health, 12)
+  assert.equal(parent.health, 9)
   world.killEnemy(parent)
   const children = world.enemies.filter(e => !e.dead)
   assert.equal(children.length, SPINNER_CHILD_COUNT)
@@ -113,4 +113,23 @@ test('armored spinner children and eruption Protons stay unarmored', () => {
   const protons = world.enemies.filter(e => e.kind === 'proton')
   assert.equal(protons.length, BLACKHOLE_ERUPT_PROTONS)
   assert.ok(protons.every(e => !e.armored && e.health === 1 && e.spawnTimer === 0.25))
+})
+
+test('a repulsar never stacks armor and the sixth frontal contact in one volley hits the hull', () => {
+  const w = worldAt(130)
+  const e = w.spawnEnemy('repulsar', 0, 0)
+  assert.equal(e.armored, false)
+  e.angle = e.spawnTimer = 0
+  w.bullets = Array.from({ length: 6 }, () => ({
+    x: 12, y: 0, previousX: 30, previousY: 0, sweepPending: true,
+    vx: -800, vy: 0, angle: Math.PI, life: 1, radius: 4, source: 'player'
+  }))
+  w.resolveCollisions()
+  assert.equal(w.events.filter(event => event.kind === 'deflect').length, 5)
+  assert.equal(e.health, e.maxHealth - 1)
+  assert.equal(e.shieldHits, 0)
+  const shot = { x: 90, y: 0, vx: -800, vy: 0, angle: Math.PI, life: 1, radius: 4 }
+  w.bullets = [shot]
+  w.updateBullets(0.01)
+  assert.equal(shot.vx, -800)
 })

@@ -23,9 +23,9 @@ function makeWorld() {
   return world
 }
 
-test('classic and ship-building expeditions are available', () => {
+test('only boss expedition is available', () => {
   assert.equal(DEFAULT_MODE, 'expedition')
-  assert.deepEqual([...GAME_MODES], ['expedition', 'forge'])
+  assert.deepEqual([...GAME_MODES], ['expedition'])
   const world = new GeometryWorld()
   assert.equal(world.mode, 'expedition')
 })
@@ -163,6 +163,8 @@ test('picking up the same weapon extends duration and switching weapons replaces
 
 test('a shield pickup blocks two hits alongside a weapon and another pickup restores its two hits', () => {
   const world = makeWorld()
+  world.update(0, idle)
+  world.enemies.length = world.bullets.length = 0
   world.activateWeapon('wingman')
   world.player.invulnerable = 0
   const pickup = world.spawnWeaponPickup(0, 0, 'shield')
@@ -175,6 +177,7 @@ test('a shield pickup blocks two hits alongside a weapon and another pickup rest
 
   const enemy = world.spawnEnemy('grunt', 0, 0)
   enemy.spawnTimer = 0
+  world.fireClock = 1
   world.update(0, idle)
   assert.equal(world.pickupShieldHits, 1)
   world.update(0, idle)

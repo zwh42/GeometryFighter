@@ -38,6 +38,7 @@ test('each expedition draws distinct bosses, colors and upgrade pairs, and a see
 test('every boss telegraphs the attack and a resize gives a fresh warning without erasing its health', () => {
   for (const kind of Object.keys(BOSS_NAMES)) {
     const world = start()
+    world.fireClock = 100 // isolate boss behavior from automatic fire
     const boss = world.expedition.boss = new BossFight(kind, '#ff48ed', 1)
     boss.layout(world.width, world.height, 1)
     for (let i = 0; i < 75; i++) world.update(1 / 60, idle)
@@ -75,7 +76,7 @@ test('a single-thumb run can continue past the third boss and choose exactly one
         const time = world.elapsed
         world.update(1, idle)
         assert.equal(world.elapsed, time)
-        assert.equal(world.chooseUpgrade(2), false)
+        if (!run.drafting) { assert.ok(world.chooseUpgrade(1)); continue }
         choices.push(run.stages[run.cleared - 1].choices[0])
         assert.equal(world.chooseUpgrade(0), true)
         assert.equal(world.chooseUpgrade(0), false)
@@ -108,6 +109,7 @@ test('expedition starts with ~30s of normal enemy waves, warns before arrival, s
   const seenKinds = new Set()
   let warned = false
   for (let frame = 0; frame < 60 * 26; frame += 1) {
+    if (run.choosing) assert.ok(world.chooseUpgrade(1))
     const angle = frame / 60 * 1.4
     world.update(1 / 60, { ...idle, engaged: true, move: { x: Math.cos(angle), y: Math.sin(angle) } })
     for (const enemy of world.enemies) seenKinds.add(enemy.kind)
@@ -200,7 +202,7 @@ test('drafted upgrades change thrust, firing cadence, shell damage and hull capa
     const world = start()
     const run = world.expedition
     run.cleared = 1
-    run.choosing = true
+    run.drafting = run.choosing = true
     run.stages[0].choices = [upgrade]
     world.hull = hull
     world.maxHull = maxHull
@@ -223,7 +225,7 @@ test('drafted upgrades change thrust, firing cadence, shell damage and hull capa
   assert.equal(reserve.maxHull, normal.maxHull + 1)
   assert.equal(withUpgrade('reserve', MAX_HULL, MAX_HULL).hull, MAX_HULL)
   const damaged = withUpgrade('reserve', 2, MAX_HULL)
-  assert.equal(damaged.hull, 3)
+  assert.equal(damaged.hull, 4, 'reserve and patrol each restore one point')
   assert.equal(damaged.maxHull, MAX_HULL)
   const impact = withUpgrade('impact')
   const boss = impact.expedition.boss = new BossFight('rift', '#ff48ed', 1)
@@ -256,6 +258,7 @@ test('geometric bosses construct destructible sub-parts, stagger on armor break,
   const { drawBoss } = require('../assets/scripts/boss-art.ts')
   for (const kind of Object.keys(BOSS_NAMES)) {
     const world = start(9)
+    world.fireClock = 100 // isolate boss behavior from automatic fire
     const boss = world.expedition.boss = new BossFight(kind, '#ff48ed', 1)
     boss.layout(world.width, world.height, 1)
     assert.ok(boss.parts.length >= 2, `${kind} has articulated sub-parts`)
@@ -292,8 +295,8 @@ test('geometric bosses construct destructible sub-parts, stagger on armor break,
   }
 })
 
-test('both modes continue through two full decks with live drafts and no automatic ending', () => {
-  for (const mode of ['forge', 'expedition']) {
+test('expeditions continue through two full decks with live drafts and no automatic ending', () => {
+  for (const mode of ['expedition']) {
     const world = start()
     world.reset(184, mode)
     const run = world.expedition
@@ -311,7 +314,7 @@ test('both modes continue through two full decks with live drafts and no automat
       boss.health = 0
       world.update(1 / 60, idle)
       for (let i = 0; i < 90 && run.celebrationTimer > 0; i++) world.update(1 / 30, idle)
-      if (mode === 'expedition' || stage >= 2) {
+      {
         assert.ok(run.drafting)
         assert.equal(new Set(run.stages[stage].choices).size, 2)
         assert.ok(world.chooseUpgrade(stage % 2))
@@ -387,4 +390,21 @@ test('chrono slows only nearby bullets and preserves warning time', () => {
   boss.update(0.1, { x: 0, y: 0, vx: 0, vy: 0 }, 720, 1400, 2)
   assert.deepEqual(boss.bullets.map(b => b.x), [86, 210])
   assert.ok(Math.abs(boss.timer - 1.1) < 1e-8)
+})
+
+test('boss windup and strike each emit a single sound event, and stagger interrupts the warning', () => {
+  const w = start()
+  const boss = w.expedition.boss = new BossFight('rift', '#fff', 0)
+  boss.layout(w.width, w.height, 1)
+  function transition() {
+    boss.timer = 0.01
+    for (let i = 0; i < 3; i++) w.update(1 / 60, idle)
+    return w.consumeEvents().map(e => e.kind).filter(k => ['boss_lock', 'boss_strike'].includes(k))
+  }
+  assert.deepEqual(transition(), ['boss_lock'])
+  assert.deepEqual(transition(), ['boss_strike'])
+  assert.deepEqual(transition(), [])
+  assert.deepEqual(transition(), ['boss_lock'])
+  boss.staggerOpen(1)
+  assert.deepEqual(transition(), ['boss_lock'])
 })

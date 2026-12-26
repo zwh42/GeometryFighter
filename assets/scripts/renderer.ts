@@ -1235,11 +1235,14 @@ export class VectorRenderer {
     stars: readonly { readonly x: number; readonly y: number; readonly size: number; readonly phase: number; readonly depth: number }[],
     width: number,
     height: number,
-    playerX: number,
-    playerY: number,
+    eyeX: number,
+    eyeY: number,
     time: number,
     packedColor: number
   ): void {
+    // Keep stars between the screen plane and the recessed deck.
+    const parallaxX = eyeX * 0.27
+    const parallaxY = eyeY * 0.27
     const count = stars.length
     if (count === 0) return
     const hw = width * 0.5
@@ -1256,8 +1259,8 @@ export class VectorRenderer {
         const ph = phRaw - Math.floor(phRaw)
         const twinkle = 0.45 + 0.55 * (ph < 0.5 ? ph * 2 : 2 - ph * 2)
         const alpha = (((38 + star.depth * 62) * twinkle) | 0) * (1 / 255)
-        let sx = star.x * width - playerX * star.depth * 0.045
-        let sy = star.y * height - playerY * star.depth * 0.045
+        let sx = star.x * width + parallaxX * star.depth
+        let sy = star.y * height + parallaxY * star.depth
         if (sx < -hw) sx += width
         else if (sx > hw) sx -= width
         if (sy < -hh) sy += height
@@ -1291,8 +1294,8 @@ export class VectorRenderer {
       const ph = phRaw - Math.floor(phRaw)
       const twinkle = 0.45 + 0.55 * (ph < 0.5 ? ph * 2 : 2 - ph * 2)
       const alpha = (((38 + star.depth * 62) * twinkle) | 0) * (1 / 255)
-      let sx = star.x * width - playerX * star.depth * 0.045
-      let sy = star.y * height - playerY * star.depth * 0.045
+      let sx = star.x * width + parallaxX * star.depth
+      let sy = star.y * height + parallaxY * star.depth
       if (sx < -hw) sx += width
       else if (sx > hw) sx -= width
       if (sy < -hh) sy += height

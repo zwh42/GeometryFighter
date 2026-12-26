@@ -9,6 +9,7 @@
 // friend-ranking code runs in a separate context and must not load anything
 // from the game, so it is bundled from its own entry alone.
 
+const { minify_sync } = require('terser')
 const { execFileSync } = require('node:child_process')
 const { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } = require('node:fs')
 const { join, resolve } = require('node:path')
@@ -20,19 +21,13 @@ const outputName = (itchDemo ? undefined : process.argv[2]) || `wechat-${package
 if (!/^[a-zA-Z0-9._-]+$/.test(outputName) || ['.', '..', 'web-preview'].includes(outputName)) {
   throw new Error(`Invalid output name: ${outputName}`)
 }
-const fontFiles = [
-  'fonts/ChakraPetch-BoldItalic.ttf', 'fonts/OFL-ChakraPetch.txt',
-  'fonts/PixelifySans-SemiBold.ttf', 'fonts/OFL-PixelifySans.txt',
-  'fonts/VT323-Regular.ttf', 'fonts/OFL-VT323.txt',
-  'fonts/NotoSansSC-Game-Bold.ttf', 'fonts/OFL-NotoSansSC.txt'
-]
+const { WEB_ICON, fontFiles, copyFontFiles, finishWebPackage } = require('./web-package.js')
 // WeChat loads this directory as the open data domain (game.json's
 // openDataContext). It is a top-level folder, never a subpackage.
 const OPEN_DATA_DIRECTORY = 'open-data'
 const OPEN_DATA_ENTRY = 'open-data-main'
 // 5:4 card image for shares and invites.
 const SHARE_IMAGE = 'art/share-nova-breach-zh.png'
-const WEB_ICON = 'art/branding/avatar-square-144.png'
 const sourcesDirectory = join(project, 'assets', 'scripts')
 const target = itchDemo ? 'itch' : 'standalone'
 const stageDirectory = join(project, 'temp', `${target}-stage`)
@@ -79,10 +74,8 @@ function compileTypeScript() {
   execFileSync(process.execPath, [join(project, 'node_modules', 'typescript', 'bin', 'tsc'), '--project', configPath], { stdio: 'inherit' })
 }
 
-// Compiled modules in dependency-first order. With `includeRemaining`, modules
-// no root reaches are appended too (minus `excluded`), which keeps the game
-// bundle's contents independent of import graph details.
-function moduleClosure(dist, roots, includeRemaining, excluded) {
+// Keep each runtime's entry and transitive dependencies in its own bundle.
+function moduleClosure(dist, roots, excluded = new Set()) {
   const emitted = readdirSync(dist).filter((name) => name.endsWith('.js')).map((name) => name.replace(/\.js$/, ''))
   const requiresOf = {}
   for (const name of emitted) {
@@ -103,7 +96,6 @@ function moduleClosure(dist, roots, includeRemaining, excluded) {
     order.push(name)
   }
   for (const root of roots) visit(root)
-  if (includeRemaining) for (const name of emitted) visit(name)
   for (const root of roots) {
     if (!order.includes(root)) throw new Error(`bundle root ${root} was not emitted`)
   }
@@ -155,11 +147,8 @@ function writeWeChatPackage(bundleSource, openDataBundle, openDataOrder) {
     throw new Error('Missing release AppID in project.config.json')
   }
   writeFileSync(join(wechatOutput, 'project.config.json'), `${JSON.stringify(projectConfig)}\n`)
-  const musicDirectory = join(wechatOutput, 'music')
-  mkdirSync(musicDirectory, { recursive: true })
-  copyFileSync(join(project, 'music', 'game.js'), join(musicDirectory, 'game.js'))
-  const { MUSIC_TRACKS } = require(join(distDirectory, 'synth.js'))
-  for (const track of MUSIC_TRACKS) copyFileSync(join(project, track), join(wechatOutput, track))
+  copyMusic(wechatOutput)
+  copyFileSync(join(project, 'music', 'game.js'), join(wechatOutput, 'music', 'game.js'))
   copyFontFiles(wechatOutput)
   copyFileSync(join(project, SHARE_IMAGE), join(wechatOutput, 'share.png'))
   const openDataDirectory = join(wechatOutput, OPEN_DATA_DIRECTORY)
@@ -170,11 +159,6 @@ function writeWeChatPackage(bundleSource, openDataBundle, openDataOrder) {
   for (const name of openDataOrder) {
     if (name !== OPEN_DATA_ENTRY && name !== 'open-data' && name !== 'arcade-font') throw new Error(`open data bundle pulls in the game module "${name}"`)
   }
-}
-
-function copyFontFiles(output) {
-  mkdirSync(join(output, 'fonts'), { recursive: true })
-  for (const fontFile of fontFiles) copyFileSync(join(project, fontFile), join(output, fontFile))
 }
 
 function checkPackageSize() {
@@ -196,11 +180,19 @@ function checkPackageSize() {
   process.stdout.write(`Package sizes (bytes): ${JSON.stringify({ main: mainBytes, music: musicBytes, total: totalBytes, mainLimit: MAIN_PACKAGE_LIMIT, totalLimit: TOTAL_PACKAGE_LIMIT })}\n`)
 }
 
+function copyMusic(output) {
+  const { MUSIC_TRACKS } = require(join(distDirectory, 'synth.js'))
+  mkdirSync(join(output, 'music'), { recursive: true })
+  for (const track of MUSIC_TRACKS) copyFileSync(join(project, track), join(output, track))
+  return MUSIC_TRACKS
+}
+
 function writeWebPackage(bundleSource, gameName) {
   rmSync(webOutput, { recursive: true, force: true })
   mkdirSync(webOutput, { recursive: true })
   writeFileSync(join(webOutput, 'game.js'), `${bundleSource}\n`)
   copyFontFiles(webOutput)
+  copyMusic(webOutput)
   copyFileSync(join(project, WEB_ICON), join(webOutput, 'icon.png'))
   writeFileSync(join(webOutput, 'play.html'), `<!doctype html>
 <html lang="zh-Hans">
@@ -249,24 +241,23 @@ if (itchDemo) {
   const demoOutput = join(demoRoot, 'html5')
   const demoZip = join(demoRoot, `${packageName}-html5.zip`)
   const entry = 'web-demo-main'
-  const order = moduleClosure(distDirectory, [entry], false, new Set())
+  const order = moduleClosure(distDirectory, [entry])
   rmSync(demoOutput, { recursive: true, force: true })
   mkdirSync(demoOutput, { recursive: true })
   writeFileSync(join(demoOutput, 'game.js'), `${bundle(order, entry)}\n`)
-  const demoHtml = readFileSync(join(__dirname, 'itch-demo.html'), 'utf8').replaceAll('{{GAME_NAME}}', GAME_NAME)
-  writeFileSync(join(demoOutput, 'index.html'), demoHtml)
-  copyFileSync(join(project, WEB_ICON), join(demoOutput, 'icon.png'))
-  copyFontFiles(demoOutput)
-  rmSync(demoZip, { force: true })
-  execFileSync('zip', ['-q', '-X', demoZip, 'index.html', 'game.js', 'icon.png', ...fontFiles], { cwd: demoOutput, stdio: 'inherit' })
+  finishWebPackage(demoOutput, demoZip, GAME_NAME, { extraFiles: copyMusic(demoOutput) })
   process.stdout.write(`itch.io HTML5 demo ready: ${demoZip}\n`)
   process.exit(0)
 }
 
-const gameOrder = moduleClosure(distDirectory, ['main'], true, new Set([OPEN_DATA_ENTRY, 'web-demo-main']))
-const openDataOrder = moduleClosure(distDirectory, [OPEN_DATA_ENTRY], false, new Set())
+const gameOrder = moduleClosure(distDirectory, ['main'], new Set([OPEN_DATA_ENTRY]))
+const openDataOrder = moduleClosure(distDirectory, [OPEN_DATA_ENTRY])
 const bundleSource = bundle(gameOrder, 'main')
-writeWeChatPackage(bundleSource, bundle(openDataOrder, OPEN_DATA_ENTRY), openDataOrder)
+// Leave the preview readable. Save WeChat package space without touching
+// soundtrack bitrates, object property names or game logic.
+const compact = minify_sync(bundleSource, { ecma: 2018, compress: false, mangle: true })
+if (!compact.code) throw new Error('Empty WeChat game bundle')
+writeWeChatPackage(compact.code, bundle(openDataOrder, OPEN_DATA_ENTRY), openDataOrder)
 checkPackageSize()
 writeWebPackage(bundleSource, GAME_NAME)
 for (const required of [join(wechatOutput, 'game.js'), join(wechatOutput, 'game.json'), join(wechatOutput, 'project.config.json'), join(wechatOutput, OPEN_DATA_DIRECTORY, 'index.js'), join(wechatOutput, 'share.png'), join(wechatOutput, 'music', 'bgm.mp3'), join(webOutput, 'index.html'), join(webOutput, 'game.js'), ...fontFiles.flatMap(file => [join(wechatOutput, file), join(webOutput, file)])]) {

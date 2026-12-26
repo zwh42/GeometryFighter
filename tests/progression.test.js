@@ -128,7 +128,7 @@ test('collected geoms keep raising the multiplier without triggering supers', ()
   const world = quietWorld()
   collectGeoms(world, 160)
   tick(world, SUPPORT_GAP + 10)
-  assert.equal(world.multiplier, 161)
+  assert.equal(world.multiplier, 59)
   assert.equal(world.activeSuper, null)
   assert.equal(world.supplies.length, 0)
   assert.equal(world.consumeEvents().some(event => event.kind === 'super'), false)
@@ -165,6 +165,7 @@ test('shield expires before an exact-boundary collision', () => {
   world.superTimer = 1 / 60
   const enemy = world.spawnEnemy('grunt', 0, 0)
   enemy.spawnTimer = 0
+  world.fireClock = 1
   world.update(1 / 60, idle)
   assert.equal(world.shieldCharges, 0)
   assert.equal(world.hull, START_HULL - 1)
@@ -177,6 +178,7 @@ test('hull damage gives time to move and terminal destruction freezes combat unt
   world.player.invulnerable = 0
   const enemy = world.spawnEnemy('grunt', 0, 0)
   enemy.spawnTimer = 0
+  world.fireClock = 1
   world.update(0, idle)
   assert.equal(world.hull, START_HULL - 1)
   assert.equal(world.player.invulnerable, 1.25)
@@ -235,5 +237,89 @@ test('pause freezes support, death cancels deployables and restart clears cooldo
     assert.equal(world.allies.length + world.mines.length + world.turrets.length + world.singularities.length, 0)
     world.reset()
     assert.equal(world.supportCooldown, 0)
+  }
+})
+
+test('swarm fans scale with combat time, respect distance and stop at the warning', () => {
+  const w = new GeometryWorld()
+  w.reset(81)
+  const run = w.expedition
+  run.extend()
+  w.spawnClock = 8
+  const source = w.spawnEnemy('grunt', 0, 390, false)
+  source.spawnTimer = 0
+  for (const [cleared, seconds, count] of [[0, 20, 0], [1, 40, 1], [2, 68, 3], [3, 100, 5], [3, 105, 0]]) {
+    w.swarmClock = 0
+    w.swarmShots.length = 0
+    run.waveElapsed = w.elapsed = seconds
+    run.cleared = cleared
+    w.update(0, idle)
+    assert.equal(w.swarmShots.length, count, String(seconds))
+  }
+  w.swarmClock = 0
+  run.waveElapsed = w.elapsed = 100
+  source.y = 160
+  w.update(0, idle)
+  assert.equal(w.swarmShots.length, 0)
+  source.y = 390
+  w.update(0, idle)
+  const center = w.swarmShots[2]
+  assert.ok(Math.abs(center.vx) < 1e-6)
+  w.player.x = 100
+  w.update(0.01, idle)
+  assert.ok(Math.abs(center.vx) < 1e-6, 'shots do not home')
+  run.approach = 3.01
+  w.update(0.02, idle)
+  assert.equal(w.swarmShots.length, 0)
+})
+
+test('a sector-four repair waits for a clean escape and retains only one pending point', () => {
+  const w = new GeometryWorld()
+  w.reset(2)
+  w.expedition.extend()
+  w.expedition.cleared = 3
+  w.player.invulnerable = 0
+  w.takePlayerHit(2)
+  collectGeoms(w, 24)
+  assert.equal(w.repairFragments, 6)
+  assert.equal(w.hull, START_HULL - 2)
+  w.state = 'paused'
+  tick(w, 2)
+  assert.equal(w.repairDelay, 4.5)
+  w.state = 'playing'
+  tick(w, 1.5)
+  w.takePlayerHit()
+  assert.equal(w.repairDelay, 4.5)
+  w.expedition.approach = 0.01
+  w.update(0.02, idle)
+  assert.ok(w.expedition.boss)
+  assert.equal(w.repairDelay, 0)
+  assert.equal(w.repairFragments, 0)
+  assert.equal(w.hull, START_HULL - 2)
+})
+
+test('an upgraded stationary ship can be defeated by sector four without a boss in expedition', () => {
+  for (const mode of ['expedition']) {
+    const w = new GeometryWorld()
+    w.resize(720, 844 * 720 / 390, 720 / 390)
+    w.reset(1, mode)
+    w.wave = 4
+    w.elapsed = 120
+    w.score = 2000000
+    w.expedition.extend()
+    Object.assign(w.expedition, { cleared: 3, waveElapsed: 90, bossElapsed: 23.4 })
+    if (w.build) for (const choice of [0, 1, 0]) w.build.install(choice)
+    const held = { ...idle, engaged: true }
+    for (let frame = 0; frame < 27 * 60 && w.player.alive; frame++) {
+      w.update(1 / 60, held)
+      assert.ok(w.swarmShots.length <= 15)
+      w.consumeEvents()
+    }
+    assert.equal(w.expedition.boss, null)
+    assert.ok(w.kills > 0)
+    assert.equal(w.hull, 0)
+    w.reset()
+    assert.equal(w.swarmShots.length, 0)
+    assert.equal(w.repairDelay, 0)
   }
 })

@@ -115,7 +115,7 @@ export interface FriendRow {
 }
 
 // Keep the existing cloud-storage key for expedition scores.
-export const RANKING_KEYS: readonly string[] = ['expedition', 'forge']
+export const RANKING_KEYS: readonly string[] = ['expedition']
 
 // Pixel sizes of the two pictures. The standings fill the result panel's
 // friend well (540×300 world units at 1.2 px per unit); the target strip is

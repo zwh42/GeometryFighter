@@ -106,15 +106,15 @@ test('the touch opening, first refit and score challenge default to Simplified C
   assert.equal(share.title, '新星裂隙')
   app.start()
   app.update(1 / 60)
-  assert.equal(app.world.mode, 'forge')
+  assert.equal(app.world.mode, 'expedition')
   assert.match(app.labelOf('message').string, /拖动下半屏移动/)
-  assert.equal(app.labelOf('salvage').string, '改装碎片 0/16')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 0/8')
   assert.equal(app.labelOf('hull').string, '血量 5/5')
   dropSalvageAtShip(app.world)
   app.update(1 / 60)
   assert.equal(app.world.expedition.choosing, true)
   assert.equal(app.labelOf('refitTitle').string, '首次改装')
-  assert.match(app.labelOf('refitHint').string, /^16 枚碎片/)
+  assert.match(app.labelOf('refitHint').string, /^8 枚碎片/)
   assert.match(app.labelOf('gunTitle').string, /齐射伤害 \+25%/)
   assert.match(app.labelOf('armorTitle').string, /抵挡 1 次伤害/)
   app.startMode('expedition')
@@ -292,6 +292,8 @@ test('a one-minute maximum-load soak renders every frame inside fixed budgets', 
   let capacityAfterWarmup = 0
   let growsAtWarmup = 0
   for (let frame = 0; frame < frames; frame += 1) {
+    if (app.world.expedition.choosing) assert.ok(app.world.chooseUpgrade(0))
+    app.world.awaitingPilot = false
     if (frame % 120 === 0) reseed()
     app.update(1 / 60)
     if (frame === 120) {
@@ -616,14 +618,14 @@ test('a context loss without canvas events pauses gameplay and requires delibera
   assert.ok(app.world.elapsed>0)
 })
 
-test('cold launch enters live forge combat and the results menu still offers classic with its own best', () => {
+test('cold launch, home, and retry all lead to the same expedition', () => {
   const platform = new MockPlatform()
   platform.storage.set('geometry-fighter-high-score', '1200')
   platform.storage.set('geometry-fighter-expedition-high-score', '800')
   const app = new GameApp(platform, new RecordingSink())
   app.start()
   app.update(1 / 60)
-  assert.equal(app.world.mode, 'forge')
+  assert.equal(app.world.mode, 'expedition')
   assert.equal(app.world.state, 'playing')
   assert.equal(app.labelOf('title').visible, false)
   assert.equal(app.world.build.frame, null)
@@ -637,7 +639,7 @@ test('cold launch enters live forge combat and the results menu still offers cla
   app.update(0)
   const card = app.labelOf('expedition')
   assert.equal(card.visible, true)
-  assert.deepEqual(app.modeCardRects().map(({ mode }) => mode), ['forge', 'expedition'])
+  assert.deepEqual(app.modeCardRects().map(({ mode }) => mode), ['expedition'])
   for (const key of ['3', '4']) platform.keyHandlers.down({key})
   assert.equal(app.world.state, 'title')
   platform.touchHandlers.start({id: 9, x: 195 + card.x / app.unitsPerCssPixel, y: 422 - card.y / app.unitsPerCssPixel})
@@ -783,7 +785,7 @@ test('a wide viewport shows only the portrait notice and rejects start input', (
   platform.metricsValue = { ...platform.metricsValue, width: 390, height: 844 }
   platform.resizeListeners[0]()
   app.update(1 / 60)
-  assert.equal(app.world.mode, 'forge')
+  assert.equal(app.world.mode, 'expedition')
   assert.equal(app.world.state, 'playing')
   assert.ok(app.world.elapsed > 0)
 })
@@ -1004,11 +1006,11 @@ test('black hole eruption retains its visual burst without a super weapon haptic
 
 test('hull HUD shows repairs separately from banked refit fragments and the hull gauge fills as fragments arrive', () => {
   const { app } = makeApp()
-  app.startMode('forge')
+  app.startMode('expedition')
   const w = app.world
   dropSalvageAtShip(w, 3)
   app.update(1 / 60)
-  assert.equal(app.labelOf('salvage').string, '改装碎片 3/16')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8')
   w.player.invulnerable = 0
   w.takePlayerHit()
   const seed = w.seed
@@ -1017,7 +1019,7 @@ test('hull HUD shows repairs separately from banked refit fragments and the hull
   dropSalvageAtShip(w, 2)
   app.update(0.12)
   assert.equal(app.labelOf('hull').string, `血量 4/5 · 修复 2/${HULL_REPAIR_COST}`)
-  assert.equal(app.labelOf('salvage').string, '改装碎片 3/16 · 待满血')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8 · 待满血')
 
   const fills = []
   app.renderHullGauge({ setColor() {}, rectFill(...args) { fills.push(args) } })
@@ -1027,7 +1029,7 @@ test('hull HUD shows repairs separately from banked refit fragments and the hull
   dropSalvageAtShip(w, HULL_REPAIR_COST - 2)
   app.update(1 / 60)
   assert.equal(app.labelOf('hull').string, '血量 5/5')
-  assert.equal(app.labelOf('salvage').string, '改装碎片 3/16')
+  assert.equal(app.labelOf('salvage').string, '改装碎片 3/8')
 })
 
 test('final defeat copy persists in the result title even after the third boss', () => {
@@ -1311,7 +1313,7 @@ test('an in-frame missed context-loss transition replaces the invalidated early 
   assert.equal(platform.scheduledFrames.length, 1)
 })
 
-test('forge refits require a fresh touch, and its records survive restart independently of classic', () => {
+test('expedition refits require a fresh touch and records survive restart', () => {
   const { app, platform } = makeApp()
   platform.storage.set('geometry-fighter-expedition-high-score', '900')
   app.start()
@@ -1319,7 +1321,7 @@ test('forge refits require a fresh touch, and its records survive restart indepe
   const touch = platform.touchHandlers
   const world = app.world
   const xy = (id, x, y) => ({ id, x: 195 + x / app.unitsPerCssPixel, y: 422 - y / app.unitsPerCssPixel })
-  assert.equal(world.mode, 'forge')
+  assert.equal(world.mode, 'expedition')
   touch.start(xy(2, -80, -400))
   touch.move(xy(2, 40, -400))
   dropSalvageAtShip(world)
@@ -1354,16 +1356,14 @@ test('forge refits require a fresh touch, and its records survive restart indepe
   app.update(0.01)
   assert.equal(ads, 1)
   assert.equal(app.rankCollection.snapshot().unlockedCount, 1)
-  assert.equal(app.leaderboard.snapshot('forge').total, 1)
-  assert.equal(app.leaderboard.snapshot('expedition').total, 0)
-  assert.equal(platform.storage.get('geometry-fighter-expedition-high-score'), '900')
-  assert.equal(platform.storage.get('geometry-fighter-forge-high-score'), '25000')
+  assert.equal(app.leaderboard.snapshot('expedition').total, 1)
+  assert.equal(platform.storage.get('geometry-fighter-expedition-high-score'), '25000')
   const restarted = new GameApp(platform, new RecordingSink())
-  restarted.startMode('forge')
-  assert.equal(restarted.world.highScore, 25000)
-  assert.equal(restarted.leaderboard.snapshot('forge').entries[0].score, 25000)
   restarted.startMode('expedition')
-  assert.equal(restarted.world.highScore, 900)
+  assert.equal(restarted.world.highScore, 25000)
+  assert.equal(restarted.leaderboard.snapshot('expedition').entries[0].score, 25000)
+  restarted.startMode('expedition')
+  assert.equal(restarted.world.highScore, 25000)
 })
 
 test('salvage module cards preview their evolution and accept touch and keyboard selections', () => {
@@ -1374,7 +1374,7 @@ test('salvage module cards preview their evolution and accept touch and keyboard
   }
   app.start()
   const w = app.world
-  w.reset(1, 'forge', true)
+  w.reset(1, 'expedition', true)
   dropSalvageAtShip(w)
   app.update(1 / 60)
   key('3')
@@ -1387,6 +1387,8 @@ test('salvage module cards preview their evolution and accept touch and keyboard
     run.celebrationTimer = 1 / 60
     dropSalvageAtShip(w)
     w.update(1 / 60, { move: { x: 1, y: 0 }, aim: { x: 0, y: 0 }, engaged: true })
+    assert.ok(run.drafting && w.chooseUpgrade(0))
+    run.refitDelay = 0
     app.update(1 / 60)
     assert.ok(w.expedition.choosing)
   }
@@ -1414,7 +1416,7 @@ test('the first boss warning teaches the skim and a successful counter uses the 
   const w = app.world
   dropSalvageAtShip(w)
   app.update(1 / 60)
-  app.pickForgeUpgrade(0)
+  app.pickRefit(0)
   w.expedition.approach = 2
   w.awaitingPilot = false
   app.update(1 / 60)
@@ -1428,7 +1430,7 @@ test('the first boss warning teaches the skim and a successful counter uses the 
   assert.doesNotMatch(app.labelOf('buildStatus').string, /擦弹反击/)
 })
 
-test('a default Foundry finish publishes only its completed score and refreshes its own friend board', () => {
+test('an expedition finish publishes only its completed score and refreshes its own friend board', () => {
   const platform = new MockPlatform()
   const messages = []
   platform.ranking = { canvas: { width: 1, height: 1 }, postMessage: message => messages.push(message) }
@@ -1437,12 +1439,12 @@ test('a default Foundry finish publishes only its completed score and refreshes 
   const app = new GameApp(platform, new RecordingSink())
   app.start()
   app.update(0.1)
-  assert.deepEqual(messages.map(m => [m.type, m.key]), [['target', 'forge']], 'the opening fight only sends live target updates, never publish or ranking')
+  assert.deepEqual(messages.map(m => [m.type, m.key]), [['target', 'expedition']], 'the opening fight only sends live target updates, never publish or ranking')
   app.world.score = 2700
   app.world.state = 'gameover'
   app.update(0.1)
   const settled = messages.filter(m => m.type !== 'target')
-  assert.deepEqual(settled.map(m => [m.type, m.key]), [['publish', 'forge'], ['ranking', 'forge']])
+  assert.deepEqual(settled.map(m => [m.type, m.key]), [['publish', 'expedition'], ['ranking', 'expedition']])
   assert.equal(settled[0].score, 2700)
   app.update(0.4)
   const well = app.leaderboardPanel.friendArea
@@ -1451,16 +1453,16 @@ test('a default Foundry finish publishes only its completed score and refreshes 
   app.handleLeaderboardAction(refresh)
   assert.equal(messages.at(-1).refresh, true)
   app.handleLeaderboardAction('share')
-  assert.equal(shared.query, 'challenge=forge&score=2700')
+  assert.equal(shared.query, 'challenge=expedition&score=2700')
   const challenger = new MockPlatform()
   challenger.launchOptions = () => ({ query: Object.fromEntries(new URLSearchParams(shared.query)) })
   const other = new GameApp(challenger, new RecordingSink())
   other.start()
-  assert.equal(other.world.mode, 'forge')
+  assert.equal(other.world.mode, 'expedition')
   assert.equal(other.challenge.score, 2700)
   app.showRanking('expedition')
   assert.equal(messages.at(-1).key, 'expedition')
-  assert.equal(messages.filter(m => m.type === 'publish' && m.key === 'expedition').length, 0)
+  assert.ok(messages.filter(m => m.type === 'publish').every(m => m.key === 'expedition' && m.score === 2700))
 })
 
 test('instanced emitStandardBullets survives buffer growth and growInstancesTo preserves shockRing bits', () => {
@@ -1598,7 +1600,7 @@ test('the privacy prompt exposes once per WeChat request and only resolves an ex
 })
 
 test('critical hull pulses locally at both danger levels, without raster churn, and resets after repairs', () => {
-  for (const mode of ['forge', 'expedition']) {
+  for (const mode of ['expedition']) {
     const { app } = makeApp()
     app.startMode(mode)
     const w = app.world
@@ -1655,7 +1657,7 @@ test('the browser preview triggers both hull warnings and keeps the text clear o
 
 test('low hull flashes once per hit, preserves combat messages and fades without new rasters', () => {
   const { app } = makeApp()
-  app.startMode('forge')
+  app.startMode('expedition')
   const w = app.world
   const title = app.labelOf('hullWarning')
   const hint = app.labelOf('repairHint')
@@ -1716,10 +1718,10 @@ test('deferred salvage explains the wait, and fourth cards are selectable on sho
     const { app, platform } = makeApp(metrics)
     app.start()
     const w = app.world
-    w.reset(1, 'forge', true)
-    dropSalvageAtShip(w, 48)
+    w.reset(1, 'expedition', true)
+    dropSalvageAtShip(w, 40)
     app.update(1 / 60)
-    app.pickForgeUpgrade(0)
+    app.pickRefit(0)
     w.awaitingPilot = false
     app.update(1 / 60)
     assert.equal(w.expedition.choosing, false)
@@ -1730,6 +1732,9 @@ test('deferred salvage explains the wait, and fourth cards are selectable on sho
       run.celebrationTimer = 1 / 60
       w.awaitingPilot = false
       if (stage === 2) dropSalvageAtShip(w)
+      app.update(1 / 60)
+      assert.ok(run.drafting && w.chooseUpgrade(0))
+      run.refitDelay = 0
       app.update(1 / 60)
       assert.ok(run.choosing)
       const heading = app.labelOf('refitTitle')
@@ -1772,7 +1777,7 @@ test('shot audio follows the volley even when the weapon changes before events a
 
 test('a frame plays its biggest blast, highest pickup and most consequential boss transition once', () => {
   const { app } = makeApp()
-  app.startMode('forge')
+  app.startMode('expedition')
   const heard = []
   app.synth.cue = name => heard.push(name)
   app.synth.explosion = count => heard.push('blast ' + count)
@@ -1789,7 +1794,7 @@ test('a frame plays its biggest blast, highest pickup and most consequential bos
 
 test('guard depletion, armor contact and hull damage have separate cues', () => {
   const { app } = makeApp()
-  app.startMode('forge')
+  app.startMode('expedition')
   const { world } = app
   world.consumeEvents()
   world.build.mod = 'guard'
@@ -1819,4 +1824,377 @@ test('every boss renders warning, strike and enraged projectiles in browser prev
     }
     assert.equal(boss.phase, 'strike', kind)
   }
+})
+
+test('field repairs show the faulty part, live fragment count and time to detachment', () => {
+  const { app } = makeApp()
+  const w = app.world
+  w.reset(1, 'expedition', true)
+  w.build.install(0)
+  w.expedition.cleared = 1
+  w.expedition.rush = true
+  w.expedition.approach = 8.01
+  app.update(0.02)
+  const status = app.labelOf('buildStatus')
+  assert.ok(status.visible)
+  assert.match(status.string, /副炮抢修.*0\/12.*5 秒后脱落/)
+  w.spawnGeoms(0, 0, 5)
+  for (let i = 0; i < 70; i++) app.update(1 / 60)
+  assert.match(status.string, /5\/12.*4 秒后脱落/)
+  w.spawnGeoms(0, 0, 7)
+  for (let i = 0; i < 12; i++) app.update(1 / 60)
+  assert.match(status.string, /火控 1/)
+})
+
+test('core draft freezes combat, previews the exchange and accepts either touch or key 3', () => {
+  for (const touch of [true, false]) {
+    const { platform, app } = makeApp()
+    app.start()
+    const w = app.world
+    w.reset(1, 'expedition', true)
+    w.build.install(0)
+    w.build.core = 'gravity'
+    const run = w.expedition
+    run.cleared = 3
+    run.extend()
+    run.stages[2].kind = 'web'
+    run.choosing = run.drafting = true
+    const seed = w.seed
+    for (let i = 0; i < 5; i++) app.update(1 / 60)
+    assert.equal(w.elapsed, 0)
+    assert.equal(w.seed, seed)
+    assert.equal(app.labelOf('coreName').visible, true)
+    assert.match(app.labelOf('coreName').string, /雷网核心.*替换引力核心/)
+    assert.match(app.labelOf('coreDetail').string, /剪翼/)
+    if (touch) {
+      platform.touchHandlers.start({ id: 4, x: 195, y: 422 - app.labelOf('coreName').y / app.unitsPerCssPixel })
+      platform.touchHandlers.end(4)
+    } else {
+      platform.keyHandlers.down({ key: '3' })
+      platform.keyHandlers.up({ key: '3' })
+    }
+    app.update(1/60)
+    assert.equal(run.choosing, false)
+    assert.equal(w.wave, 4)
+    assert.equal(w.build.core, 'web')
+    assert.equal(app.labelOf('coreName').visible, false)
+    assert.equal(app.labelOf('coreStatus').string, '雷网核心')
+  }
+})
+
+test('battle audio tracks the biggest explosion, the triggering core and low hull status', () => {
+  const { app } = makeApp()
+  app.startMode('expedition')
+  const cues = []
+  app.synth.cue = (name, step, pan) => cues.push({ name, step, pan })
+  const w = app.world
+  w.consumeEvents()
+  w.hull = 2
+  w.pushEvent('kill', w.width / 2, 0, '#ffffff', 100, '', 76)
+  w.pushEvent('kill', -w.width / 2, 0, '#ffffff', 25, '', 18)
+  w.pushEvent('hull_hit', 0, 0, '#ffffff', 1, '')
+  w.coreTriggered('web', { x: -w.width / 2, y: 0 })
+  app.processWorldEvents(w.consumeEvents())
+  assert.equal(cues.find(c => c.name === 'damage').step, 1)
+  assert.equal(cues.find(c => c.name === 'web').pan, -0.64)
+  assert.equal(cues.find(c => c.name === 'largeBlast').pan, 0.64)
+})
+
+test('optional flight demos show their targets, finish through steering and keep the HUD out of menus', () => {
+  for (const mode of ['charge', 'chase', 'gates', 'swap']) {
+    const { app } = makeApp({ width: 320, height: 568 })
+    app.runHandsFreeDemo(mode)
+    const w = app.world
+    const kind = w.flightTarget.kind
+    app.update(1 / 60)
+    app.render()
+    const label = app.labelOf('objective')
+    assert.equal(label.visible, true, mode)
+    if (mode === 'swap') assert.match(label.string, /雷网核心.*绕过保留/)
+    for (let i = 0; i < 8 * 60 && w.flightTarget; i++) app.update(1 / 60)
+    assert.equal(w.flightTarget, null, mode)
+    if (mode === 'swap') assert.equal(w.build.core, 'web')
+    else assert.equal(w.flightReward, kind)
+    app.render()
+    w.state = 'paused'
+    app.update(1 / 60)
+    assert.equal(label.visible, false)
+  }
+})
+
+test('a short portrait draft supports touch and keyboard rerolls without picking another route', () => {
+  for (const touch of [true,false]) {
+    const { app, platform } = makeApp({width:390, height:500})
+    app.start()
+    app.runHandsFreeDemo('cores')
+    app.update(1/60)
+    const w = app.world, r = w.expedition
+    const tap = label => {
+      const {x,y} = app.labelOf(label)
+      platform.touchHandlers.start({id:31,x:195+x/app.unitsPerCssPixel,y:250-y/app.unitsPerCssPixel})
+      platform.touchHandlers.end(31)
+    }
+    const key = key => { platform.keyHandlers.down({key}); platform.keyHandlers.up({key}) }
+    const choices = r.stages[2].choices
+    assert.ok(app.labelOf('reroll').visible)
+    assert.match(app.labelOf('leftRoute').string, /巡航/)
+    assert.match(app.labelOf('rightRoute').string, /强袭/)
+    if (touch) tap('reroll')
+    else key('r')
+    app.update(1/60)
+    assert.ok(r.choosing)
+    assert.equal(app.labelOf('reroll').visible,false)
+    assert.equal(new Set([...choices, ...r.stages[2].choices]).size,4)
+    const next = r.routeBoss(true)
+    if (touch) tap('rightRoute')
+    else key('2')
+    assert.ok(r.rush && !r.choosing)
+    assert.equal(r.stages[3].kind,next)
+  }
+})
+
+function destroyShip(app) {
+  app.world.hull = 1
+  app.world.player.invulnerable = 0
+  app.world.takePlayerHit()
+  app.update(0, 1.15)
+  app.update(0.32)
+}
+
+function rewardedRun(show) {
+  const platform = new MockPlatform()
+  platform.showRewardedAd = show
+  platform.storage.set('nova-rift-revive-intro-v1', '1')
+  const app = new GameApp(platform, new RecordingSink(), { localScoresOnly: true })
+  app.start()
+  app.update(1 / 60)
+  app.world.score = 4321
+  return { platform, app }
+}
+
+test('expedition offers a single optional revive before recording the final score and rank', async t => {
+  let close
+  const show = t.mock.fn(() => new Promise(resolve => { close = resolve }))
+  const { platform, app } = rewardedRun(show)
+  const awards = t.mock.method(app.rankCollection, 'recordRun')
+  const run = app.world.expedition
+  const build = app.world.build
+  build.install(0)
+  const elapsed = app.world.elapsed
+  destroyShip(app)
+  assert.equal(app.reviveState, 'offered')
+  assert.equal(app.leaderboard.snapshot('expedition').total, 0)
+  assert.equal(awards.mock.callCount(), 0)
+  assert.equal(app.synth.paused, true)
+  const button = { id: 32, x: 195, y: 457 }
+  platform.touchHandlers.start(button)
+  platform.touchHandlers.end(32)
+  platform.touchHandlers.start(button)
+  platform.touchHandlers.end(32, { ...button, y: 520 })
+  assert.equal(show.mock.callCount(), 0, 'cancel or drag away must not start an ad')
+  platform.touchHandlers.start(button)
+  platform.touchHandlers.end(32, button)
+  platform.keyHandlers.down({ key: 'v' })
+  platform.keyHandlers.down({ key: 'Enter' })
+  platform.visibilityListener(false)
+  assert.equal(show.mock.callCount(), 1)
+  close({ ended: true })
+  await Promise.resolve()
+  platform.visibilityListener(true)
+  app.update(1 / 60)
+  assert.equal(app.world.mode, 'expedition')
+  assert.equal(app.world.state, 'playing')
+  assert.equal(app.world.expedition, run)
+  assert.equal(app.world.build, build)
+  assert.equal(app.world.score, 4321)
+  assert.equal(app.world.hull, app.world.maxHull)
+  assert.equal(app.world.elapsed, elapsed)
+  assert.equal(app.world.player.invulnerable, 3)
+  assert.equal(app.world.awaitingPilot, true)
+  assert.equal(app.synth.paused, true)
+  platform.touchHandlers.start({ id: 44, x: 195, y: 633 })
+  app.update(1 / 60)
+  assert.equal(app.world.awaitingPilot, false)
+  assert.equal(app.synth.paused, false)
+  assert.ok(app.world.elapsed > elapsed)
+  app.world.score = 6543
+  destroyShip(app)
+  assert.equal(app.leaderboardPanel.visible, true)
+  assert.equal(app.leaderboard.snapshot('expedition').current.score, 6543)
+  assert.equal(app.leaderboard.snapshot('expedition').total, 1)
+  assert.equal(awards.mock.callCount(), 1)
+  assert.equal(show.mock.callCount(), 1)
+  app.handleLeaderboardAction('retry')
+  assert.equal(app.world.hasRevived, false)
+  destroyShip(app)
+  assert.equal(app.reviveState, 'offered')
+})
+
+test('skipping, closing early or losing the ad each settle the same run once without an interstitial', async t => {
+  for (const outcome of ['skip', 'incomplete', 'error', 'no-fill']) {
+    const show = t.mock.fn(async () => {
+      if (outcome === 'error') throw Error('SDK unavailable')
+      return { ended: false }
+    })
+    const { app, platform } = rewardedRun(show)
+    platform.showInterstitialAd = t.mock.fn()
+    if (outcome === 'no-fill') platform.rewardedAdReady = () => false
+    destroyShip(app)
+    if (outcome !== 'no-fill') platform.keyHandlers.down({key: outcome === 'skip' ? 'Escape' : 'v'})
+    await Promise.resolve()
+    app.update(0.5)
+    assert.equal(show.mock.callCount(), ['skip', 'no-fill'].includes(outcome) ? 0 : 1)
+    assert.equal(platform.showInterstitialAd.mock.callCount(), 0)
+    assert.equal(app.leaderboardPanel.visible, true)
+    assert.equal(app.leaderboard.snapshot('expedition').total, 1)
+    assert.equal(app.world.player.alive, false)
+  }
+})
+
+test('an old video callback cannot revive a demo or write it into expedition history', async t => {
+  let close
+  const { app, platform } = rewardedRun(() => new Promise(resolve => { close = resolve }))
+  destroyShip(app)
+  platform.keyHandlers.down({key:'v'})
+  app.runHandsFreeDemo('play')
+  close({ended:true})
+  await Promise.resolve()
+  destroyShip(app)
+  assert.equal(app.world.hasRevived, false)
+  assert.equal(app.reviveState, 'inactive')
+  assert.equal(app.leaderboard.snapshot('expedition').total, 0)
+})
+
+test('author tipping only follows a deliberate results tap and never changes score or retry', () => {
+  const platform = new MockPlatform()
+  let opened = 0
+  platform.rewardAuthor = () => { opened++ }
+  const app = new GameApp(platform, new RecordingSink(), { localScoresOnly: true })
+  app.start()
+  app.startMode('expedition')
+  app.world.score = 1425
+  app.showResults()
+  const panel = app.leaderboardPanel
+  const label = panel.labels.find(item => item.visible && item.string === '赞赏作者')
+  assert.ok(label)
+  assert.equal(panel.keyAction('s'), null)
+  assert.equal(panel.actionAt(label.x, label.y), 'rewardAuthor')
+  const tap = { id: 77, x: 195 + label.x * 390 / 720, y: 422 - label.y * 390 / 720 }
+  const { start, end } = platform.touchHandlers
+  start(tap)
+  end(tap.id, tap)
+  app.leaderboardInputDelay = 0
+  start(tap)
+  end(tap.id)
+  start(tap)
+  end(tap.id, { ...tap, y: 0 })
+  start(tap)
+  assert.equal(opened, 0)
+  end(tap.id, tap)
+  assert.equal(opened, 1)
+  assert.equal(app.world.score, 1425)
+  assert.equal(app.world.state, 'gameover')
+  app.handleLeaderboardAction('retry')
+  assert.equal(app.world.state, 'playing')
+  assert.equal(app.world.mode, 'expedition')
+})
+
+test('boss sounds follow the selected route, live phase timing and defeated ship after the world clears it', () => {
+  const { BOSS_NAMES } = require('../assets/scripts/boss-run.ts')
+  const idle = { start: false, pause: false, engaged: true, aim: { x: 0, y: 1 }, move: { x: 0, y: 0 } }
+  for (const kind of Object.keys(BOSS_NAMES)) {
+    const { app } = makeApp()
+    app.startMode('expedition')
+    const w = app.world, run = w.expedition
+    w.consumeEvents()
+    w.player.invulnerable = 30
+    const heard = []
+    app.synth.boss = (id, cue, seconds, enraged) => {
+      assert.equal(id, kind)
+      heard.push(cue)
+      if (cue === 'lockOn' || cue === 'strike') {
+        assert.equal(seconds, run.boss.phaseDuration)
+        assert.equal(enraged, run.boss.enraged)
+      }
+    }
+    const tick = () => {
+      w.update(1 / 60, idle)
+      app.processWorldEvents(w.consumeEvents())
+    }
+    run.stages[0].kind = kind
+    run.approach = 2
+    tick()
+    run.approach = 0
+    tick()
+    run.boss.timer = 0.001
+    tick()
+    run.boss.timer = 0.001
+    tick()
+    run.boss.damageCore(run.boss.maxHealth * 0.6)
+    tick()
+    run.boss.health = 0
+    tick()
+    assert.equal(run.boss, null)
+    assert.deepEqual(heard, ['warning', 'arrival', 'lockOn', 'strike', 'phase', 'victory'], kind)
+  }
+})
+
+test('piercing a lethal target keeps one entry crack and its direction across the rest of a volley', () => {
+  const { IMPACT } = require('../assets/scripts/sound-bank.ts')
+  const { app } = makeApp()
+  app.startMode('expedition')
+  const w = app.world
+  w.consumeEvents()
+  const heard = []
+  app.synth.cue = (key, step, pan) => { if (key === 'hit') heard.push({ step, pan }) }
+  const first = w.spawnEnemy('grunt', -120, 150, false)
+  const second = w.spawnEnemy('grunt', 120, 150, false)
+  first.spawnTimer = second.spawnTimer = 0
+  w.bullets = [{ previousX: -240, previousY: 150, x: 240, y: 150, vx: 850, vy: 0,
+    sweepPending: true, life: 1, radius: 3, angle: 0, kind: 'bullet', source: 'player', pierces: true }]
+  w.resolveCollisions()
+  const events = w.consumeEvents()
+  assert.equal(first.dead, true)
+  assert.ok(second.health > 0 && second.health < second.maxHealth)
+  assert.equal(events.find(e => e.kind === 'kill').surface, 'hull')
+  assert.equal(events.filter(e => e.kind === 'pierce').length, 1)
+  app.processWorldEvents(events)
+  assert.equal(heard.length, 1)
+  assert.equal(heard[0].step, IMPACT.pierce)
+  assert.ok(heard[0].pan < 0)
+})
+
+test('armor and exposed cores sound different, while repulsar deflections never count as penetration', () => {
+  const { BossFight } = require('../assets/scripts/boss-run.ts')
+  const { IMPACT } = require('../assets/scripts/sound-bank.ts')
+  const { app } = makeApp()
+  app.startMode('expedition')
+  const w = app.world
+  w.consumeEvents()
+  const heard = []
+  app.synth.cue = (key, step) => heard.push(key === 'hit' ? step : key)
+  const shoot = (target, pierces = false) => {
+    w.bullets = [{ x: target.x, y: target.y, previousX: target.x + 48, previousY: target.y, vx: -800, vy: 0,
+      sweepPending: true, life: 1, radius: 3, angle: Math.PI, kind: 'bullet', source: 'player', pierces }]
+    w.resolveCollisions()
+    app.processWorldEvents(w.consumeEvents())
+  }
+  const repulsar = w.spawnEnemy('repulsar', 190, 135)
+  repulsar.angle = repulsar.spawnTimer = 0
+  shoot(repulsar, true)
+  assert.deepEqual(heard, ['deflect'])
+  const armor = w.spawnEnemy('grunt', -190, 135, false)
+  armor.spawnTimer = 0
+  armor.armored = true
+  armor.health = 6
+  shoot(armor)
+  const boss = w.expedition.boss = new BossFight('rift', '#ff48ed', 1)
+  boss.phase = 'warning'
+  // Approach from the right through the pylon, then isolate the core.
+  shoot(boss.parts[0])
+  for (const part of boss.parts) part.dead = true
+  shoot(boss)
+  boss.phase = 'open'
+  shoot(boss)
+  assert.deepEqual(heard, ['deflect', IMPACT.armor, IMPACT.armor, IMPACT.armor, IMPACT.core])
 })

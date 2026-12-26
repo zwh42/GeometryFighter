@@ -68,7 +68,7 @@ test('aim lock excludes dead, distant and materializing targets', () => {
   assert.equal((world.bullets[0].angle + world.bullets[1].angle) / 2, Math.PI / 2)
 })
 
-test('release and independent aim clear the live target lock', () => {
+test('release keeps automatic lock while independent aim takes control', () => {
   for (const reset of ['release', 'independent']) {
     const world = arena()
     const enemy = pursuer(world)
@@ -79,9 +79,9 @@ test('release and independent aim clear the live target lock', () => {
     world.updatePlayer(1 / 60, reset === 'release'
       ? { ...controls(), move: { x: 0, y: 0 }, engaged: false }
       : { ...controls(), independentAim: true, aim: { x: 0, y: 1 } })
-    assert.equal(world.aimTarget, null)
+    assert.equal(world.aimTarget, reset === 'release' ? enemy : null)
     assert.equal(world.hasFireHeading, false)
-    assert.equal(world.bullets.length, reset === 'release' ? 0 : 2)
+    assert.equal(world.bullets.length, 2)
   }
 })
 
@@ -104,6 +104,7 @@ test('sustained pursuit triggers a brief boost and opens a gap at 30, 60 and 120
     for (let frame = 0; frame < hz; frame++) world.updatePlayer(1 / hz, { ...controls(), independentAim: true })
     assert.equal(world.escapeBoostTimer, 0)
     assert.ok(Math.abs(world.player.vx - cruise) < 1)
+    assert.equal(world.consumeEvents().filter(e => e.kind === 'boost').length, 1)
   }
 })
 

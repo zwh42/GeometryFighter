@@ -1,3 +1,6 @@
+import type { CoreKind } from './flight-core.ts'
+import type { FrameKind } from './airframe.ts'
+import { FIELD_RADIUS, DILATION_RADIUS } from './flight-core.ts'
 import { COLORS } from './design-tokens.ts'
 import type { Vector } from './simulation.ts'
 
@@ -87,6 +90,27 @@ export const UPGRADES = {
   overclock: ['超频电容', '弹速 +20%']
 } as const
 export type Upgrade = keyof typeof UPGRADES
+
+// Equipping the matching part adds a secondary action to each successful
+// airframe maneuver. The action follows the installed core, not the card.
+export const LINKS: Record<CoreKind, { part: Upgrade; effect: string }> = {
+  hive: { part: 'rapid', effect: '追加双追踪蜂机' },
+  gravity: { part: 'magnet', effect: '引力井内清弹' },
+  fission: { part: 'cascade', effect: '发射环形弹幕' },
+  prism: { part: 'drill', effect: '三束贯穿齐射' },
+  clock: { part: 'chrono', effect: '减速近身弹 1.2 秒' },
+  mirror: { part: 'focus', effect: '幻影夹击目标' },
+  web: { part: 'salvage', effect: '电弧连锁四跳' }
+}
+export const RUSH_SECONDS = 22
+export const RUSH_FAULT_AT = 8
+const DECK_SIZE = Object.keys(BOSS_NAMES).length
+
+export const FRAME_FITS: Record<FrameKind, readonly Upgrade[]> = {
+  lance: ['impact', 'stun', 'breach'],
+  shear: ['close', 'salvage', 'cascade'],
+  relay: ['magnet', 'chrono', 'engine']
+}
 
 export type BossPartKind = 'pylon' | 'satellite' | 'forge' | 'thruster' | 'mirror' | 'anchor' | 'twin' | 'petal'
   | 'shell' | 'daughter' | 'drone'
@@ -642,7 +666,7 @@ export class BossFight {
     }
   }
 
-  update(dt: number, player: Vector & { vx: number; vy: number }, width: number, height: number, chrono = 0): void {
+  update(dt: number, player: Vector & { vx: number; vy: number }, width: number, height: number, chrono = 0, field?: Vector | null, dilation = false): void {
     this.age += dt
     this.hitFlash = Math.max(0, this.hitFlash - dt)
     for (const part of this.parts) {
@@ -664,8 +688,11 @@ export class BossFight {
       }
       b.previousX = b.x
       b.previousY = b.y
-      const travel = chrono && (player.x - b.x) ** 2 + (player.y - b.y) ** 2 < CHRONO_RADIUS ** 2
-        ? dt * (1 - chrono * 0.2) : dt
+      const distanceSq = (player.x - b.x) ** 2 + (player.y - b.y) ** 2
+      let slow = distanceSq < CHRONO_RADIUS ** 2 ? chrono * 0.2 : 0
+      if (dilation && distanceSq < DILATION_RADIUS ** 2) slow += 0.5
+      if (field && (field.x - b.x) ** 2 + (field.y - b.y) ** 2 < FIELD_RADIUS ** 2) slow += 0.35
+      const travel = dt * (1 - Math.min(0.75, slow))
       b.x += b.vx * travel
       b.y += b.vy * travel
       b.life -= dt
@@ -1036,6 +1063,10 @@ export class BossRun {
   celebrationBurstClock = 0
   celebrationBurstIndex = 0
   drafting = false
+  rush = false
+  bounties = 0
+  rerolls = 0
+  refitDelay = 0
   boss: BossFight | null = null
   private deck: BossKind[] = []
   private readonly random: () => number
@@ -1061,17 +1092,55 @@ export class BossRun {
     }
   }
 
-  options(maxTier = false, fullHull = false, previous: readonly Upgrade[] = []): Upgrade[] {
+  // Keep each 24-boss cycle intact. At the last stop both lanes converge.
+  routeBoss(rush: boolean): BossKind {
+    const alternate = rush && (this.cleared + 1) % DECK_SIZE !== 0 &&
+      this.stages[this.cleared + 1]?.kind !== this.stages[this.cleared - 1]?.kind
+    return this.stages[this.cleared + Number(alternate)]?.kind ?? this.stages[this.cleared].kind
+  }
+
+  pickRoute(rush: boolean): void {
+    this.rush = rush
+    const next = this.stages[this.cleared]
+    const other = this.routeBoss(rush)
+    if (other !== next.kind) {
+      this.stages[this.cleared + 1].kind = next.kind
+      next.kind = other
+    }
+  }
+
+  draft(core: CoreKind | null, frame: FrameKind | null, fullHull: boolean, refitsComplete = false): void {
+    const stage = this.stages[this.cleared - 1]
+    if (this.cleared + 1 >= this.stages.length && (this.cleared + 1) % DECK_SIZE !== 0) this.extend()
+    const previous = this.stages[this.cleared - 2]?.choices ?? []
+    const link = core && LINKS[core].part
+    const pair = this.options(!refitsComplete, fullHull, previous, this.cleared % 3 === 0 ? frame : null)
+    if (link && !this.upgrades[link] && !previous.includes(link) && !pair.includes(link)) {
+      const preserve = frame && this.cleared % 3 === 0 && FRAME_FITS[frame].includes(pair[0])
+      pair[preserve ? 1 : 0] = link
+    }
+    if (this.random() < 0.5) pair.reverse()
+    stage.choices = pair
+  }
+
+  options(maxTier = false, fullHull = false, previous: readonly Upgrade[] = [], frame?: FrameKind | null, redraw?: () => number): Upgrade[] {
     const limits: Partial<Record<Upgrade, number>> = {
-      chrono: 2, magnet: 3, rebound: 1, cascade: 1, stun: 3, rapid: 5, engine: 2, impact: 3, overclock: 3, salvo: maxTier ? 0 : 4,
+      chrono: 2, magnet: 3, rebound: 1, cascade: 1, stun: 3, rapid: 5, engine: 2, impact: 3, overclock: 3, salvo: maxTier ? 0 : 1,
       reserve: fullHull ? 0 : 2, drill: 1
     }
-    const pool = (Object.keys(UPGRADES) as Upgrade[]).filter(k => this.upgrades[k] < (limits[k] ?? Infinity))
+    const pool = (Object.keys(UPGRADES) as Upgrade[]).filter(k => (!redraw || !previous.includes(k)) && this.upgrades[k] < (limits[k] ?? Infinity))
     // Conditional damage remains a viable long-run tradeoff. Keep at least one
     // card fresh even after every utility upgrade reaches its mechanical cap.
-    const cards = shuffled(pool, this.random)
+    const cards = shuffled(pool, redraw ?? this.random)
     if (previous.includes(cards[0]) && previous.includes(cards[1])) {
       cards[1] = cards.find(card => !previous.includes(card)) ?? cards[1]
+    }
+    if (frame) {
+      const fits = FRAME_FITS[frame]
+      if (!fits.includes(cards[0]) && !fits.includes(cards[1])) {
+        const match = cards.find(card => fits.includes(card))
+        if (match) cards[previous.includes(cards[0]) ? 0 : 1] = match
+      }
     }
     return cards.slice(0, 2)
   }

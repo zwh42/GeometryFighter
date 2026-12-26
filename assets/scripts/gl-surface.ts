@@ -9,6 +9,8 @@
 //  - Lightweight Fallback (single-texture mocks or FBO-constrained GPUs):
 //      Direct world draw + two-level additive bloom + HUD.
 
+import { ARENA_FRAGMENT_SOURCE } from './arena-depth.ts'
+import type { ArenaDepth } from './arena-depth.ts'
 import type { TextLabel } from './text-surface.ts'
 import { INSTANCE_CORNER_INDICES, INSTANCE_CORNER_VERTICES, INSTANCE_STRIDE_BYTES, INSTANCE_WORDS, VERTEX_WORDS, VERTEX_STRIDE_BYTES } from './renderer.ts'
 import type { DrawBatch, VectorRenderer } from './renderer.ts'
@@ -381,6 +383,7 @@ export interface DistortionLens {
 export interface FrameOptions {
   readonly camera: FrameCamera
   readonly background: readonly [number, number, number]
+  readonly depth?: ArenaDepth
   readonly bloomIntensity?: number
   readonly bloomWide?: boolean
   readonly bloomChroma?: number
@@ -465,7 +468,18 @@ interface InstanceResources {
   readonly indexBuffer: WebGLBuffer
 }
 
+interface DepthResources {
+  readonly program: WebGLProgram
+  readonly position: number
+  readonly view: WebGLUniformLocation | null
+  readonly shaft: WebGLUniformLocation | null
+  readonly pilot: WebGLUniformLocation | null
+  readonly base: WebGLUniformLocation | null
+  readonly light: WebGLUniformLocation | null
+}
+
 interface GlResources {
+  depth?: DepthResources | null
   readonly worldProgram: WebGLProgram
   readonly worldPosition: number
   readonly worldColor: number
@@ -618,6 +632,7 @@ export class GlSurface {
     this.canvas.removeEventListener?.('webglcontextlost', this.onContextLost)
     this.canvas.removeEventListener?.('webglcontextrestored', this.onContextRestored)
     if (this.resources) {
+      if (this.resources.depth) this.gl.deleteProgram(this.resources.depth.program)
       this.gl.deleteProgram(this.resources.worldProgram)
       this.gl.deleteProgram(this.resources.textProgram)
       this.gl.deleteBuffer(this.resources.worldBuffer)
@@ -1018,6 +1033,52 @@ export class GlSurface {
     }
   }
 
+  private createDepthResources(): DepthResources | null {
+    const gl = this.gl
+    let program: WebGLProgram
+    try {
+      program = link(gl, POST_VERTEX_SOURCE, ARENA_FRAGMENT_SOURCE)
+    } catch {
+      // Fragment highp is optional on WebGL 1. Keep the vector arena on older GPUs.
+      return null
+    }
+    return {
+      program,
+      position: gl.getAttribLocation(program, 'aPosition'),
+      view: gl.getUniformLocation(program, 'uView'),
+      shaft: gl.getUniformLocation(program, 'uShaft'),
+      pilot: gl.getUniformLocation(program, 'uPilot'),
+      base: gl.getUniformLocation(program, 'uBase'),
+      light: gl.getUniformLocation(program, 'uLight')
+    }
+  }
+
+  private drawBackground(resources: GlResources, options: FrameOptions): void {
+    const gl = this.gl
+    const { depth, camera, background } = options
+    if (depth && resources.depth === undefined) resources.depth = this.createDepthResources()
+    const pass = resources.depth
+    if (!depth || !pass) {
+      gl.clearColor(background[0], background[1], background[2], 1)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+      return
+    }
+    gl.disable(gl.BLEND)
+    gl.useProgram(pass.program)
+    // Reuse the full-screen text quad. Only its position attribute is needed.
+    gl.bindBuffer(gl.ARRAY_BUFFER, resources.textBuffer)
+    gl.enableVertexAttribArray(pass.position)
+    gl.vertexAttribPointer(pass.position, 2, gl.FLOAT, false, 16, 0)
+    gl.uniform4f(pass.view, camera.halfWidth, camera.halfHeight, camera.offsetX, camera.offsetY)
+    gl.uniform4f(pass.shaft, depth.halfWidth, depth.halfHeight, depth.eyeX, depth.eyeY)
+    gl.uniform2f(pass.pilot, depth.pilotX, depth.pilotY)
+    gl.uniform4f(pass.base, background[0], background[1], background[2], 2 * camera.halfWidth / this.canvas.width)
+    gl.uniform4f(pass.light, depth.tint[0], depth.tint[1], depth.tint[2], options.bloomWide ? 1.22 : 1.62)
+    gl.drawArrays(gl.TRIANGLES, 0, 6)
+    gl.disableVertexAttribArray(pass.position)
+    gl.enable(gl.BLEND)
+  }
+
   drawFrame(renderer: VectorRenderer, labels: readonly TextLabel[], options: FrameOptions): void {
     if (this.disposed) return
     if (this.gl.isContextLost()) {
@@ -1029,7 +1090,6 @@ export class GlSurface {
     const resources = this.resources
     if (!resources) return
     const gl = this.gl
-    const [red, green, blue] = options.background
     this.frameCamera.halfWidth = options.camera.halfWidth
     this.frameCamera.halfHeight = options.camera.halfHeight
     this.frameCamera.offsetX = options.camera.offsetX
@@ -1062,8 +1122,7 @@ export class GlSurface {
     // Direct / fallback path.
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
-    gl.clearColor(red, green, blue, 1)
-    gl.clear(gl.COLOR_BUFFER_BIT)
+    this.drawBackground(resources, options)
     if (instanced) this.bindInstanceGeometry(renderer, resources, options.camera, true)
     else this.bindWorldGeometry(renderer, resources, options.camera, true)
     for (const batch of renderer.batches) {
@@ -1092,7 +1151,6 @@ export class GlSurface {
     instanced: boolean
   ): void {
     const gl = this.gl
-    const [red, green, blue] = options.background
 
     if (!hdr.trailCleared) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, hdr.trailPrev.framebuffer)
@@ -1105,8 +1163,7 @@ export class GlSurface {
     // 1. Render sharp full-res world into Scene FBO (single buffer upload!).
     gl.bindFramebuffer(gl.FRAMEBUFFER, hdr.scene.framebuffer)
     gl.viewport(0, 0, hdr.sceneWidth, hdr.sceneHeight)
-    gl.clearColor(red, green, blue, 1)
-    gl.clear(gl.COLOR_BUFFER_BIT)
+    this.drawBackground(resources, options)
     gl.enable(gl.BLEND)
     if (instanced) this.bindInstanceGeometry(renderer, resources, options.camera, true)
     else this.bindWorldGeometry(renderer, resources, options.camera, true)

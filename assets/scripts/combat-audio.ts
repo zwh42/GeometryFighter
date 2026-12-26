@@ -1,3 +1,5 @@
+import { BOSS_AUDIO } from './boss-audio-data.ts'
+import { SPACE_AUDIO } from './space-audio-data.ts'
 import { COMBAT_SAMPLE_RATE, EXPLOSION_PCM16_BASE64, SHOT_PCM16_BASE64 } from './combat-audio-data.ts'
 
 export const EFFECT_SAMPLE_RATE = COMBAT_SAMPLE_RATE
@@ -75,6 +77,11 @@ export function explosionSamples(size: number): Float32Array {
 
 const frames = (ms: number): number => Math.round(ms * EFFECT_SAMPLE_RATE / 1000)
 
+type Texture = keyof typeof SPACE_AUDIO
+export type Fragment = keyof typeof BOSS_AUDIO
+const fragments: Partial<Record<Fragment, Float32Array>> = {}
+const decodedLayers: Partial<Record<Texture, Float32Array>> = {}
+
 // Bake all the layers of a sound into one mono buffer on its first use.
 // Offsets, attacks and decay lengths are in ms, including for delayed notes.
 export class SoundClip {
@@ -90,6 +97,75 @@ export class SoundClip {
     const offset = frames(start)
     const length = Math.min(source.length, this.pcm.length - offset)
     for (let i = 0; i < length; i++) this.pcm[offset + i] += source[i] * level
+  }
+
+  texture(name: Texture, start: number, level: number): void {
+    const source = decodedLayers[name] ?? (decodedLayers[name] = decodePcm16(SPACE_AUDIO[name]))
+    const offset = frames(start)
+    const length = Math.min(source.length, this.pcm.length - offset)
+    const fade = Math.min(frames(55), Math.floor(length / 3))
+    for (let i = 0; i < length; i++) {
+      this.pcm[offset + i] += source[i] * level * Math.min(1, (length - 1 - i) / fade)
+    }
+  }
+
+  // Resample only the audible portion. Slow, reversed fragments work as
+  // intakes without an extra node or a second copy in the package.
+  fragment(name: Fragment, start: number, duration: number, rate: number, level: number): void {
+    const source = fragments[name] ?? (fragments[name] = decodePcm16(BOSS_AUDIO[name]))
+    const offset = frames(start)
+    const length = Math.min(frames(duration), this.pcm.length - offset, Math.floor((source.length - 1) / Math.abs(rate)))
+    const fade = Math.min(frames(48), length / 3)
+    for (let i = 0; i < length; i++) {
+      const position = rate < 0 ? (length - 1 - i) * -rate : i * rate
+      const j = Math.floor(position)
+      const sample = source[j] + (source[j + 1] - source[j]) * (position - j)
+      this.pcm[offset + i] += sample * level * Math.min(1, i / 18, (length - i - 1) / fade)
+    }
+  }
+
+  // A turbine with a moving fundamental and beating upper partials. The
+  // harmonics carry the perceived pitch even below a phone's bass cutoff.
+  drive(start: number, duration: number, fromHz: number, toHz: number, flutterHz: number, level: number, rise = 0.12): void {
+    const offset = frames(start)
+    const length = Math.min(frames(duration), this.pcm.length - offset)
+    let phase = 0, speed = TAU * fromHz / EFFECT_SAMPLE_RATE
+    const glide = Math.pow(toHz / fromHz, 1 / length)
+    const flutter = TAU * flutterHz / EFFECT_SAMPLE_RATE
+    for (let i = 0; i < length; i++) {
+      const p = i / length
+      phase += speed
+      speed *= glide
+      const mod = Math.sin(i * flutter)
+      const rotor = Math.sin(phase + 0.35 * mod) + 0.53 * Math.sin(phase * 2.012) +
+        0.36 * Math.sin(phase * 3.02 + mod) + 0.25 * Math.sin(phase * 4.98)
+      const env = Math.min(1, p / rise) * (1 - Math.max(0, p - rise) / (1 - rise)) ** 1.5
+      this.pcm[offset + i] += rotor * level * env * (0.75 + 0.25 * mod)
+    }
+  }
+
+  // Inharmonic sidebands collapse into a clean carrier as the capacitor discharges.
+  ion(start: number, duration: number, fromHz: number, toHz: number, ratio: number, depth: number, level: number, attack = 1): void {
+    let phase = 0
+    let speed = TAU * fromHz / EFFECT_SAMPLE_RATE
+    const glide = Math.pow(toHz / fromHz, 1 / frames(duration))
+    const soften = Math.exp(-7 / frames(duration))
+    this.layer(start, duration, level, attack, () => {
+      phase += speed
+      speed *= glide
+      depth *= soften
+      return Math.sin(phase + depth * Math.sin(phase * ratio))
+    })
+  }
+
+  // A short filtered reflection through the ship's structure. Walk backwards
+  // to avoid feeding the delay back into itself.
+  hull(delay: number, level: number): void {
+    const lag = frames(delay)
+    for (let i = this.pcm.length - 1; i > lag; i--) {
+      const j = i - lag
+      this.pcm[i] += level * (this.pcm[j - 1] + 2 * this.pcm[j] + this.pcm[j + 1]) / 4
+    }
   }
 
   private layer(start: number, duration: number, level: number, attack: number, next: () => number): void {
@@ -128,6 +204,25 @@ export class SoundClip {
       high += (white - high) * fast
       return high - low
     })
+  }
+
+  // A pair of moving low-pass filters leaves a noisy, descending band.
+  // A slower release gives engines and structural failures a physical tail.
+  plume(start: number, duration: number, fromHz: number, toHz: number, level: number, rise: number): void {
+    const offset = frames(start)
+    const length = Math.min(frames(duration), this.pcm.length - offset)
+    const attack = frames(rise)
+    let high = 0, low = 0
+    let cutoff = 1 - Math.exp(-TAU * fromHz / EFFECT_SAMPLE_RATE)
+    const bend = Math.pow((1 - Math.exp(-TAU * toHz / EFFECT_SAMPLE_RATE)) / cutoff, 1 / length)
+    for (let i = 0; i < length; i++) {
+      this.seed = (Math.imul(this.seed, 1664525) + 1013904223) | 0
+      high += (this.seed / 2147483648 - high) * cutoff
+      low += (high - low) * cutoff * 0.21
+      const env = Math.min(1, i / attack) * (1 - i / length) ** 2
+      this.pcm[offset + i] += (high - low) * env * level
+      cutoff *= bend
+    }
   }
 
   // A glassy attack dies away faster than the tuned body.

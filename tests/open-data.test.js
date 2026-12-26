@@ -97,9 +97,9 @@ const discInitials = (picture) => picture.calls.filter((call) => call.op === 'fi
 test('changing ranking fonts redraws mixed-script names and aligned scores without another cloud read', () => {
   const name = '像素Arcade Pilot 🚀'
   const board = harness({ onFetch: request => request.success({ data: [
-    { nickname: name, KVDataList: [{ key: 'forge', value: cloudScoreValue(98765432, '', 1) }] }
+    { nickname: name, KVDataList: [{ key: 'expedition', value: cloudScoreValue(98765432, '', 1) }] }
   ] }) })
-  board.send(standings('forge'))
+  board.send(standings('expedition'))
   board.flushAll()
   board.drain()
   board.send({ type: 'ranking-fonts', body: 'Pixelify Sans SemiBold', mono: 'VT323', chinese: 'Noto Sans SC Game' })
@@ -107,7 +107,7 @@ test('changing ranking fonts redraws mixed-script names and aligned scores witho
   const { calls } = board.drain()
   assert.match(calls.find(call => call.text === name).font, /"Noto Sans SC Game".*PingFang SC/)
   assert.match(calls.find(call => call.text === '98,765,432').font, /"VT323"/)
-  assert.deepEqual(board.fetches, [['forge']])
+  assert.deepEqual(board.fetches, [['expedition']])
 })
 
 test('ranking messages are validated before any drawing', () => {
@@ -502,7 +502,7 @@ test('opening standings can refresh an empty cache and retry a failed sync', asy
   assert.equal(reads.length, 3)
 })
 
-test('two simulated WeChat friends see each other on separate boards, including after an install change', async () => {
+test('two simulated WeChat friends see each other on the expedition board, including after an install change', async () => {
   const storage = new Map()
   const afterCallbacks = () => new Promise(resolve => setImmediate(resolve))
   const client = (id, token) => {
@@ -537,75 +537,68 @@ test('two simulated WeChat friends see each other on separate boards, including 
   }
   const a = client('A', 'first-device')
   const b = client('B', 'second-player')
-  assert.deepEqual(await a.board('forge'), [])
+  assert.deepEqual(await a.board('expedition'), [])
   assert.equal(storage.size, 0, 'browsing alone never creates a record')
-  a.publish('forge', 1250)
-  a.publish('expedition', 75)
-  b.publish('forge', 1700)
-  b.publish('expedition', 0)
+  a.publish('expedition', 1250)
+  b.publish('expedition', 1700)
   await afterCallbacks()
-  assert.deepEqual(await a.board('forge'), [['Pilot B', 1700, false], ['Pilot A', 1250, true]])
-  assert.deepEqual(await b.board('forge'), [['Pilot B', 1700, true], ['Pilot A', 1250, false]])
-  assert.deepEqual(await a.board('expedition'), [['Pilot A', 75, true], ['Pilot B', 0, false]])
+  assert.deepEqual(await a.board('expedition'), [['Pilot B', 1700, false], ['Pilot A', 1250, true]])
+  assert.deepEqual(await b.board('expedition'), [['Pilot B', 1700, true], ['Pilot A', 1250, false]])
   const reinstalled = client('A', 'new-device')
-  reinstalled.publish('forge', 90)
-  assert.deepEqual(await reinstalled.board('forge'), [['Pilot B', 1700, false], ['Pilot A', 1250, true]])
-  reinstalled.publish('forge', 2200)
+  reinstalled.publish('expedition', 90)
+  assert.deepEqual(await reinstalled.board('expedition'), [['Pilot B', 1700, false], ['Pilot A', 1250, true]])
+  reinstalled.publish('expedition', 2200)
   await afterCallbacks()
-  assert.deepEqual(await b.board('forge'), [['Pilot A', 2200, false], ['Pilot B', 1700, true]])
-  assert.deepEqual(await a.board('forge'), [['Pilot A', 2200, true], ['Pilot B', 1700, false]])
+  assert.deepEqual(await b.board('expedition'), [['Pilot A', 2200, false], ['Pilot B', 1700, true]])
+  assert.deepEqual(await a.board('expedition'), [['Pilot A', 2200, true], ['Pilot B', 1700, false]])
 })
 
 test('ties share a place, and a stable account ID collapses duplicate self rows even with no install token', () => {
   const run = harness({
     getUserInfo: ({ success }) => success({ data: [{ openId: 'self', nickName: 'Self' }] }),
     onFetch: ({ success }) => success({ data: [
-      friend('Twin', { forge: 80 }, { openid: 'friend' }),
-      friend('Twin', { forge: 80 }, { openId: 'self' }),
-      friend('Old', { forge: 50 }, { openid: 'self' }),
-      friend('Later', { forge: 40 }, { openid: 'last' })
+      friend('Twin', { expedition: 80 }, { openid: 'friend' }),
+      friend('Twin', { expedition: 80 }, { openId: 'self' }),
+      friend('Old', { expedition: 50 }, { openid: 'self' }),
+      friend('Later', { expedition: 40 }, { openid: 'last' })
     ] })
   })
-  run.send(standings('forge'))
+  run.send(standings('expedition'))
   run.flushAll()
   assert.deepEqual(run.runtime.rows.map(r => [r.score, r.self]), [[80, false], [80, true], [40, false]])
   const ranks = run.drain().calls.filter(call => call.op === 'fillText' && call.align === 'center' && /^\d{2}$/.test(call.text))
   assert.deepEqual(ranks.map(call => call.text), ['01', '01', '03'])
 })
 
-test('switching boards isolates late callbacks, and a stalled friend read can be retried in place', () => {
+test('stalled reads are retryable and late callbacks cannot overwrite refreshed scores', () => {
   const requests = []
   const run = harness({ onFetch: req => requests.push(req) })
   run.send(standings('expedition'))
-  run.send(standings('forge'))
-  run.send(standings('forge', { refresh: true }))
-  assert.equal(requests.length, 2)
   run.advance(10001)
-  run.send(standings('forge', { refresh: true }))
-  requests[2].success({ data: [friend('New', { forge: 440 })] })
-  requests[1].fail({ errMsg: 'auth deny' })
+  run.send(standings('expedition', { refresh: true }))
+  assert.equal(requests.length, 2)
+  requests[1].success({ data: [friend('New', { expedition: 440 })] })
   requests[0].success({ data: [friend('Old', { expedition: 900 })] })
   assert.deepEqual(run.runtime.rows.map(r => r.score), [440])
   run.send(target(0, 'expedition'))
-  assert.deepEqual(run.runtime.rows, [])
-  assert.equal(requests.length, 3, 'flying never requests friend access')
+  assert.equal(requests.length, 2, 'flying never requests friend access')
 })
 
 test('WeChat privacy declaration errors recover through a fresh read and never appear as an empty list', () => {
   const requests = []
   const run = harness({ onFetch: req => requests.push(req) })
-  run.send(standings('forge'))
+  run.send(standings('expedition'))
   requests[0].fail({ errno: 1026, errMsg: 'getFriendCloudStorage:fail please go to mp to announce your privacy usage' })
   run.flushAll()
   assert.equal(run.runtime.state, 'unconfigured')
   assert.ok(run.drain().labels.includes('本游戏尚未开通好友榜。'))
-  run.send(standings('forge', { refresh: true }))
+  run.send(standings('expedition', { refresh: true }))
   requests[1].fail({ errno: 104, errMsg: 'privacy permission is not authorized' })
   assert.equal(run.runtime.state, 'consent')
-  run.send(standings('forge', { refresh: true }))
+  run.send(standings('expedition', { refresh: true }))
   requests[2].success({})
   assert.equal(run.runtime.state, 'failed')
-  run.send(standings('forge', { refresh: true }))
+  run.send(standings('expedition', { refresh: true }))
   requests[3].success({ data: [] })
   assert.equal(run.runtime.state, 'empty')
 })
@@ -622,14 +615,14 @@ test('an offline write stays pending and retries without another game, while a l
     },
     onFetch: ({ success }) => success({ data: [] })
   })
-  run.send({ type: 'publish', key: 'forge', viewer: 'me', score: 90 })
-  run.send(standings('forge'))
+  run.send({ type: 'publish', key: 'expedition', viewer: 'me', score: 90 })
+  run.send(standings('expedition'))
   await new Promise(resolve => setImmediate(resolve))
   run.flushAll()
   assert.ok(run.drain().labels.includes('成绩尚未同步。'))
   online = true
-  run.send({ type: 'publish', key: 'forge', viewer: 'me', score: 70 })
-  run.send(standings('forge', { refresh: true }))
+  run.send({ type: 'publish', key: 'expedition', viewer: 'me', score: 70 })
+  run.send(standings('expedition', { refresh: true }))
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(writes, [90])
 })
@@ -638,7 +631,7 @@ test('refresh reconciles a confirmed local best after an overlapping device writ
   let cloud = 100
   const writes = []
   const run = harness({
-    getUserCloudStorage: ({ success }) => success(friend('Self', { forge: cloud })),
+    getUserCloudStorage: ({ success }) => success(friend('Self', { expedition: cloud })),
     setUserCloudStorage: ({ KVDataList, success }) => {
       cloud = JSON.parse(KVDataList[0].value).wxgame.score
       writes.push(cloud)
@@ -646,10 +639,10 @@ test('refresh reconciles a confirmed local best after an overlapping device writ
     },
     onFetch: ({ success }) => success({ data: [] })
   })
-  run.send({ type: 'publish', key: 'forge', viewer: 'me', score: 300 })
+  run.send({ type: 'publish', key: 'expedition', viewer: 'me', score: 300 })
   await new Promise(resolve => setImmediate(resolve))
   cloud = 200
-  run.send(standings('forge', { refresh: true }))
+  run.send(standings('expedition', { refresh: true }))
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(cloud, 300)
   assert.deepEqual(writes, [300, 300])

@@ -1016,3 +1016,52 @@ test('overlay textures are dropped with a lost context so a restored one uploads
   assert.equal(gl.named('texImage2D').length, 2, 'the same revision is uploaded into the new context')
   surface.dispose()
 })
+
+test('the depth pass reuses the static quad, precedes combat and recovers after context loss', () => {
+  const { ArenaDepth } = require('../assets/scripts/arena-depth.ts')
+  const gl = new MockGl({ instancing: true, variedAttributes: true })
+  const canvas = new MockCanvas(gl)
+  const surface = new GlSurface(canvas)
+  const renderer = new VectorRenderer(64, true)
+  const depth = new ArenaDepth({ r: 21, g: 216, b: 255 })
+  depth.resize(720, 1560)
+  depth.advance(0.02, 184, 0)
+  const frame = { ...FRAME_OPTIONS, depth }
+  renderer.segment(10, 10, 30, 40)
+  const buffers = gl.named('createBuffer').length
+  surface.drawFrame(renderer, [], frame)
+  const programs = gl.named('createProgram').length
+  const first = gl.named('uniform4f').find(c => c.args[0].name === 'uShaft')
+  assert.deepEqual(first.args.slice(1), [360, 780, depth.eyeX, depth.eyeY])
+  assert.equal(gl.draws.length, 2)
+  assert.equal(gl.draws[0].blending, false)
+  assert.equal(gl.draws[0].count, 6)
+  assert.equal(gl.draws[1].instanced, true)
+  assert.equal(gl.draws[1].blending, true)
+  surface.drawFrame(renderer, [], frame)
+  assert.equal(gl.named('createBuffer').length, buffers)
+  assert.equal(gl.named('createProgram').length, programs)
+  assert.equal(gl.named('bufferSubData').length, 2)
+
+  canvas.dispatch('webglcontextlost')
+  canvas.dispatch('webglcontextrestored')
+  surface.drawFrame(renderer, [], frame)
+  const last = gl.named('uniform4f').filter(c => c.args[0].name === 'uShaft').at(-1)
+  assert.notEqual(first.args[0].program, last.args[0].program)
+  surface.dispose()
+  assert.ok(gl.named('deleteProgram').some(c => c.args[0] === last.args[0].program))
+})
+
+test('a failed depth shader falls back to the clear colour without recompiling every frame', () => {
+  const gl = new MockGl()
+  const surface = new GlSurface(new MockCanvas(gl))
+  const renderer = new VectorRenderer(64)
+  renderer.segment(10, 10, 30, 40)
+  gl.options.failShaderType = gl.FRAGMENT_SHADER
+  const programs = gl.named('createProgram').length
+  for (let i = 0; i < 2; i++) surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, depth: {} })
+  assert.equal(gl.named('createProgram').length, programs + 1)
+  assert.equal(gl.named('clear').length, 2)
+  assert.deepEqual(gl.draws.map(draw => draw.role), ['world', 'world'])
+  surface.dispose()
+})

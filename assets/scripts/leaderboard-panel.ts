@@ -12,13 +12,14 @@ import type { RasterFactory } from './text-surface.ts'
 
 // Results offer retry, sharing and a return to the title screen. The title
 // screen opens the expedition standings or the pilot's rank collection.
-export type PanelAction = 'retry' | 'menu' | 'share' | 'close' | 'ranks' | 'standings' | 'refresh'
+export type PanelAction = 'retry' | 'menu' | 'share' | 'rewardAuthor' | 'close' | 'ranks' | 'standings' | 'refresh'
 
 export interface PanelResult {
   readonly airframe?: Readonly<Pick<AirframeBuild, 'frame' | 'fire' | 'armor' | 'plates' | 'mod'>>
   readonly message: string
   // The platform can send a challenge card from a tap.
   readonly share?: boolean
+  readonly rewardAuthor?: boolean
   // Military rank evaluation & persistent collection snapshot for the finished run.
   readonly rankAward?: RankAward
   readonly rankCollection?: RankCollectionSnapshot
@@ -48,7 +49,7 @@ interface PanelLabels {
   standings: TextLabel
   retry: TextLabel
   menu: TextLabel
-  share: TextLabel
+  secondary: TextLabel
   close: TextLabel
 }
 
@@ -104,7 +105,7 @@ export class LeaderboardPanel {
   private shown = false
   private browsing = false
   private viewingRanks = false
-  private shareOffered = false
+  private secondary: 'share' | 'rewardAuthor' | null = null
   private compact = false
   // How many local rows, and how many lines of the left column, the compact
   // panel has room for.
@@ -157,7 +158,7 @@ export class LeaderboardPanel {
     this.message = result.message
     this.browsing = false
     this.viewingRanks = false
-    this.shareOffered = result.share === true
+    this.secondary = result.share ? 'share' : result.rewardAuthor ? 'rewardAuthor' : null
     this.rankAward = result.rankAward ?? null
     this.rankCollection = result.rankCollection ?? null
     this.shown = true
@@ -171,7 +172,7 @@ export class LeaderboardPanel {
     this.message = ''
     this.browsing = true
     this.viewingRanks = false
-    this.shareOffered = false
+    this.secondary = null
     this.rankAward = null
     this.rankCollection = rankCollection ?? null
     this.shown = true
@@ -185,7 +186,7 @@ export class LeaderboardPanel {
     this.message = ''
     this.browsing = true
     this.viewingRanks = true
-    this.shareOffered = false
+    this.secondary = null
     this.rankAward = null
     this.rankCollection = rankCollection
     this.shown = true
@@ -260,7 +261,7 @@ export class LeaderboardPanel {
     if (this.browsing) return key === 'enter' || key === 'escape' ? 'close' : null
     if (key === 'enter') return 'retry'
     if (key === 'escape') return 'menu'
-    if (key === 's') return this.shareOffered ? 'share' : null
+    if (key === 's') return this.secondary === 'share' ? 'share' : null
     return null
   }
 
@@ -492,7 +493,7 @@ export class LeaderboardPanel {
     }
     const retry = { action: 'retry' as PanelAction, label: labels.retry }
     const menu = { action: 'menu' as PanelAction, label: labels.menu }
-    if (this.shareOffered) this.placeRow([retry, { action: 'share', label: labels.share }, menu], top - 972, THIRD_BUTTON_WIDTH, THIRD_BUTTON_GAP, 82)
+    if (this.secondary) this.placeRow([retry, { action: this.secondary, label: labels.secondary }, menu], top - 972, THIRD_BUTTON_WIDTH, THIRD_BUTTON_GAP, 82)
     else this.placeRow([retry, menu], top - 972, HALF_BUTTON_WIDTH, HALF_BUTTON_GAP, 82)
   }
 
@@ -584,7 +585,7 @@ export class LeaderboardPanel {
     const cleared = message[0] === EXPEDITION_RESULT.cleared
     labels.death.setColor(cleared ? COLORS.hud : COLORS.red)
     labels.subtitle.setText(message[1] || '任务结束')
-    labels.subtitle.setColor(this.mode === 'forge' ? COLORS.hud : COLORS.magenta)
+    labels.subtitle.setColor(COLORS.hud)
     const rankNumber = current ? String(current.rank).padStart(2, '0') : null
     // The narrow left column of the compact layout cannot hold the context.
     labels.rank.setText(rankNumber === null ? '暂无战绩' : compact ? `第 ${rankNumber} 名` : `本机第 ${current?.rank} 名`)
@@ -616,10 +617,10 @@ export class LeaderboardPanel {
     labels.retry.setText('再战')
     labels.retry.setColor(COLORS.cyan)
     labels.retry.visible = true
-    labels.share.setText('邀请挑战')
-    labels.share.setColor(COLORS.hud)
+    labels.secondary.setText(this.secondary === 'rewardAuthor' ? '赞赏作者' : '邀请挑战')
+    labels.secondary.setColor(COLORS.hud)
     // Only a layout that draws the button shows its caption.
-    labels.share.visible = this.shareOffered && !compact
+    labels.secondary.visible = this.secondary !== null && !compact
     labels.menu.setText('回主页')
     labels.menu.setColor(COLORS.magenta)
     labels.menu.visible = true
@@ -747,7 +748,7 @@ function makeLabels(factory: RasterFactory, registry: TextLabel[], compact: bool
     standings: label(compact ? COMPACT_BUTTON_WIDTH : HALF_BUTTON_WIDTH, compact ? 15 : 21, compact ? 20 : 28, 2, false),
     retry: label(compact ? COMPACT_BUTTON_WIDTH : THIRD_BUTTON_WIDTH, compact ? 15 : 22, compact ? 20 : 30, 2, false),
     menu: label(compact ? COMPACT_BUTTON_WIDTH : THIRD_BUTTON_WIDTH, compact ? 15 : 22, compact ? 20 : 30, 2, false),
-    share: label(THIRD_BUTTON_WIDTH, 20, 28, 2, false),
+    secondary: label(THIRD_BUTTON_WIDTH, 20, 28, 2, false),
     close: label(compact ? 160 : WIDE_BUTTON_WIDTH, compact ? 16 : 22, compact ? 24 : 30, compact ? 1 : 2, false),
   }
 }

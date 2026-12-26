@@ -1,3 +1,4 @@
+import type { CoreKind, FlightPod, Echo, Well } from './flight-core.ts'
 export type FrameKind = 'lance' | 'shear' | 'relay'
 const FRAMES: readonly FrameKind[] = ['lance', 'shear', 'relay']
 export const FRAME_NAMES = {
@@ -20,7 +21,18 @@ export const ECHO_DELAY = 0.32
 export const GUARD_COOLDOWN = 8
 export const SLIP_COOLDOWN = 3
 export const SLIP_BANK_TIME = 0.42
-const REFIT_COSTS: readonly number[] = [16, 32, 64]
+export const FIELD_REPAIR_SECONDS = 5
+export const FIELD_REPAIR_COST = 12
+type FaultKind = 'fire' | 'armor' | 'mod'
+interface Fault {
+  kind: FaultKind
+  name: string
+  remaining: number
+  collected: number
+  intactPlate: boolean
+}
+
+const REFIT_COSTS: readonly number[] = [8, 32, 64]
 
 export const FLIGHT_MODS = {
   echo: { name: '回声翼', color: BUILD_GOLD, level: 1 },
@@ -32,9 +44,19 @@ export const FLIGHT_MODS = {
 } as const
 export type FlightMod = keyof typeof FLIGHT_MODS
 const ECHO_MOVES = {
-  lance: '稳住瞄准后，沿原方向追加一轮射击',
-  shear: '横切齐射后，双翼追加一轮射击',
-  relay: '折返尾梭后，追加一次脉冲'
+  lance: '稳瞄后沿原方向追射贯穿光束',
+  shear: '横切后双翼再射向原交叉点',
+  relay: '折返时尾梭留在原地追射'
+} as const
+const SPLIT_MOVES = {
+  lance: '双道贯穿，首次命中向外分叉',
+  shear: '双翼交叉连射两轮，贯穿敌群',
+  relay: '同时放出双尾梭，回收一个齐射'
+} as const
+const GUARD_MOVES = {
+  lance: '挡伤一次，破盾发射重型贯穿炮',
+  shear: '挡伤一次，破盾向四周射出切刃',
+  relay: '挡伤一次，尾梭力场减速敌弹'
 } as const
 
 export class AirframeBuild {
@@ -44,8 +66,20 @@ export class AirframeBuild {
   mod: FlightMod | null = null
   private openingMod: 'echo' | 'guard' = 'echo'
   private salvageBank = 0
+  private lostLevels = 0
+  private wearIndex: number
+  fault: Fault | null = null
   refittedThisSector = false
-  readonly echoes: { delay: number; heading: number; damage: number }[] = []
+  readonly echoes: Echo[] = []
+  core: CoreKind | null = null
+  coreCooldown = 0
+  dilation = 0
+  well: Well | null = null
+  mirrorVolleys = 0
+  resonances = 0
+  maneuvers = 0
+  returns = 0
+  secondPod: FlightPod | null = null
   echoVolleys = 0
   guardCharge = 0
   guardCooldown = 0
@@ -76,22 +110,80 @@ export class AirframeBuild {
   fold = 0
   crossX = 0
   crossY = 0
-  pod: {x: number; y: number; away: boolean; life: number} | null = null
+  pod: FlightPod | null = null
 
   constructor(seed: number, tutorial: boolean) {
+    this.wearIndex = seed >>> 0
     const n = (Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0) % 6
     const first = n % 3
     this.starters = tutorial ? ['lance', 'shear'] : [FRAMES[first], FRAMES[(first + 1 + Math.floor(n / 3)) % 3]]
     this.reverseModOrder = !tutorial && Boolean((Math.imul(seed, 0x9e3779b1) >>> 24) & 1)
   }
 
-  get refits(): number {
+  // Losing a component costs its power, but never rewinds the refit price or slot.
+  get installedLevels(): number {
     return this.fire + this.armor + (this.mod ? FLIGHT_MODS[this.mod].level : 0)
+  }
+
+  get refits(): number { return this.installedLevels + this.lostLevels }
+  get activeFire(): number { return this.fire - Number(this.fault?.kind === 'fire') }
+  get activeMod(): FlightMod | null { return this.fault?.kind === 'mod' ? null : this.mod }
+
+  get nextFault(): Pick<Fault, 'kind' | 'name'> | null {
+    const available: FaultKind[] = []
+    if (this.fire) available.push('fire')
+    if (this.mod) available.push('mod')
+    if (this.armor) available.push('armor')
+    if (!available.length) return null
+    const kind = available[this.wearIndex % available.length]
+    const name = kind === 'fire' ? '副炮' : kind === 'armor' ? '装甲' : FLIGHT_MODS[this.mod!].name
+    return { kind, name }
+  }
+
+  startFault(): void {
+    if (this.fault) return
+    const next = this.nextFault
+    if (!next) return
+    this.wearIndex++
+    const { kind, name } = next
+    const intactPlate = kind === 'armor' && this.plates === this.armor
+    this.fault = { kind, name, remaining: FIELD_REPAIR_SECONDS, collected: 0, intactPlate }
+    if (intactPlate) this.plates--
+    if (kind === 'mod') { this.echoes.length = 0; this.secondPod = null }
+    if (kind === 'fire') this.fold = this.muzzleFlash = 0
+  }
+
+  collectRepairFragment(): boolean {
+    if (!this.fault) return false
+    this.fault.collected++
+    if (this.fault.collected < FIELD_REPAIR_COST) return false
+    if (this.fault.intactPlate) this.plates++
+    this.fault = null
+    return true
+  }
+
+  tickFault(dt: number): boolean {
+    const fault = this.fault
+    if (!fault) return false
+    fault.remaining -= dt
+    if (fault.remaining > 1e-9) return false
+    const previous = this.installedLevels
+    if (fault.kind === 'fire') this.fire--
+    else if (fault.kind === 'armor') {
+      this.armor--
+      this.plates = Math.min(this.plates, this.armor)
+    } else {
+      this.mod = null
+      this.guardCooldown = this.guardCharge = 0
+    }
+    this.lostLevels += previous - this.installedLevels
+    this.fault = null
+    return true
   }
 
   get salvage(): number { return this.salvageBank }
   get refitCost(): number { return REFIT_COSTS[this.refits] ?? 0 }
-  get canRefit(): boolean { return !this.refittedThisSector && this.refitCost > 0 && this.salvage >= this.refitCost }
+  get canRefit(): boolean { return !this.fault && !this.refittedThisSector && this.refitCost > 0 && this.salvage >= this.refitCost }
 
   collectSalvage(): void {
     if (this.refitCost > 0) this.salvageBank++
@@ -144,9 +236,9 @@ export class AirframeBuild {
       if (!mod || !this.frame) return ['', '']
       const details = {
         echo: ECHO_MOVES[this.frame],
-        split: '并排发射两道回声，各贯穿两敌',
-        hunt: '追射时重新锁定，单发回声伤害翻倍',
-        guard: '挡伤 1 次，满盾时吸晶范围扩大',
+        split: SPLIT_MOVES[this.frame],
+        hunt: this.frame === 'shear' ? '双翼追射重新锁敌，总伤害翻倍' : '追射时重新锁定，单发回声伤害翻倍',
+        guard: GUARD_MOVES[this.frame],
         recoil: '护盾破裂时触发机架反击',
         phase: '擦弹反击立即充满护盾，无视冷却'
       }
@@ -176,7 +268,7 @@ export class AirframeBuild {
     const mod = this.offeredMod(index)
     if (!mod) return ''
     if (mod === 'hunt') return '延迟 0.32 秒 · 擦弹反击冷却减半'
-    if (mod === 'split') return '延迟 0.32 秒 · 保持原射击方向'
+    if (mod === 'split') return '延迟 0.32 秒 · 每道贯穿两敌'
     if (mod === 'recoil') return '冷却 8 秒后只需拾取 3 枚碎片'
     if (mod === 'phase') return '也可等 8 秒后拾取 6 枚碎片'
     const note = mod === 'echo' ? '延迟 0.32 秒' : '冷却 8 秒后拾 6 枚'
@@ -184,10 +276,16 @@ export class AirframeBuild {
     return note + (mod === 'echo' ? ' · 进阶可选分裂或追猎' : ' · 进阶可选反冲或相位')
   }
 
+  resetCoreFlight(): void {
+    this.well = null
+    this.mirrorVolleys = this.dilation = this.coreCooldown = 0
+  }
+
   clearFlight(): void {
     this.charge = this.fold = this.side = this.auxClock = this.muzzleFlash = 0
     this.aimReference = NaN
-    this.pod = null
+    this.pod = this.secondPod = null
+    this.resetCoreFlight()
     this.echoes.length = 0
     this.counter = false
     this.slipCooldown = this.slipBankTime = this.slipSide = 0
@@ -195,8 +293,8 @@ export class AirframeBuild {
   }
 
   get guardCapacity(): number {
-    if (this.mod === 'guard' || this.mod === 'phase') return 6
-    return this.mod === 'recoil' ? 3 : 0
+    if (this.activeMod === 'guard' || this.activeMod === 'phase') return 6
+    return this.activeMod === 'recoil' ? 3 : 0
   }
 
   get guardReady(): boolean {
@@ -218,17 +316,17 @@ export class AirframeBuild {
     return true
   }
 
-  get slipInterval(): number { return this.mod === 'hunt' ? SLIP_COOLDOWN / 2 : SLIP_COOLDOWN }
+  get slipInterval(): number { return this.activeMod === 'hunt' ? SLIP_COOLDOWN / 2 : SLIP_COOLDOWN }
 
   rechargeOnSlip(): boolean {
-    if (this.mod !== 'phase' || this.guardReady) return false
+    if (this.activeMod !== 'phase' || this.guardReady) return false
     this.guardCooldown = 0
     this.guardCharge = this.guardCapacity
     return true
   }
 
   modStatus(): string {
-    if (!this.mod) return ''
+    if (!this.mod || !this.activeMod) return ''
     if (!this.guardCapacity) return this.mod === 'echo' ? '回声追射' : FLIGHT_MODS[this.mod].name
     if (this.guardCooldown > 0) return '护盾冷却 ' + Math.ceil(this.guardCooldown) + ' 秒'
     return this.guardCharge === this.guardCapacity ? '护盾就绪' : '护盾充能 ' + this.guardCharge + '/' + this.guardCapacity
@@ -254,13 +352,13 @@ export class AirframeBuild {
   }
 
   collectCrystal(): boolean {
-    if (this.repaired || this.plates >= this.armor) return false
+    if (this.fault?.kind === 'armor' || this.repaired || this.plates >= this.armor) return false
     this.crystals++
     return this.crystals >= 6 && this.repair()
   }
 
   hitOpenCore(turn: number, volley: number): boolean {
-    if (this.repaired || this.plates >= this.armor) return false
+    if (this.fault?.kind === 'armor' || this.repaired || this.plates >= this.armor) return false
     if (this.openTurn !== turn) {
       this.coreVolleys.clear()
       this.openTurn = turn
@@ -273,7 +371,7 @@ export class AirframeBuild {
     if (!this.plates) return false
     this.plates--
     this.blocks++
-    if (this.fire && !this.counterUsed) { this.counter = true; this.counterUsed = true }
+    if (this.activeFire && !this.counterUsed) { this.counter = true; this.counterUsed = true }
     return true
   }
 }

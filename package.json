@@ -1,11 +1,14 @@
 {
   "name": "nova-breach",
   "uuid": "0c5a567f-41ae-4ece-b248-6ea928f57073",
-  "version": "3.2.0",
+  "version": "3.6.3",
   "private": true,
   "description": "面向微信小游戏的竖屏单手霓虹街机射击游戏",
   "scripts": {
+    "build:xhs": "node scripts/build-xhs.js",
+    "build:taptap": "node scripts/build-taptap.js",
     "build:wechat": "node scripts/build-wechat.js",
+    "build:audition": "node scripts/build-audio-audition.js",
     "build:itch": "node scripts/build-wechat.js --itch-demo",
     "test": "node --test tests/*.test.js",
     "check": "npm run check:js && npm run check:types",
@@ -13,6 +16,8 @@
     "check:types": "tsc --noEmit"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
+    "terser": "5.51.4",
     "typescript": "5.6.3"
   },
   "creator": {

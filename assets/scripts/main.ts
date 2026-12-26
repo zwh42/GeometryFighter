@@ -46,7 +46,8 @@ function armWebPreview(platform: WebPlatform, win: WebWindow, doc: WebDocument):
 function armWebPreviewDemo(app: GameApp): void {
   const mode = previewFlags().get('demo')
   if (mode && Object.prototype.hasOwnProperty.call(BOSS_NAMES, mode)) return app.runHandsFreeDemo('boss', mode as BossKind)
-  if (mode !== 'play' && mode !== 'boss' && mode !== 'warning' && mode !== 'missile' && mode !== 'showcase') return
+  if (mode !== 'gates' && mode !== 'chase' && mode !== 'charge' && mode !== 'swap' &&
+      mode !== 'evolution' && mode !== 'cores' && mode !== 'play' && mode !== 'boss' && mode !== 'warning' && mode !== 'missile' && mode !== 'showcase') return
   app.runHandsFreeDemo(mode)
 }
 

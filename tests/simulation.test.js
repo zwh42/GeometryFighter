@@ -116,7 +116,7 @@ test('a long reward loop keeps crystals bounded and never generates kill-based s
   }
   assert.equal(world.score,Math.min(MAX_SCORE,expectedScore))
   assert.equal(world.geomTotal,5000)
-  assert.equal(world.multiplier,MAX_MULTIPLIER)
+  assert.equal(world.multiplier,462)
 })
 
 test('overdrive fires a nine-lane barrage of dedicated energy pulses', function () {
@@ -277,10 +277,11 @@ test('continuous automatic fire remains inside the mobile projectile budget', fu
   const world = new GeometryWorld()
   world.reset(7)
   world.score = 350000
+  for (const i of [0,0,0]) world.build.install(i)
   world.events.length = 0
 
   // When: enough volleys are requested to exceed any legitimate on-screen lifetime.
-  for (let volley = 0; volley < 100; volley += 1) world.fire(0)
+  for (let volley = 0; volley < 250; volley += 1) world.fire(0)
 
   // Then: collision and rendering work stay within the production mobile ceiling.
   assert.equal(world.bullets.length, MAX_BULLETS)
@@ -398,7 +399,7 @@ test('geom collection caps the multiplier at the documented ceiling', function (
   world.reset()
 
   // When: far more geoms than the ceiling are collected.
-  for (let index = 0; index < 5000; index += 1) {
+  for (let index = 0; index < 12000; index += 1) {
     world.spawnGeoms(0, 0, 1)
     world.geoms[world.geoms.length - 1].x = world.player.x
     world.geoms[world.geoms.length - 1].y = world.player.y
@@ -440,6 +441,7 @@ test('beat snapshots quantize spawn waves onto the eighth-note grid', function (
   // Given: a playing world paced at two beats per second with the next boundary a quarter second away.
   const world = new GeometryWorld()
   world.reset(7)
+  world.update(0, idleControls())
   world.enemies.length = 0
   const beat = { secondsPerBeat: 0.5, nextBeatIn: 0.25, nextBeatIndex: 4100 }
 
@@ -1023,6 +1025,7 @@ test('held fire preserves its cadence at 30, 60 and 120 Hz including exact cycle
       world.resize(1280, 720)
       world.reset(7)
       world.score = scenario.score
+      if (scenario.score) { world.build.install(0); world.build.install(0) }
       world.overloadTimer = scenario.overload ? 8 : 0
       const controls = { ...idleControls(), independentAim: true, aim: { x: 1, y: 0 } }
       let shots = 0
@@ -1074,6 +1077,8 @@ test('public fire remains one immediate volley and resets its own cycle without 
   const world = new GeometryWorld()
   world.reset(7)
   world.score = 75000
+  world.build.install(0)
+  world.build.install(0)
   world.fireClock = -0.033
 
   world.fire(0)
@@ -1238,6 +1243,7 @@ test('an already materialized enemy keeps moving into contact near the ship', ()
   assert.equal(enemy.spawnTimer, 0)
   world.player.x = enemy.x - 10
   world.player.y = enemy.y
+  world.fireClock = 1
   world.player.invulnerable = 0
   world.update(1 / 60, idleControls())
   assert.equal(enemy.spawnTimer, 0)

@@ -272,12 +272,12 @@ test('the compact labels are built only when a short viewport first appears', ()
   assert.equal(made.length, compactCount, 'and the compact set is built once')
 })
 
-test('forge airframe silhouette hides when switching a result screen to the pilot ranks view', () => {
+test('expedition airframe silhouette hides when switching a result screen to the pilot ranks view', () => {
   const { RankCollection } = require('../assets/scripts/ranks.ts')
   const storage = new Map()
   const rankCollection = new RankCollection({ storageGet: k => storage.get(k) || '', storageSet: (k, v) => storage.set(k, v) }).snapshot()
   const panel = new LeaderboardPanel((width, height) => ({ width, height }))
-  panel.show(snapshot(2), 'forge', {
+  panel.show(snapshot(2), 'expedition', {
     message: MESSAGE,
     airframe: { frame: 'lance', fire: 2, armor: 1, plates: 1, mod: null },
     rankCollection
@@ -287,7 +287,7 @@ test('forge airframe silhouette hides when switching a result screen to the pilo
   panel.render(standingsRenderer)
 
   const panelWithoutFrame = new LeaderboardPanel((width, height) => ({ width, height }))
-  panelWithoutFrame.show(snapshot(2), 'forge', { message: MESSAGE, rankCollection })
+  panelWithoutFrame.show(snapshot(2), 'expedition', { message: MESSAGE, rankCollection })
   layout(panelWithoutFrame, PORTRAIT)
   const plainRenderer = new VectorRenderer()
   panelWithoutFrame.render(plainRenderer)
@@ -299,5 +299,5 @@ test('forge airframe silhouette hides when switching a result screen to the pilo
   const ranksPlain = new VectorRenderer()
   panel.render(ranksWithFrame)
   panelWithoutFrame.render(ranksPlain)
-  assert.equal(ranksWithFrame.vertexCount, ranksPlain.vertexCount, 'ranks view hides the forge airframe silhouette')
+  assert.equal(ranksWithFrame.vertexCount, ranksPlain.vertexCount, 'ranks view hides the expedition airframe silhouette')
 })

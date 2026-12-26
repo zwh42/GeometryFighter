@@ -76,7 +76,7 @@ export interface ShockwaveOptions {
 }
 
 // Use 5 × 7 numerals and 14 × 14 Chinese glyphs. Store horizontal runs once.
-const PIXEL_GLYPHS = Object.fromEntries(Object.entries({
+const GLYPH_PATTERNS = {
   '0': '01110 10001 10011 10101 11001 10001 01110',
   '1': '00100 01100 00100 00100 00100 00100 01110',
   '2': '01110 10001 00001 00010 00100 01000 11111',
@@ -130,19 +130,21 @@ const PIXEL_GLYPHS = Object.fromEntries(Object.entries({
   '雷': '00000000000000 00000000000000 01111111111100 00000010000000 01111111111110 01000010000010 01011010111010 00111110111000 00111111111100 00111111111100 00111111111100 00111111111100 00111111111100 00111111111100',
   '齐': '00000000000000 00000000000000 00000011000000 01111111111110 00001000010000 00000111100000 00000111110000 01111100111110 00011000010000 00011000011000 00011000011000 00011000011000 00110000011000 00100000011000',
   '！': '00000000000000 00000000000000 00000000000000 00011000000000 00011000000000 00011000000000 00011000000000 00011000000000 00011000000000 00010000000000 00000000000000 00011000000000 00011000000000 00000000000000'
-}).map(([character, pattern]) => [
-  character, pixelGlyph(pattern)
-]))
+}
+const PIXEL_GLYPHS: Record<string, ReturnType<typeof pixelGlyph>> = {}
+for (const [character, pattern] of Object.entries(GLYPH_PATTERNS)) PIXEL_GLYPHS[character] = pixelGlyph(pattern)
 
 function pixelGlyph(pattern: string) {
   const rows = pattern.split(' ')
-  return {
-    width: rows[0].length,
-    height: rows.length,
-    runs: rows.flatMap((row, index) =>
-      Array.from(row.matchAll(/1+/g), (run) => ({ x: run.index!, y: rows.length - 1 - index, width: run[0].length }))
-    )
+  const runs = []
+  for (let index = 0; index < rows.length; index++) {
+    const pattern = /1+/g
+    let run
+    while ((run = pattern.exec(rows[index]))) {
+      runs.push({ x: run.index, y: rows.length - 1 - index, width: run[0].length })
+    }
   }
+  return { width: rows[0].length, height: rows.length, runs }
 }
 
 function glyphAdvance(character: string): number {

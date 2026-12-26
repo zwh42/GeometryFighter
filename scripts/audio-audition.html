@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>新星裂隙 · 战斗音效对比</title>
+<style>
+@font-face{font-family:display;src:url(fonts/ChakraPetch-BoldItalic.ttf)}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#10253e,transparent 80%),#040a15;color:#ecf4ff;min-height:100vh;font:16px/1.6 system-ui,sans-serif;display:grid;place-items:center}
+main{width:min(92vw,580px);padding:34px 0}
+header,nav,.modes{display:flex;gap:10px;align-items:center;justify-content:space-between}
+header{color:#69ebf7;font:italic 18px display,sans-serif;letter-spacing:2px}
+h2{margin:18px 0 0;font-size:20px}
+#backing{accent-color:#70e9f1}
+label{font-size:14px}
+#status{margin:10px 0 17px}
+h1{margin:16px 0 0;font-size:clamp(27px,6vw,38px);letter-spacing:1px}
+p,footer{color:#a3bdd6;font-size:14px;margin:8px 0 24px}
+button,nav a,select{background:#102139;color:#e2f4ff;border:1px solid #365373;cursor:pointer;padding:12px;border-radius:8px;font:600 15px system-ui;flex:1;text-align:center;text-decoration:none}
+button[aria-pressed=true],button:hover,nav a:hover{color:#061428;background:#70e9f1;border-color:#70e9f1}
+button[data-id="1"][aria-pressed=true]{background:#ffc979;border-color:#ffc979}
+audio{width:100%;margin:18px 0 10px;color-scheme:dark}
+section button{display:flex;justify-content:space-between;width:100%;padding:13px 2px;border:0;border-radius:0;border-bottom:1px solid #233c55;outline-offset:2px;background:none;text-align:left}
+section button:hover,section button.active{background:none;color:#70e9f1}
+time,small{color:#86a9c8;font:16px display,sans-serif;margin-right:12px}
+nav{margin:27px 0 12px}
+a{color:inherit}
+footer{text-align:center;font-size:12px}
+</style>
+<main>
+<header><span>NOVA BREACH</span><span>◈ &nbsp; AUDIO</span></header>
+<h1>首领音效试听</h1>
+<p id="status" aria-live="polite">接近、现身、锁定、出招、狂暴与击破</p>
+<div class="modes">
+<select id="boss" aria-label="选择首领"></select>
+<button id="listen">试听首领</button>
+<label><input type="checkbox" id="backing" checked> 配乐</label>
+</div>
+<h2>战斗采样对比</h2>
+<p>两段仅相差 8 条 ElevenLabs 采样，已匹配响度。</p>
+<div class="modes">
+<button data-id="0" aria-pressed="false">A　关闭采样</button>
+<button data-id="1" aria-pressed="true">B　开启采样</button>
+</div>
+<audio controls preload="auto"></audio>
+<section>
+<button data-at="0"><span><time>00.00</time>主炮、导弹与击毁</span>▷</button>
+<button data-at="1.9"><span><time>01.90</time>三种机架与回声追射</span>▷</button>
+<button data-at="3.28"><span><time>03.28</time>七种首领核心</span>▷</button>
+<button data-at="6.82"><span><time>06.82</time>推进、破盾与低血量警报</span>▷</button>
+<button data-at="9.06"><span><time>09.06</time>修复与改装</span>▷</button>
+<button data-at="10.27"><span><time>10.27</time>通用预警、反击与决胜</span>▷</button>
+<button data-at="14.95"><span><time>14.95</time>主炮 · 一至五级</span>▷</button>
+<button data-at="16.55"><span><time>16.55</time>机体、装甲、暴露核心与贯穿</span>▷</button>
+</section>
+<nav><a href="http://127.0.0.1:8765/play.html">进入正式版 ↗</a></nav>
+<footer>首领原声由 OpenAI Sound 生成，战斗附加音效来自 <a href="https://elevenlabs.io">elevenlabs.io</a></footer>
+</main>
+<script>
+const player = document.querySelector('audio')
+if (location.protocol === 'file:') document.querySelector('nav a').href = '../web-preview/play.html'
+const chapters = Array.from(document.querySelectorAll('[data-at]'))
+const versions = document.querySelectorAll('[data-id]')
+// Local static servers do not always support byte ranges. Load both short
+// clips as seekable blobs before accepting chapter or version changes.
+const buttons = [...versions, ...chapters]
+for (const button of buttons) button.disabled = true
+let tracks = []
+Promise.all(['standard.mp3','elevenlabs.mp3'].map(async path => {
+  if (location.protocol === 'file:') return path
+  const response = await fetch(path)
+  if (!response.ok) throw new Error(path)
+  return URL.createObjectURL(await response.blob())
+})).then(urls => {
+  tracks = urls
+  player.src = tracks[1]
+  for (const button of buttons) button.disabled = false
+}).catch(() => { document.querySelector('p').textContent = '无法读取音频，请检查本地试听服务。' })
+for (const button of chapters) button.onclick = () => {
+  player.currentTime = +button.dataset.at
+  player.play()
+}
+for (const button of versions) button.onclick = () => {
+  const position = player.ended ? 0 : player.currentTime
+  player.src = tracks[+button.dataset.id]
+  player.currentTime = position
+  player.play()
+  for (const other of versions) other.setAttribute('aria-pressed', String(other === button))
+}
+player.ontimeupdate = () => {
+  const current = chapters.filter(btn => +btn.dataset.at <= player.currentTime).pop()
+  for (const button of chapters) button.classList.toggle('active', button === current)
+}
+</script>
+</html>
+
+<script src="boss.js"></script>
