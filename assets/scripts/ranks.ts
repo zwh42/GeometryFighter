@@ -29,37 +29,37 @@ export const MILITARY_RANKS: readonly MilitaryRank[] = [
     id: 'cadet',
     tier: 0,
     grade: 'D',
-    title: '矢量学员',
+    title: '见习飞员',
     minScore: 0,
     color: '#7aa4c4',
-    motto: '初次飞越霓虹战区'
+    motto: '初入裂隙的新手飞行员'
   },
   {
     id: 'corporal',
     tier: 1,
     grade: 'C',
-    title: '脉冲下士',
+    title: '先遣下士',
     minScore: 8000,
     color: COLORS.green,
-    motto: '坚守敌群环伺的防线'
+    motto: '在密集敌群中站稳脚跟'
   },
   {
     id: 'sergeant',
     tier: 2,
     grade: 'B',
-    title: '棱镜中士',
+    title: '突击中士',
     minScore: 30000,
     color: COLORS.cyan,
-    motto: '突破首领的防御'
+    motto: '正面击溃首领防线'
   },
   {
     id: 'lieutenant',
     tier: 3,
     grade: 'A',
-    title: '曲速中尉',
+    title: '王牌中尉',
     minScore: 80000,
     color: '#52a8ff',
-    motto: '掌控战场节奏'
+    motto: '游刃有余，掌控战场节奏'
   },
   {
     id: 'captain',
@@ -68,16 +68,16 @@ export const MILITARY_RANKS: readonly MilitaryRank[] = [
     title: '裂隙上尉',
     minScore: 160000,
     color: COLORS.violet,
-    motto: '拆解敌方构造体'
+    motto: '精准拆解首领武装'
   },
   {
     id: 'colonel',
     tier: 5,
     grade: 'S',
-    title: '轨道上校',
+    title: '星轨上校',
     minScore: 320000,
     color: COLORS.magenta,
-    motto: '横扫各大远征战区'
+    motto: '横扫各大远征星区'
   },
   {
     id: 'general',
@@ -86,16 +86,16 @@ export const MILITARY_RANKS: readonly MilitaryRank[] = [
     title: '新星将军',
     minScore: 650000,
     color: COLORS.orange,
-    motto: '引发连环新星爆发'
+    motto: '引爆连环新星清场'
   },
   {
     id: 'marshal',
     tier: 7,
     grade: 'SSS',
-    title: '几何元帅',
+    title: '星海元帅',
     minScore: 1200000,
     color: COLORS.gold,
-    motto: '霓虹战区的最高荣誉'
+    motto: '新星裂隙的至高传奇'
   }
 ] as const
 

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>新星裂隙 · TapTap 激励视频收入测算</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f4;color:#122e32;font:16px/1.6 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1000px;margin:auto;padding:4vw 24px}
+header{display:flex;justify-content:space-between;border-bottom:1px solid #b4c8c6;padding-bottom:12px;color:#37615e;font-weight:600;font-size:14px}
+h1{font-size:clamp(25px,4vw,36px);margin:24px 0 4px;letter-spacing:-.03em}
+p{margin:0 0 20px;color:#466364;font-size:15px}
+article{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:start}
+form,section{background:white;padding:24px;border-radius:14px}
+nav{display:flex;gap:6px;margin-bottom:16px}
+button,input{color:inherit;font:inherit;border:1px solid #b6c9c8;background:white;border-radius:7px;text-align:center;padding:7px}
+button{flex:1;cursor:pointer;font-size:14px}
+button[aria-pressed=true]{background:#d2f6ed;color:#064c43;border-color:#3a9685}
+label,li{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 0}
+input{width:112px;text-align:right}
+input:invalid{border-color:#b03827}
+small{display:block;font-size:12px;color:#536f71}
+section{background:#0d363a;color:white}
+strong{display:block;line-height:1.25;font-size:clamp(32px,5vw,48px);margin:8px 0 16px;overflow-wrap:anywhere;color:#82f1d5}
+ul{margin:0;padding:0;list-style:none}
+li{border-top:1px solid #356064;font-size:15px}
+li b{text-align:right}
+section p{color:#c2dede;font-size:13px;margin:15px 0 0}
+footer{margin:22px 0;color:#466364;font-size:14px}
+a{color:#09675f}
+@media(max-width:740px){article{grid-template-columns:1fr;gap:12px}main{padding:18px 14px}form,section{padding:17px}label{font-size:15px}input{width:99px}header{font-size:12px}}
+</style>
+<main>
+<header><span>新星裂隙　/　TapTap H5</span><span>2026.12.23</span></header>
+<h1>激励视频每月能带来多少收入？</h1>
+<p>每局首次阵亡且激励视频已就绪时，玩家最多看到一次复活选项。激励计划的现金比例和点数以签约页为准。三个情景都是假设，未使用平台平均报价或真实玩家数据。修改参数即可重新测算，数据仅在本页计算。</p>
+<article>
+<form id="parameters">
+<nav aria-label="替换四个广告参数">
+<button type="button">低情景</button><button type="button">中情景</button><button type="button">高情景</button>
+</nav>
+<label><span>日均活跃玩家<small>只计 TapTap 端</small></span><input id="dau" type="number" min="0" step="1" value="1000" required></label>
+<label><span>人均每日复活选项展示次数<small>含从未看到入口的活跃玩家</small></span><input id="offers" type="number" min="0" step="any" required></label>
+<label><span>主动选择率（%）<small>主动请求数 ÷ 复活选项展示次数</small></span><input id="optin" type="number" min="0" max="100" step="any" required></label>
+<label><span>有效展示率（%）<small>平台有效曝光数 ÷ 主动请求数</small></span><input id="shown" type="number" min="0" max="100" step="any" required></label>
+<label><span>千次有效曝光收入（元）<small>按开发者实际现金口径填写，不含激励点数</small></span><input id="ecpm" type="number" min="0" step="any" required></label>
+<label><span>目标月收入（元）<small>按 30 天计算，税前</small></span><input id="goal" type="number" min="0" step="any" value="1000" required></label>
+</form>
+<section aria-live="polite">
+30 天税前收入
+<strong id="monthly"></strong>
+<ul>
+<li>每日有效曝光数<b id="impressions"></b></li>
+<li>每日税前收入<b id="daily"></b></li>
+<li>每名活跃玩家每日贡献<b id="arpdau"></b></li>
+<li>实现月目标所需日活<b id="needed"></b></li>
+<li>月收入达 100 元所需日活<b id="threshold"></b></li>
+</ul>
+<p id="note"></p>
+</section>
+</article>
+<footer>
+月收入 = 日活 × 人均每日复活选项展示次数 × 主动选择率 × 有效展示率 × eCPM ÷ 1,000 × 30。完播用于决定发奖，计费以平台有效曝光为准。已有后台数据时，可以把人均机会填成实际人均每日有效曝光，两项比例都填 100%。<br><br>
+按<a href="https://developer.taptap.cn/minigameapidoc/quick-start/monetization/IAA-game/">开发者中心结算说明</a>，每月 28 日更新上月收益，满 100 元可申请提现。测算不含个人预扣税、运营费用或结算调整。<a href="https://developer.taptap.cn/minigameapidoc/tap-operation/operation-standards/minigame-ad-policy/">广告审核规范</a>
+</footer>
+</main>
+<script>
+const form=document.querySelector('form')
+const buttons=Array.from(document.querySelectorAll('button'))
+const scenarios=[[0.8,10,75,20],[1.5,20,90,40],[2,30,95,60]]
+const fields=['offers','optin','shown','ecpm']
+const element=id=>document.getElementById(id)
+const fmt=(v,n=0)=>v.toLocaleString('zh-CN',{minimumFractionDigits:n,maximumFractionDigits:n})
+const put=(id,value)=>{element(id).textContent=value}
+function render(){
+  const valid=form.checkValidity()
+  const [dau,offers,optin,shown,ecpm,goal]=Array.from(form.querySelectorAll('input'),i=>i.valueAsNumber)
+  const perUser=offers*(optin/100)*(shown/100)
+  const arpdau=perUser*ecpm/1000
+  const daily=dau*arpdau
+  const users=target=>target===0?'0 人':arpdau>0?fmt(Math.ceil(target/(arpdau*30)-1e-10))+' 人':'无法达到'
+  const results={monthly:'¥'+fmt(daily*30,2),daily:'¥'+fmt(daily,2),impressions:fmt(dau*perUser,2),arpdau:'¥'+fmt(arpdau,4),needed:users(goal),threshold:users(100)}
+  for(const [id,value] of Object.entries(results))put(id,valid?value:'—')
+  put('note',valid?'当前假设下，每名活跃玩家每天贡献 '+fmt(perUser,3)+' 次有效曝光。切换情景会保留日活和月目标。':'请补全非负数值。日活须为整数，百分比不能超过 100%。')
+  buttons.forEach((button,i)=>button.setAttribute('aria-pressed',String(fields.every((id,j)=>element(id).valueAsNumber===scenarios[i][j]))))
+}
+buttons.forEach((button,i)=>button.onclick=()=>{fields.forEach((id,j)=>element(id).value=scenarios[i][j]);render()})
+form.oninput=render
+form.onsubmit=e=>e.preventDefault()
+buttons[1].click()
+</script>
+</html>

@@ -2,12 +2,12 @@ import type { CoreKind, FlightPod, Echo, Well } from './flight-core.ts'
 export type FrameKind = 'lance' | 'shear' | 'relay'
 const FRAMES: readonly FrameKind[] = ['lance', 'shear', 'relay']
 export const FRAME_NAMES = {
-  lance: '长枪', shear: '剪翼', relay: '巡游者'
+  lance: '长枪', shear: '剪翼', relay: '星梭'
 } as const
 const FRAME_MOVES = {
-  lance: '稳住瞄准，发射贯穿炮',
-  shear: '横向切入，双翼齐射',
-  relay: '折返尾梭，释放脉冲'
+  lance: '稳住瞄准，打出贯穿炮',
+  shear: '横向切入，双翼交叉齐射',
+  relay: '折返尾梭，释放震荡脉冲'
 } as const
 export const BUILD_GOLD = '#ffc47d'
 export const BUILD_TEAL = '#77e8d5'
@@ -38,25 +38,25 @@ export const FLIGHT_MODS = {
   echo: { name: '回声翼', color: BUILD_GOLD, level: 1 },
   split: { name: '分裂回声', color: BUILD_GOLD, level: 2 },
   hunt: { name: '追猎回声', color: BUILD_GOLD, level: 2 },
-  guard: { name: '复苏翼', color: BUILD_TEAL, level: 1 },
+  guard: { name: '护盾翼', color: BUILD_TEAL, level: 1 },
   recoil: { name: '反冲翼', color: BUILD_TEAL, level: 2 },
   phase: { name: '相位翼', color: BUILD_TEAL, level: 2 }
 } as const
 export type FlightMod = keyof typeof FLIGHT_MODS
 const ECHO_MOVES = {
   lance: '稳瞄后沿原方向追射贯穿光束',
-  shear: '横切后双翼再射向原交叉点',
+  shear: '横切后双翼再射原交叉点',
   relay: '折返时尾梭留在原地追射'
 } as const
 const SPLIT_MOVES = {
-  lance: '双道贯穿，首次命中向外分叉',
+  lance: '双道贯穿，首击向外分叉',
   shear: '双翼交叉连射两轮，贯穿敌群',
-  relay: '同时放出双尾梭，回收一个齐射'
+  relay: '同时部署双尾梭，回收即齐射'
 } as const
 const GUARD_MOVES = {
-  lance: '挡伤一次，破盾发射重型贯穿炮',
-  shear: '挡伤一次，破盾向四周射出切刃',
-  relay: '挡伤一次，尾梭力场减速敌弹'
+  lance: '抵挡一次伤害，破盾打出重型贯穿炮',
+  shear: '抵挡一次伤害，破盾向四周射出切刃',
+  relay: '抵挡一次伤害，尾梭力场减速敌弹'
 } as const
 
 export class AirframeBuild {

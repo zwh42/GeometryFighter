@@ -551,7 +551,8 @@ export function createOpenDataRuntime(api: OpenDataApi, options: OpenDataRuntime
         context.fillRect(8, top + 4, width - 16, ROW_HEIGHT - 8)
       }
       const score = formatScore(row.score)
-      context.font = arcadeCanvasFont(34, scoreFont, true)
+      const pixelScoreFont = bodyFont ?? scoreFont
+      context.font = arcadeCanvasFont(30, pixelScoreFont, true)
       context.textAlign = 'center'
       context.textBaseline = 'middle'
       context.fillStyle = row.self ? INK.self : INK.muted
@@ -565,10 +566,10 @@ export function createOpenDataRuntime(api: OpenDataApi, options: OpenDataRuntime
       context.fillText(fitName(context, name, width - 128 - 42 - scoreWidth), 128, top + ROW_HEIGHT / 2)
       context.textAlign = 'right'
       context.fillStyle = row.self ? INK.self : INK.score
-      context.font = arcadeCanvasFont(34, scoreFont, true)
+      context.font = arcadeCanvasFont(30, pixelScoreFont, true)
       context.fillText(score, width - 18, top + ROW_HEIGHT / 2)
     }
-    context.font = arcadeCanvasFont(24, chineseFont)
+    context.font = arcadeCanvasFont(24, bodyFont ?? scoreFont ?? chineseFont, true, chineseFont)
     context.textAlign = 'center'
     context.fillStyle = INK.faint
     const footer = height - FOOTER_HEIGHT / 2
@@ -612,7 +613,8 @@ export function createOpenDataRuntime(api: OpenDataApi, options: OpenDataRuntime
     context.fillStyle = INK.muted
     context.fillText(next.score === view.score ? '并列' : '追赶', 60, middle)
     const score = formatScore(next.score)
-    context.font = arcadeCanvasFont(32, scoreFont, true)
+    const pixelScoreFont = bodyFont ?? scoreFont
+    context.font = arcadeCanvasFont(28, pixelScoreFont, true)
     const scoreWidth = context.measureText?.(score).width ?? score.length * 20
     const name = displayName(next)
     context.font = arcadeCanvasFont(26, nameFont(name))
@@ -620,7 +622,7 @@ export function createOpenDataRuntime(api: OpenDataApi, options: OpenDataRuntime
     context.fillText(fitName(context, name, canvas.width - 176 - scoreWidth), 156, middle)
     context.textAlign = 'right'
     context.fillStyle = INK.score
-    context.font = arcadeCanvasFont(32, scoreFont, true)
+    context.font = arcadeCanvasFont(28, pixelScoreFont, true)
     context.fillText(score, canvas.width - 8, middle)
   }
 

@@ -4,7 +4,7 @@
 
 **简体中文** · [English](README.en.md)
 
-**首领远征是唯一玩法。** 当前版本 3.6.3 将机架、机翼、核心、航线和飞行挑战放在同一局中。网页、微信、TapTap 小游戏与小红书小工具均使用简体中文。见[项目约束](AGENTS.md)和[同类游戏调研与复测](docs/research/expedition-3.6.md)。
+**首领远征是唯一玩法。** 当前版本 3.6.4 将机架、机翼、核心、航线和飞行挑战放在同一局中。网页、微信、TapTap 小游戏与小红书小工具均使用简体中文。见[项目约束](AGENTS.md)和[同类游戏调研与复测](docs/research/expedition-3.6.md)。
 
 面向微信和 TapTap 小游戏的竖屏单手霓虹街机射击游戏。使用 TypeScript、自研 WebGL 1 矢量渲染器、离屏 Canvas 文字和 WebAudio，不依赖 Cocos 或其他运行时游戏引擎。
 
@@ -96,11 +96,11 @@ npm run build:taptap
 npm run build:xhs
 ```
 
-TapTap 竖屏开发包在 `build/taptap/nova-rift-3.6.3.zip`，入口为 `html5/index.html`。TapTap 只保存本机成绩，复用微信版的战斗、渲染、15 首配乐、节拍和结算逻辑。[平台适配代码](assets/scripts/taptap-platform.ts)
+TapTap 竖屏开发包在 `build/taptap/nova-rift-3.6.4.zip`，入口为 `html5/index.html`。TapTap 只保存本机成绩，复用微信版的战斗、渲染、15 首配乐、节拍和结算逻辑。[平台适配代码](assets/scripts/taptap-platform.ts)
 
 小红书小工具使用 `npm run build:xhs` 生成 `build/xhs/nova-rift-xhs-3.6.3.zip`。构建需要 `fonttools` 和 `zip`，入口为根目录的 `index.html`。在[创作服务平台](https://creator.xiaohongshu.com/new/red-app)选择「休闲玩法」与「不需要权限」。仅使用小工具本地缓存，读取失败时保留会话成绩，不覆盖原存档。包内保留四首配乐，不接入广告、云榜或用户资料。发布表单的版本号和赞赏开关需与 `XHS_RELEASE` 一致。客户端 9.53.3 及以上且支持赞赏时，竖屏结算页提供自愿赞赏，无游戏奖励。更新时按上传页指定版本校验 ZIP，在模拟器和 Android、iOS 真机中复测。
 
-微信开发者工具导入 `build/wechat-3-6-3`。浏览器预览建议通过本地 HTTP 服务运行：
+微信开发者工具导入 `build/wechat-3-6-4`。浏览器预览建议通过本地 HTTP 服务运行：
 
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory build/web-preview

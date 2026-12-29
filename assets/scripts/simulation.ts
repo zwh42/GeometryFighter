@@ -903,7 +903,7 @@ export class GeometryWorld {
         this.kills++
         this.spawnGeoms(boss.x, boss.y, Math.min(48, 24 + run.cleared * 12))
         const name = this.bossName(boss.kind)
-        this.pushEvent('boss_defeat', boss.x, boss.y, boss.color, reward, run.rush ? `强袭成功 · +${reward}` : `已击破${name}！`, 140).bossKind = boss.kind
+        this.pushEvent('boss_defeat', boss.x, boss.y, boss.color, reward, run.rush ? `强袭成功 · +${reward}` : `击破 ${name}！`, 140).bossKind = boss.kind
         run.boss = null
         this.aimTarget = null
         this.bullets.length = 0
@@ -981,7 +981,7 @@ export class GeometryWorld {
       this.swarmShots.length = 0
       run.warningTriggered = true
       const name = this.bossName(nextStage.kind)
-      this.pushEvent('boss_warning', 0, 88, COLORS.red, run.cleared + 1, `首领接近 · ${name}`).bossKind = nextStage.kind
+      this.pushEvent('boss_warning', 0, 88, COLORS.red, run.cleared + 1, `警报 · ${name} 来袭`).bossKind = nextStage.kind
     }
     if (run.approach <= 0 && nextStage) {
       this.enemies.length = 0
@@ -3050,13 +3050,13 @@ export class GeometryWorld {
         angle: 0,
         dead: false
       })
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.singularity, 1, '已部署奇点')
+      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.singularity, 1, '奇点部署')
       return true
     }
 
     if (effect === 'drone') {
       this.spawnDrones()
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.drone, 1, '攻击与采集无人机')
+      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.drone, 1, '双无人机支援')
       return true
     }
 
@@ -3670,7 +3670,7 @@ export class GeometryWorld {
     this.pickupShieldHits -= 1
     this.player.invulnerable = PICKUP_SHIELD_IMPACT_GRACE
     if (this.pickupShieldHits > 0) {
-      this.pushEvent('shield', this.player.x, this.player.y, WEAPON_PICKUP_ART.shield, this.pickupShieldHits, '已格挡 · 还可抵挡 1 次')
+      this.pushEvent('shield', this.player.x, this.player.y, WEAPON_PICKUP_ART.shield, this.pickupShieldHits, '护盾格挡 · 剩余 1 次')
     } else {
       this.emitShieldBreak(WEAPON_PICKUP_ART.shield, '护盾碎裂', 0)
     }
@@ -3738,7 +3738,7 @@ export class GeometryWorld {
     this.endSuperWeapon()
     this.endTemporaryWeapon()
     this.pickupShieldHits = 0
-    this.pushEvent('death', this.player.x, this.player.y, COLORS.white, 1, '防线崩溃')
+    this.pushEvent('death', this.player.x, this.player.y, COLORS.white, 1, '战机损毁')
   }
 
   private difficultyClock(): number {

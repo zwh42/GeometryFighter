@@ -1394,7 +1394,7 @@ test('salvage module cards preview their evolution and accept touch and keyboard
   }
   untilRefit()
   assert.match(app.labelOf('modTitle').string, /回声翼$/)
-  assert.match(app.labelOf('altModTitle').string, /复苏翼$/)
+  assert.match(app.labelOf('altModTitle').string, /护盾翼$/)
   assert.match(app.labelOf('modNote').string, /进阶可选分裂或追猎/)
   const cardY = app.labelOf('modDetail').y
   platform.touchHandlers.start({ id: 7, x: 180, y: 320 - cardY / app.unitsPerCssPixel })

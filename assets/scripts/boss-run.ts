@@ -5,30 +5,30 @@ import { COLORS } from './design-tokens.ts'
 import type { Vector } from './simulation.ts'
 
 export const BOSS_NAMES = {
-  scissors: '剪影双刃',
+  scissors: '裂空双剪',
   rail: '天轨列车',
-  fan: '风暴扇翼',
-  avalanche: '冰晶雪崩',
-  clock: '时轮指针',
-  web: '雷网编织者',
-  mirror: '镜面幽灵',
-  tide: '潮汐之眼',
-  scythe: '月弧镰刀',
-  comet: '彗星雨',
-  siege: '幽光堡垒',
-  gate: '极光闸阵',
-  trace: '残影猎星',
-  cage: '磁环囚笼',
-  rift: '裂相核心',
-  orbit: '轨道织机',
-  mine: '星簇熔炉',
-  lance: '折线猎手',
-  prism: '棱镜极光',
-  vortex: '奇点吞噬者',
-  twin: '双子星枢',
-  spiral: '万花弹幕塔',
+  fan: '暴风翼',
+  avalanche: '冰凌阵',
+  clock: '时钟塔',
+  web: '高压雷网',
+  mirror: '双面镜',
+  tide: '潮汐环',
+  scythe: '弦月镰',
+  comet: '流星雨',
+  siege: '重炮堡垒',
+  gate: '激光闸门',
+  trace: '追影',
+  cage: '磁力牢笼',
+  rift: '裂隙核心',
+  orbit: '环轨炮',
+  mine: '布雷熔炉',
+  lance: '突袭光矛',
+  prism: '折光棱镜',
+  vortex: '引力旋涡',
+  twin: '双子星',
+  spiral: '万花塔',
   fission: '裂变母核',
-  swarm: '蜂群女王'
+  swarm: '蜂后'
 } as const
 export type BossKind = keyof typeof BOSS_NAMES
 
@@ -70,23 +70,23 @@ export const CLOSE_DISTANCE = 160
 export const FOCUS_DISTANCE = 320
 
 export const UPGRADES = {
-  chrono: ['时缓力场', '近身敌弹减速20%'],
-  magnet: ['磁场扩展', '吸晶范围 +25%'],
-  rebound: ['折射镀膜', '每 2 轮弹墙一次'],
-  cascade: ['碎星弹', '每5轮中央弹裂变'],
-  stun: ['断路器', '破甲开放 +0.6秒'],
+  chrono: ['减速力场', '近身敌弹减速 20%'],
+  magnet: ['强力磁吸', '拾取范围 +25%'],
+  rebound: ['跳弹涂层', '每 2 轮撞墙反弹'],
+  cascade: ['碎星弹', '每 5 轮中路弹分裂'],
+  stun: ['断路器', '破甲窗口 +0.6 秒'],
   drill: ['贯穿弹', '每 3 轮穿透一次'],
-  salvage: ['回收电路', '连拾最高 +25%'],
-  close: ['贴身散射', '距离≤160 +30%'],
-  focus: ['远程狙击', '距离≥320 +25%'],
-  rage: ['极限反应', '半血增伤 +40%'],
-  breach: ['弱点锁定', '开核伤害 +35%'],
-  power: ['重弹', '弹伤 +12%'],
-  rapid: ['脉冲线圈', '射速 +20%'],
+  salvage: ['连拾增幅', '连捡碎片最高 +25% 伤'],
+  close: ['近距爆发', '贴身伤害 +30%'],
+  focus: ['远程狙击', '远距伤害 +25%'],
+  rage: ['背水一战', '半血以下伤害 +40%'],
+  breach: ['弱点打击', '核心暴露伤害 +35%'],
+  power: ['重型弹头', '子弹伤害 +12%'],
+  rapid: ['速射线圈', '射速 +20%'],
   engine: ['矢量引擎', '移速 +18%'],
-  impact: ['破甲弹芯', '闭壳伤害 +100%'],
-  reserve: ['机体扩容', '上限 +1 · 恢复 1 点'],
-  salvo: ['多联弹舱', '主炮升 1 级'],
+  impact: ['穿甲弹芯', '护甲伤害翻倍'],
+  reserve: ['船体扩容', '血量上限 +1 · 立即回 1 血'],
+  salvo: ['多管弹舱', '主炮升 1 级'],
   overclock: ['超频电容', '弹速 +20%']
 } as const
 export type Upgrade = keyof typeof UPGRADES
@@ -94,12 +94,12 @@ export type Upgrade = keyof typeof UPGRADES
 // Equipping the matching part adds a secondary action to each successful
 // airframe maneuver. The action follows the installed core, not the card.
 export const LINKS: Record<CoreKind, { part: Upgrade; effect: string }> = {
-  hive: { part: 'rapid', effect: '追加双追踪蜂机' },
-  gravity: { part: 'magnet', effect: '引力井内清弹' },
-  fission: { part: 'cascade', effect: '发射环形弹幕' },
-  prism: { part: 'drill', effect: '三束贯穿齐射' },
-  clock: { part: 'chrono', effect: '减速近身弹 1.2 秒' },
-  mirror: { part: 'focus', effect: '幻影夹击目标' },
+  hive: { part: 'rapid', effect: '追加两架追踪蜂机' },
+  gravity: { part: 'magnet', effect: '引力井内清除敌弹' },
+  fission: { part: 'cascade', effect: '向四周迸发环形弹幕' },
+  prism: { part: 'drill', effect: '追加三束贯穿齐射' },
+  clock: { part: 'chrono', effect: '近身敌弹减速 1.2 秒' },
+  mirror: { part: 'focus', effect: '幻影侧翼夹击目标' },
   web: { part: 'salvage', effect: '电弧连锁四跳' }
 }
 export const RUSH_SECONDS = 22

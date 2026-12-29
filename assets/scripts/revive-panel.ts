@@ -26,18 +26,18 @@ export class RevivePanel {
   private busy = false
 
   constructor(platform: PlatformHost) {
-    const label = (text: string, y: number, size: number, color: string): TextLabel => {
+    const label = (text: string, y: number, size: number, color: string, monospace = false): TextLabel => {
       const lineHeight = size + 12
       const l = new TextLabel({ width: 564, height: lineHeight, lineHeight, fontSize: size,
-        align: 'center', fitText: true, monospace: false, outlineWidth: 0 }, platform.createRaster)
+        align: 'center', fitText: true, monospace, outlineWidth: 0 }, platform.createRaster)
       l.y = y
       l.setText(text)
       l.setColor(color)
       this.labels.push(l)
       return l
     }
-    label('战机被毁', 188, 48, '#ffffff')
-    this.score = label('', 122, 28, '#ffd17b')
+    label('战机损毁', 188, 48, '#ffffff')
+    this.score = label('', 122, 28, '#ffd17b', true)
     label('完整观看广告可满血复活一次 · 无敌 ' + REVIVE_GRACE + ' 秒', 51, 25, '#cbecf5')
     this.watchText = platform.touchFirst ? '看广告复活' : '看广告复活   V'
     this.action = label(this.watchText, ACTION_Y, 33, '#082130')

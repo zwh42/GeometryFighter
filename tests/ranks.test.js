@@ -247,7 +247,7 @@ test('GameApp awards and persists military ranks at settlement, opens the honor 
   const medalTexts = app.leaderboardPanel.labels.filter((l) => l.visible).map((l) => l.string)
   assert.ok(medalTexts.some((t) => t.includes('军衔图鉴')))
   assert.ok(medalTexts.some((t) => t.includes('裂隙上尉') && t.includes('A+ · 获得 ×1')))
-  assert.ok(medalTexts.some((t) => t.includes('几何元帅') && t.includes('SSS · 未解锁')))
+  assert.ok(medalTexts.some((t) => t.includes('星海元帅') && t.includes('SSS · 未解锁')))
 
   // Returning to title shows the player's highest rank and collection counter!
   app.handleLeaderboardAction('standings')

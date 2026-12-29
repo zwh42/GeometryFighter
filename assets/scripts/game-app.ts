@@ -151,19 +151,19 @@ function refitColor(build: AirframeBuild, i: number): string {
 }
 const BOSS_TACTICS = {
   gate: '横墙换道，竖墙守中',
-  trace: '反向摆脱预测轨迹',
-  cage: '从缺口离开包围圈',
-  scissors: '沿夹角脱离交点',
+  trace: '反向甩开预判线',
+  cage: '从缺口冲出包围圈',
+  scissors: '顺着夹角躲开交点',
   rail: '侧移避开轨道',
   fan: '贴近扇面外侧',
   avalanche: '穿过交错冰阵',
   clock: '跟随指针转向',
-  web: '斜穿网格',
+  web: '斜穿电网空隙',
   mirror: '避开镜像落点',
   tide: '在双环间停留',
   scythe: '绕过弧形刀锋',
-  comet: '横穿彗星尾迹',
-  siege: '拆塔减少交叉火力',
+  comet: '横穿流星尾迹',
+  siege: '先拆炮塔减火力',
 
   rift: '避开光束通道',
   orbit: '从弹幕缺口穿过',
@@ -171,8 +171,8 @@ const BOSS_TACTICS = {
   lance: '横移躲避冲刺',
   prism: '跟着光束间隙移动',
   vortex: '逆着引力飞行',
-  twin: '避开核心间的连线光束',
-  spiral: '穿过两轮错位弹组',
+  twin: '避开双核连线光束',
+  spiral: '穿行两轮错位弹幕',
   fission: '半血分裂，优先击破子核',
   swarm: '击落蜂机，解除俯冲预警'
 } as const
@@ -296,19 +296,19 @@ const LABEL_SPECS: readonly LabelSpec[] = [
   { name: 'coreStatus', width: 194, height: 36, fontSize: 20, lineHeight: 28, align: 'right', monospace: false },
   { name: DEFAULT_MODE, width: MODE_CARD_WIDTH, height: 44, fontSize: 33, lineHeight: 44, align: 'center', monospace: false },
   { name: 'ranking', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 20, lineHeight: 30, align: 'center', monospace: false },
-  { name: 'rankBook', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 20, lineHeight: 30, align: 'center', monospace: false },
-  { name: 'weapon', width: 220, height: 36, fontSize: 19, lineHeight: 26, align: 'left', monospace: false },
+  { name: 'rankBook', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 20, lineHeight: 30, align: 'center', monospace: true },
+  { name: 'weapon', width: 220, height: 36, fontSize: 19, lineHeight: 26, align: 'left', monospace: true },
   { name: 'refitTitle', width: 652, height: 62, fontSize: 36, lineHeight: 50, align: 'center', monospace: false, display: true },
   { name: 'refitHint', width: 650, height: 42, fontSize: 22, lineHeight: 34, align: 'center', monospace: false },
   ...REFIT_TITLES.map(name => ({ name, width: 393, height: 46, fontSize: 30, lineHeight: 40, align: 'left' as const, monospace: false })),
   ...REFIT_DETAILS.map(name => ({ name, width: 393, height: 38, fontSize: 22, lineHeight: 32, align: 'left' as const, monospace: false })),
   ...REFIT_NOTES.map(name => ({ name, width: 393, height: 30, fontSize: 20, lineHeight: 26, align: 'left' as const, monospace: false })),
-  { name: 'buildStatus', width: 460, height: 36, fontSize: 20, lineHeight: 28, align: 'left', monospace: false },
-  { name: 'hull', width: 300, height: 36, fontSize: 28, lineHeight: 32, align: 'left', monospace: false },
+  { name: 'buildStatus', width: 460, height: 36, fontSize: 20, lineHeight: 28, align: 'left', monospace: true },
+  { name: 'hull', width: 300, height: 36, fontSize: 28, lineHeight: 32, align: 'left', monospace: true },
   { name: 'hullWarning', width: 308, height: 42, fontSize: 29, lineHeight: 42, align: 'center', monospace: false },
   { name: 'repairHint', width: 308, height: 36, fontSize: 25, lineHeight: 36, align: 'center', monospace: false },
-  { name: 'salvage', width: 280, height: 36, fontSize: 26, lineHeight: 32, align: 'right', monospace: false },
-  { name: 'challenge', width: 480, height: 32, fontSize: 20, lineHeight: 32, align: 'center', monospace: false }
+  { name: 'salvage', width: 280, height: 36, fontSize: 26, lineHeight: 32, align: 'right', monospace: true },
+  { name: 'challenge', width: 480, height: 32, fontSize: 20, lineHeight: 32, align: 'center', monospace: true }
 ]
 
 function fighterFlat(points: readonly { forward: number; side: number }[]): number[] {
@@ -3637,7 +3637,7 @@ export class GameApp {
         const next = run.routeBoss(i === 1)
         const spec = ROUTE_CARDS[i]
         const fit = frame && FRAME_FITS[frame].includes(card)
-        const risk = i ? '密集弹幕 · 抢修失败丢部件 · 首领分翻倍' : '无故障 · ' + (world.hullDamaged ? '修复 1 点血量' : '机体完好')
+        const risk = i ? '高危弹幕 · 故障需抢修 · 首领双倍分' : '无故障 · ' + (world.hullDamaged ? '修复 1 点血量' : '机体完好')
         const prefix = this.platform.touchFirst ? '' : (i + 1) + '   '
         route.setText(prefix + spec.title + '   ' + world.bossName(next) + '   ' + (i ? RUSH_SECONDS : BOSS_WAVE_INTERVAL) + ' 秒后迎战')
         route.setColor(spec.color)
@@ -3654,7 +3654,7 @@ export class GameApp {
     if (reroll.visible && run) {
       reroll.y = REROLL_Y
       reroll.setColor(COLORS.hud)
-      reroll.setText((this.platform.touchFirst ? '' : 'R   ') + '重抽两件装备 · 剩余 ' + run.rerolls + ' 次')
+      reroll.setText((this.platform.touchFirst ? '' : 'R   ') + '重抽装备 · 剩余 ' + run.rerolls + ' 次')
     }
     const offer = world.offeredCore
     const coreName = this.labelOf('coreName'), coreDetail = this.labelOf('coreDetail')
@@ -3685,7 +3685,7 @@ export class GameApp {
       briefing.setColor(core ? CORES[core].color : COLORS.hud)
       briefing.setText(core ? CORES[core].name + ' · ' + (run.upgrades[LINKS[core].part]
         ? '机动共鸣 · ' + LINKS[core].effect
-        : CORES[core].effect) : '选择航线，装上对应的升级')
+        : CORES[core].effect) : '选择航线并装配对应装备')
     }
     if (choosing && !run?.drafting && world.build && run) {
       // Text surfaces put the first line at the top of the raster.

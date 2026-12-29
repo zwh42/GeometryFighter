@@ -4,12 +4,12 @@ import type { Vector } from './simulation.ts'
 // A core is a single interchangeable part. Every boss belongs to one family.
 export const CORES = {
   hive:    { name: '蜂巢核心', color: '#ffcd68', effect: '定时放出追踪蜂机，尾梭也能发射' },
-  gravity: { name: '引力核心', color: '#b79aff', effect: '命中聚拢敌群，长枪沿射线收束' },
-  fission: { name: '裂变核心', color: '#ffae82', effect: '击破敌机或首领部件，向外分裂弹片' },
-  prism:   { name: '棱镜核心', color: '#83efff', effect: '命中后向两侧折射穿透光束' },
-  clock:   { name: '时空核心', color: '#8affce', effect: '擦过首领弹后，周围敌弹减速 2 秒' },
+  gravity: { name: '引力核心', color: '#b79aff', effect: '命中吸拢敌群，长枪沿弹道收束' },
+  fission: { name: '裂变核心', color: '#ffae82', effect: '击破敌机或部件，向四周炸开弹片' },
+  prism:   { name: '棱镜核心', color: '#83efff', effect: '命中向两侧折射贯穿光束' },
+  clock:   { name: '时空核心', color: '#8affce', effect: '擦弹反击后，周围敌弹减速 2 秒' },
   mirror:  { name: '镜像核心', color: '#92bcff', effect: '幻影战机每三轮同步齐射一次' },
-  web:     { name: '雷网核心', color: '#b0f6ff', effect: '命中传导电弧，剪翼多跳一次' }
+  web:     { name: '雷网核心', color: '#b0f6ff', effect: '命中传导连锁电弧，剪翼多跳一次' }
 } as const
 export type CoreKind = keyof typeof CORES
 export const CORE_FROM_BOSS: Record<BossKind, CoreKind> = {

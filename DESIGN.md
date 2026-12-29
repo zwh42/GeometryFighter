@@ -40,8 +40,8 @@
 | 用途 | 字体 | 场景 |
 |---|---|---|
 | 中文字标 | Noto Sans SC 粗体，配青紫霓虹渐变 | 主页标题 |
-| 中文界面 | Noto Sans SC 粗体 | 战斗读数、改装、结算、军衔和好友榜 |
-| 纯数字读数 | VT323 | 排行榜名次和分数栏 |
+| 中文界面 | Noto Sans SC 粗体 | 说明文案、改装卡片、按钮与好友昵称 |
+| 分数与像素读数 | Pixelify Sans SemiBold（混排回退 Noto Sans SC 粗体，备用 VT323） | 得分、最高分、波次倍率、血量碎片、排行榜名次与分数、军衔评级 |
 | 拉丁文 | Pixelify Sans SemiBold、Chakra Petch Bold Italic | 拉丁昵称及备用显示 |
 | 战场飘字 | 5 × 7 数字符号、14 × 14 汉字点阵 | 加分和战斗事件 |
 

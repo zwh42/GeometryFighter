@@ -391,6 +391,13 @@ test('packaged music waits for its WeChat subpackage after the unlock gesture', 
   assert.equal(music.playCount, 1)
 })
 
+test('WeChat preserves lexical scope in the minified TypeScript bundle', function () {
+  // A second ES5 pass hoisted a block-local variable over drawFlightEvent's
+  // module binding in renderEntities, stopping the first frame in DevTools.
+  const { setting } = JSON.parse(readFileSync(join(__dirname, '..', 'project.config.json'), 'utf8'))
+  assert.equal(setting.es6, false)
+})
+
 test('WeChat build declares the soundtrack directory as a subpackage', function () {
   // Given: the release packager that copies the restored soundtrack.
   const buildSource = readFileSync(join(__dirname, '..', 'scripts', 'build-wechat.js'), 'utf8')
@@ -735,12 +742,16 @@ test('WeChat boot loads the arcade faces and gives the friend canvas its registe
     const { WeChatPlatform } = require('../assets/scripts/platform.ts')
     const { TextLabel } = require('../assets/scripts/text-surface.ts')
     const platform = new WeChatPlatform()
-    for (const [role, family] of [['display', 'Arcade Title'], ['monospace', 'Arcade Digits'], ['body', 'Arcade Body'], ['monospace', 'Game Han']]) {
+    for (const [role, family] of [['display', 'Arcade Title'], ['monospace', 'Arcade Body'], ['body', 'Arcade Body']]) {
       const label = new TextLabel({ width: 200, height: 80, fontSize: 32, lineHeight: 36, outlineWidth: 2, align: 'center', [role]: true }, platform.createRaster)
-      label.setText(family === 'Game Han' ? '最高 00000000' : 'NOVA BREACH')
+      label.setText('NOVA BREACH')
       platform.rasterizeLabel(label)
       assert.ok(label.raster.context.font.includes(`"${family}"`))
     }
+    const mixedScore = new TextLabel({ width: 200, height: 80, fontSize: 32, lineHeight: 36, outlineWidth: 2, align: 'center', monospace: true }, platform.createRaster)
+    mixedScore.setText('最高 00000000')
+    platform.rasterizeLabel(mixedScore)
+    assert.ok(mixedScore.raster.context.font.includes('"Arcade Body","Game Han"'))
     assert.deepEqual(loadFontCalls, Object.keys(families))
     assert.deepEqual(messages, [])
     platform.ranking.postMessage({ type: 'ranking', key: 'expedition' })

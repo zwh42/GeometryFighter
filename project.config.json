@@ -2,7 +2,7 @@
   "description": "新星裂隙 · 竖屏单手首领远征",
   "setting": {
     "urlCheck": false,
-    "es6": true,
+    "es6": false,
     "postcss": false,
     "minified": true,
     "newFeature": true,

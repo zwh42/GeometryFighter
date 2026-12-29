@@ -4,7 +4,7 @@
 
 [简体中文](README.md) · **English**
 
-新星裂隙 is a portrait arcade shooter for WeChat and TapTap. Steer with one thumb while the ship tracks nearby threats. Boss Expedition is the only game mode in 3.6.3. The browser, TapTap, Xiaohongshu and WeChat builds use Simplified Chinese. [Design and playtest notes](docs/research/expedition-3.6.md)
+新星裂隙 is a portrait arcade shooter for WeChat and TapTap. Steer with one thumb while the ship tracks nearby threats. Boss Expedition is the only game mode in 3.6.4. The browser, TapTap, Xiaohongshu and WeChat builds use Simplified Chinese. [Design and playtest notes](docs/research/expedition-3.6.md)
 
 The game uses TypeScript, a custom WebGL 1 vector renderer, offscreen Canvas text, and Web Audio. It runs without a game engine. See the [endless combat guide](docs/endless.md) for current rules and the [3.1.1 design document](docs/game-design.md) for earlier balance values.
 
@@ -75,7 +75,7 @@ npm run check
 npm run build:wechat
 ```
 
-Import `build/wechat-3-6-3` into WeChat DevTools. To serve the browser preview locally, run the following command.
+Import `build/wechat-3-6-4` into WeChat DevTools. To serve the browser preview locally, run the following command.
 
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory build/web-preview
@@ -85,7 +85,7 @@ Open the [browser preview](http://127.0.0.1:8765/) or the [centered portrait lay
 
 Run `npm run build:xhs` with `fonttools` and `zip` installed to generate `build/xhs/nova-rift-xhs-3.6.3.zip`. The Xiaohongshu mini tool uses a root HTML entry, four music tracks and container-local scores. It needs no personal data permissions. Match the version and tipping setting in `XHS_RELEASE` to the release form. Voluntary tips from the results screen require client 9.53.3+ and never affect gameplay. Verify the ZIP in [Builder Hub](https://creator.xiaohongshu.com/new/red-app) and on Android and iOS.
 
-Run `npm run build:taptap` to generate `build/taptap/nova-rift-3.6.3.zip` with the portrait H5 entry at `html5/index.html`.
+Run `npm run build:taptap` to generate `build/taptap/nova-rift-3.6.4.zip` with the portrait H5 entry at `html5/index.html`.
 
 Run `npm run build:itch` to generate `build/itch/nova-breach-html5.zip`.
 

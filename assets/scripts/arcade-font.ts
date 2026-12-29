@@ -15,11 +15,12 @@ export function containsHan(text: string): boolean {
   return /[\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{323af}]/u.test(text)
 }
 
-export function arcadeCanvasFont(size: number, family: string | undefined, mono = false): string {
+export function arcadeCanvasFont(size: number, family: string | undefined, mono = false, secondary?: string): string {
   const chinese = "'PingFang SC','Noto Sans CJK SC','Microsoft YaHei'"
   const emoji = "'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji'"
   const fallback = mono
     ? `'SF Mono',Menlo,Consolas,'Courier New',${chinese},monospace`
     : `${chinese},${emoji},sans-serif`
-  return family ? `${size}px "${family}",${fallback}` : `700 ${size}px ${fallback}`
+  const faces = [family, secondary].filter((name, index, list): name is string => Boolean(name) && list.indexOf(name) === index)
+  return faces.length ? `${size}px ${faces.map(name => `"${name}"`).join(',')},${fallback}` : `700 ${size}px ${fallback}`
 }

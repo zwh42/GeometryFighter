@@ -106,7 +106,7 @@ test('changing ranking fonts redraws mixed-script names and aligned scores witho
   board.flushAll()
   const { calls } = board.drain()
   assert.match(calls.find(call => call.text === name).font, /"Noto Sans SC Game".*PingFang SC/)
-  assert.match(calls.find(call => call.text === '98,765,432').font, /"VT323"/)
+  assert.match(calls.find(call => call.text === '98,765,432').font, /"Pixelify Sans SemiBold"/)
   assert.deepEqual(board.fetches, [['expedition']])
 })
 

@@ -123,9 +123,15 @@ export interface RasterContext2D {
 
 function fontFor(config: LabelConfig, fonts: ArcadeFonts, text: string): string {
   const size = Math.round(config.fontSize * TEXT_RASTER_SCALE)
+  if (config.monospace) {
+    const pixel = fonts.body ?? fonts.mono
+    return containsHan(text)
+      ? arcadeCanvasFont(size, pixel ?? fonts.chinese, true, fonts.chinese)
+      : arcadeCanvasFont(size, pixel, true)
+  }
   if (containsHan(text)) return arcadeCanvasFont(size, fonts.chinese)
-  const family = config.display ? fonts.display ?? fonts.body : config.monospace ? fonts.mono : fonts.body
-  return arcadeCanvasFont(size, family, config.monospace)
+  const family = config.display ? fonts.display ?? fonts.body : fonts.body
+  return arcadeCanvasFont(size, family, false)
 }
 
 // Web labels may already have drawn with system fonts before the files load.
