@@ -16,6 +16,18 @@ import { INSTANCE_CORNER_INDICES, INSTANCE_CORNER_VERTICES, INSTANCE_STRIDE_BYTE
 import type { DrawBatch, VectorRenderer } from './renderer.ts'
 import { TITLE_GLOW } from './design-tokens.ts'
 import type { ImageOverlay } from './social.ts'
+import { FLEET_SIZE, FLEET_STRIDE, fleetPixels, type AircraftLayer } from './aircraft.ts'
+
+// A white core on a pale sky would hide incoming fire. Keep saturated warning
+// reds while turning pale outlines into graphite, in both vector paths.
+const PAPER_INK = `
+uniform float uInk;
+vec3 material(vec3 rgb) {
+  if (uInk < 0.5) return rgb;
+  float base = min(rgb.r, min(rgb.g, rgb.b));
+  return vec3(0.065, 0.105, 0.16) + (rgb - base) * vec3(0.83, 0.38, 0.52);
+}
+`
 
 const WORLD_VERTEX_SOURCE = `
 attribute vec2 aPosition;
@@ -23,9 +35,10 @@ attribute vec3 aColor;
 attribute float aAlpha;
 uniform vec2 uHalf;
 uniform vec2 uOffset;
+${PAPER_INK}
 void main() {
   gl_Position = vec4((aPosition - uOffset) / uHalf, 0.0, 1.0);
-  vColor = vec4(aColor, aAlpha);
+  vColor = vec4(material(aColor), aAlpha);
 }
 `.replace('void main() {', 'varying vec4 vColor;\nvoid main() {')
 
@@ -52,6 +65,7 @@ attribute vec4 aColor;
 attribute float aAlpha;
 uniform vec2 uHalf;
 uniform vec2 uOffset;
+${PAPER_INK}
 varying vec4 vColor;
 varying vec2 vLocal;
 varying vec3 vMeta;
@@ -104,8 +118,12 @@ void main() {
     p2 = aExtra.x;
   }
   gl_Position = vec4((point - uOffset) / uHalf, 0.0, 1.0);
-  vColor = vec4(aColor.rgb, aAlpha);
+  vColor = vec4(material(aColor.rgb), aAlpha);
   vLocal = local;
+  if (uInk > 0.5) {
+    if (mode > 0.62 && mode < 0.84) p1 = 0.0;
+    if (mode < 0.94) p2 = 0.0;
+  }
   vMeta = vec3(mode, p1, p2);
 }
 `
@@ -191,10 +209,10 @@ void main() {
 
 const TEXT_VERTEX_SOURCE = `
 attribute vec2 aPosition;
-attribute vec2 aUv;
+attribute vec4 aUv;
 uniform vec2 uHalf;
 uniform vec4 uRect;
-varying vec2 vUv;
+varying vec4 vUv;
 void main() {
   gl_Position = vec4((aPosition * uRect.zw + uRect.xy) / uHalf, 0.0, 1.0);
   vUv = aUv;
@@ -205,9 +223,12 @@ const TEXT_FRAGMENT_SOURCE = `
 precision mediump float;
 uniform sampler2D uSampler;
 uniform vec4 uTint;
-varying vec2 vUv;
+varying vec4 vUv;
 void main() {
-  gl_FragColor = texture2D(uSampler, vUv) * uTint;
+  // Labels supply xy only. WebGL expands them to (x, y, 0, 1).
+  vec4 texel = texture2D(uSampler, vUv.xy) * uTint;
+  texel.rgb = mix(texel.rgb, vec3(step(vUv.z, 0.0) * texel.a), abs(vUv.z));
+  gl_FragColor = texel * vUv.w;
 }
 `
 
@@ -393,6 +414,8 @@ export interface FrameOptions {
   readonly trailShiftY?: number
   readonly lenses?: readonly DistortionLens[]
   readonly overlays?: readonly ImageOverlay[]
+  readonly aircraft?: AircraftLayer
+  readonly ink?: boolean
 }
 
 interface OverlayTexture {
@@ -463,6 +486,7 @@ interface InstanceResources {
   readonly alpha: number
   readonly half: WebGLUniformLocation | null
   readonly offset: WebGLUniformLocation | null
+  readonly ink: WebGLUniformLocation | null
   readonly buffer: WebGLBuffer
   readonly cornerBuffer: WebGLBuffer
   readonly indexBuffer: WebGLBuffer
@@ -486,6 +510,7 @@ interface GlResources {
   readonly worldAlpha: number
   readonly worldHalf: WebGLUniformLocation | null
   readonly worldOffset: WebGLUniformLocation | null
+  readonly worldInk: WebGLUniformLocation | null
   readonly worldBuffer: WebGLBuffer
   readonly instance: InstanceResources | null
   readonly textProgram: WebGLProgram
@@ -568,6 +593,9 @@ export class GlSurface {
   private lastLabelsCount = -1
   private uploadedBytes = 0
   private uploadedInstanceBytes = 0
+  private fleetUnavailable = false
+  private fleet: { texture: WebGLTexture; buffer: WebGLBuffer } | null = null
+  private ink = false
   private instancing: InstancedArraysExtension | null = null
   private contextLost = false
   private disposed = false
@@ -615,6 +643,8 @@ export class GlSurface {
     if (this.disposed || this.contextLost) return
     this.contextLost = true
     this.resources = null
+    this.fleet = null
+    this.fleetUnavailable = false
     this.bloom = null
     this.bloomUnavailable = false
     this.textures.clear()
@@ -631,6 +661,11 @@ export class GlSurface {
     this.disposed = true
     this.canvas.removeEventListener?.('webglcontextlost', this.onContextLost)
     this.canvas.removeEventListener?.('webglcontextrestored', this.onContextRestored)
+    if (this.fleet) {
+      this.gl.deleteTexture(this.fleet.texture)
+      this.gl.deleteBuffer(this.fleet.buffer)
+      this.fleet = null
+    }
     if (this.resources) {
       if (this.resources.depth) this.gl.deleteProgram(this.resources.depth.program)
       this.gl.deleteProgram(this.resources.worldProgram)
@@ -973,6 +1008,7 @@ export class GlSurface {
         alpha: gl.getAttribLocation(program, 'aAlpha'),
         half: gl.getUniformLocation(program, 'uHalf'),
         offset: gl.getUniformLocation(program, 'uOffset'),
+        ink: gl.getUniformLocation(program, 'uInk'),
         buffer, cornerBuffer, indexBuffer
       }
       if (instance.corner < 0 || instance.geometry < 0 || instance.extra < 0 || instance.color < 0 || instance.alpha < 0) throw new Error('WebGL instance attribute missing')
@@ -1013,6 +1049,7 @@ export class GlSurface {
         worldAlpha: gl.getAttribLocation(worldProgram, 'aAlpha'),
         worldHalf: gl.getUniformLocation(worldProgram, 'uHalf'),
         worldOffset: gl.getUniformLocation(worldProgram, 'uOffset'),
+        worldInk: gl.getUniformLocation(worldProgram, 'uInk'),
         worldBuffer,
         instance: instanced?.instance ?? null,
         textProgram,
@@ -1094,6 +1131,7 @@ export class GlSurface {
     this.frameCamera.halfHeight = options.camera.halfHeight
     this.frameCamera.offsetX = options.camera.offsetX
     this.frameCamera.offsetY = options.camera.offsetY
+    this.ink = options.ink === true
 
     if (renderer.isInstanced && !this.instanced) renderer.expand()
     const instanced = renderer.isInstanced && this.instanced
@@ -1119,16 +1157,14 @@ export class GlSurface {
       }
     }
 
+    // Direct frames can last several waves. Never revive the last HDR frame's
+    // projectiles when the neon arena (or a higher quality tier) returns.
+    if (this.bloom?.hdr) this.bloom.hdr.trailCleared = false
     // Direct / fallback path.
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, this.canvas.width, this.canvas.height)
     this.drawBackground(resources, options)
-    if (instanced) this.bindInstanceGeometry(renderer, resources, options.camera, true)
-    else this.bindWorldGeometry(renderer, resources, options.camera, true)
-    for (const batch of renderer.batches) {
-      gl.blendFunc(gl.SRC_ALPHA, batch.blendMode === 'additive' ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA)
-      this.drawWorldBatch(batch, instanced)
-    }
+    this.drawScene(renderer, resources, options, instanced)
 
     if (bloomIntensity > 0 && hasAdditive) {
       this.drawBloom(renderer, resources, bloomIntensity, options.bloomWide !== false, options.bloomChroma ?? 0, instanced)
@@ -1165,12 +1201,7 @@ export class GlSurface {
     gl.viewport(0, 0, hdr.sceneWidth, hdr.sceneHeight)
     this.drawBackground(resources, options)
     gl.enable(gl.BLEND)
-    if (instanced) this.bindInstanceGeometry(renderer, resources, options.camera, true)
-    else this.bindWorldGeometry(renderer, resources, options.camera, true)
-    for (const batch of renderer.batches) {
-      gl.blendFunc(gl.SRC_ALPHA, batch.blendMode === 'additive' ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA)
-      this.drawWorldBatch(batch, instanced)
-    }
+    this.drawScene(renderer, resources, options, instanced)
     this.unbindWorldGeometry(resources, instanced)
 
     // 2. Phosphor persistence decay: copy trailPrev -> trailCurr with decay + camera pan shift.
@@ -1276,11 +1307,95 @@ export class GlSurface {
     hdr.trailCurr = previous
   }
 
+  private drawScene(renderer: VectorRenderer, resources: GlResources, options: FrameOptions, instanced: boolean): void {
+    const { aircraft, camera } = options
+    const gl = this.gl
+    const batches = renderer.batches
+    if (aircraft?.vertices && aircraft.before === 0) this.drawAircraft(aircraft, resources, camera)
+    if (instanced) this.bindInstanceGeometry(renderer, resources, camera, true)
+    else this.bindWorldGeometry(renderer, resources, camera, true)
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i]
+      gl.blendFunc(gl.SRC_ALPHA, !this.ink && batch.blendMode === 'additive' ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA)
+      this.drawWorldBatch(batch, instanced)
+      if (aircraft?.vertices && aircraft.before === i + 1) {
+        this.unbindWorldGeometry(resources, instanced)
+        this.drawAircraft(aircraft, resources, camera)
+        // The geometry is already resident. Never upload it twice for a layer.
+        if (instanced) this.bindInstanceGeometry(renderer, resources, camera, false)
+        else this.bindWorldGeometry(renderer, resources, camera, false)
+      }
+    }
+  }
+
+  // Decline the textured pass if a constrained GL host cannot allocate it.
+  // The caller then uses its vector hulls without changing the run.
+  prepareAircraft(capacity: number): boolean {
+    if (this.fleet) return true
+    if (this.fleetUnavailable || this.disposed || this.contextLost) return false
+    const gl = this.gl
+    gl.activeTexture(gl.TEXTURE0)
+    const texture = gl.createTexture(), buffer = gl.createBuffer()
+    if (!texture || !buffer) {
+      if (texture) gl.deleteTexture(texture)
+      if (buffer) gl.deleteBuffer(buffer)
+      this.fleetUnavailable = true
+      return false
+    }
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0)
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
+    try {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, FLEET_SIZE, FLEET_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, fleetPixels())
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+      gl.bufferData(gl.ARRAY_BUFFER, capacity, gl.DYNAMIC_DRAW)
+      if (gl.getError() !== gl.NO_ERROR) throw Error('Aircraft texture storage unavailable')
+    } catch {
+      gl.deleteTexture(texture)
+      gl.deleteBuffer(buffer)
+      if (gl.isContextLost()) this.invalidateContext()
+      else this.fleetUnavailable = true
+      return false
+    } finally {
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 1)
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
+    }
+    this.fleet = { texture, buffer }
+    return true
+  }
+
+  private drawAircraft(layer: AircraftLayer, r: GlResources, camera: FrameCamera): void {
+    if (!this.fleet && !this.prepareAircraft(layer.data.byteLength)) return
+    const gl = this.gl
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.fleet!.texture)
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.fleet!.buffer)
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, layer.data.subarray(0, layer.vertices * FLEET_STRIDE))
+    gl.useProgram(r.textProgram)
+    gl.uniform2f(r.textHalf, camera.halfWidth, camera.halfHeight)
+    gl.uniform4f(r.textRect, -camera.offsetX, -camera.offsetY, 1, 1)
+    gl.uniform4f(r.textTint, 1, 1, 1, 1)
+    gl.uniform1i(r.textSampler, 0)
+    gl.enableVertexAttribArray(r.textPosition)
+    gl.enableVertexAttribArray(r.textUv)
+    gl.vertexAttribPointer(r.textPosition, 2, gl.FLOAT, false, FLEET_STRIDE * 4, 0)
+    gl.vertexAttribPointer(r.textUv, 4, gl.FLOAT, false, FLEET_STRIDE * 4, 8)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    gl.drawArrays(gl.TRIANGLES, 0, layer.vertices)
+    gl.disableVertexAttribArray(r.textPosition)
+    gl.disableVertexAttribArray(r.textUv)
+  }
+
   private bindWorldGeometry(renderer: VectorRenderer, resources: GlResources, camera: FrameCamera, upload: boolean): void {
     const gl = this.gl
     gl.useProgram(resources.worldProgram)
     gl.uniform2f(resources.worldHalf, camera.halfWidth, camera.halfHeight)
     gl.uniform2f(resources.worldOffset, camera.offsetX, camera.offsetY)
+    gl.uniform1f(resources.worldInk, this.ink ? 1 : 0)
     gl.bindBuffer(gl.ARRAY_BUFFER, resources.worldBuffer)
     if (upload) {
       const requiredBytes = renderer.data.byteLength
@@ -1306,6 +1421,7 @@ export class GlSurface {
     gl.useProgram(instance.program)
     gl.uniform2f(instance.half, camera.halfWidth, camera.halfHeight)
     gl.uniform2f(instance.offset, camera.offsetX, camera.offsetY)
+    gl.uniform1f(instance.ink, this.ink ? 1 : 0)
     if (upload) {
       const requiredBytes = renderer.instanceCount * INSTANCE_STRIDE_BYTES
       gl.bindBuffer(gl.ARRAY_BUFFER, instance.buffer)
@@ -1527,7 +1643,8 @@ export class GlSurface {
       }
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       const alpha = label.opacity
-      gl.uniform4f(resources.textTint, alpha, alpha, alpha, alpha)
+      if (this.ink) gl.uniform4f(resources.textTint, alpha * 0.15, alpha * 0.19, alpha * 0.27, alpha)
+      else gl.uniform4f(resources.textTint, alpha, alpha, alpha, alpha)
       gl.uniform4f(resources.textRect, label.x, label.y, label.config.width * 0.5, label.config.height * 0.5)
       gl.drawArrays(gl.TRIANGLES, 0, 6)
     }

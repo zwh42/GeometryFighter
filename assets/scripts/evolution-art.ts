@@ -1,5 +1,6 @@
 import { BUILD_GOLD, BUILD_TEAL } from './airframe.ts'
 import type { AirframeBuild, FlightMod, FrameKind } from './airframe.ts'
+import type { AircraftLayer } from './aircraft.ts'
 import { drawAirframe } from './airframe-art.ts'
 import { CORES, DILATION_RADIUS, FIELD_RADIUS, RECALL_RANGE, RECALL_TIME, WELL_RADIUS, mirrorPosition } from './flight-core.ts'
 import type { CoreKind, FlightPod } from './flight-core.ts'
@@ -115,7 +116,8 @@ export function drawEvolution(r: VectorRenderer, world: GeometryWorld, build: Ai
 }
 
 // A miniature firing cycle in card coordinates. Never advances the world or RNG.
-export function previewFrame(r: VectorRenderer, b: AirframeBuild, i: number, x: number, y: number, height: number, t: number): void {
+export function previewFrame(r: VectorRenderer, b: AirframeBuild, i: number, x: number, y: number, height: number, t: number,
+  fleet?: AircraftLayer): void {
   const frame = b.frame ?? b.starters[i]
   const mod = i >= 2 ? b.offeredMod(i) : b.mod
   const phase = (t % 2.1) / 2.1
@@ -127,8 +129,9 @@ export function previewFrame(r: VectorRenderer, b: AirframeBuild, i: number, x: 
   r.setColor('#345968', 150)
   r.setWidth(1.3)
   r.ring(x, y, span, 36)
+  fleet?.preview(sx, sy, Math.PI / 2, frame, 1.47 * unit)
   drawAirframe(r, sx, sy, Math.PI / 2, 1.47 * unit, frame, b.fire + Number(i === 0), b.armor + Number(i === 1),
-    b.plates + Number(i === 1), undefined, mod)
+    b.plates + Number(i === 1), undefined, mod, undefined, !!fleet)
   if (frame === 'relay') {
     r.setColor(BUILD_TEAL, 225)
     r.setWidth(2)

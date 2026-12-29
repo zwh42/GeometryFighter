@@ -1,4 +1,4 @@
-# 新星裂隙 3.6.1 战斗音效
+# 新星裂隙 · 战斗音效与配乐
 
 在[首领试听页](http://127.0.0.1:8766/lab.html)选择首领，点「试听首领」。可在播放中切换首领，或取消勾选「配乐」对比。进入[战斗](http://127.0.0.1:8765/play.html)后首次触摸或按键开启声音。
 
@@ -40,15 +40,46 @@
 
 ## 配乐与动态混音
 
-用 FFmpeg 的 `ebur128=peak=true` 逐曲测量，15 首 MP3 的综合响度为 −18.5 至 −13.2 LUFS。[曲目表](../assets/scripts/synth.ts)按相对 `bgm.mp3` 的响度差换算线性增益，再乘以基础音量 0.24。更换曲目时需更新曲目表和节拍数据。配乐文件本身、播放次序规则和节拍时间轴保持原样。
+用 FFmpeg 的 `ebur128=peak=true` 逐曲测量，15 首 MP3 的综合响度为 −18.5 至 −13.2 LUFS。[曲目表](../assets/scripts/synth.ts)按相对 `bgm.mp3` 的响度差换算线性增益，再乘以基础音量 0.24。更换曲目时需复测响度并重新分析节拍。
 
 锁定到出招之间持续压低配乐，避免三次脉冲之间反复起伏。配乐在约 45 毫秒内降低到校准后增益的 60%，再用约 320 毫秒恢复。普通连射、命中和击毁不触发配乐降音。微信、网页预览、TapTap 和 itch.io 使用完整曲库，小红书保留原有四首。
+
+### 配乐压缩记录 · 2026-12-29
+
+8 首原版为 128 kbps 的立体声曲目均从 WAV 母带重新导出，避免重复压缩已有 MP3。保留 44.1 kHz、双声道、完整时长和 MP3 定位表。另 7 首已是 48 kbps 单声道，继续压缩的收益有限，保留原文件。离线导出一次，各平台构建直接复制成品，无须在游戏内转码或新增解码器。
+
+| 导出参数 | 曲目 | 取舍 |
+| --- | --- | --- |
+| 80 kbps，低通 14 kHz | Emerald Current、Magenta Reactor、Pixel Surge、Violet Orbit | 优先保留中低频和节拍，最高频的细节会变少 |
+| 平均码率目标 88 kbps | Amber Vector、Nebula Pursuit | 两首的立体声分离较明显，给复杂片段多分配一些码率，实际平均约 86 kbps |
+| 96 kbps | Cyan Phase Shift、Phosphor Pulse | 两首在 12–16 kHz 的能量占比最高，保留更多高频细节 |
+
+比较过统一 64、80、96 kbps。64 kbps 对高频削减较多，统一 96 kbps 又会增加中低频为主的曲目体积。分档保留了原有曲库和播放次序规则，代价是今后换曲需要逐首复听和定码率。
+
+| 含五阶段画风的本地微信构建 | 压缩前 | 压缩后 |
+| --- | ---: | ---: |
+| 音乐分包，含入口脚本 | 28,541,627 字节 | 22,132,332 字节 |
+| 主包 | 2,857,293 字节 | 2,857,293 字节 |
+| 总包 | 31,398,920 字节 | 24,989,625 字节 |
+| 距构建脚本 30 MiB 上限的余量 | 58,360 字节 | 6,467,655 字节 |
+
+8 首新文件实测均为 −15.4 LUFS，真峰值为 −4.7 至 −3.2 dBTP。仅 Cyan Phase Shift 的响度标定从 −15.3 调至 −15.4 LUFS。重新运行分析器后，[节拍表](../assets/scripts/beatmaps.ts)逐字节一致，9 首沿用节拍同步，另 6 首沿用常规刷怪节奏。
+
+Chrome 对 8 首新文件均完成了原速整曲播放。微信开发者工具的独立测试副本使用同一个静音播放器逐首检查加载和播放进度，Amber Vector 暂停后从原处续播，自然结束时切换到 Pixel Surge。模拟器测试关闭了计分，未覆盖实体手机的听感。[回归测试](../tests/runtime-regressions.test.js)检查 8 首的声道、采样率、定位表、原始采样数和合计 13 MiB 的体积预算。
+
+本机保留了 `.task-evidence/audio-refresh-2026-09-16/` 下的 `masters/` 母带和 `processed/128k/` 原版。需要重新导出时，使用带 libmp3lame 的 FFmpeg 和一个新的输出目录。
+
+```sh
+node scripts/prepare-music.js .task-evidence/audio-refresh-2026-09-16/masters/ temp/music-export/
+```
+
+[导出脚本](../scripts/prepare-music.js)先测量响度，再用测量值进行第二遍处理，拒绝覆盖同名文件。试听确认后替换 `music/` 下的对应 MP3，复核 `TRACK_LUFS`，运行 `node scripts/analyze-beats.js` 和 `npm test`。常规构建和回归测试无需母带或 FFmpeg。
 
 ## 正式版素材
 
 [首领采样](../assets/scripts/boss-audio-data.ts)取自一条 OpenAI Sound 生成的 10 秒素材，经滤波、剪辑和淡化后保留六段，用于汽笛、刀刃、咆哮、掠过、撞击与碎晶。每个首领使用不同的组合、节奏、音高曲线和引擎调制。原始 WAV 位于本机忽略目录 `.task-evidence/combat-mix/`。需要重新导入时运行 `node scripts/prepare-boss-audio.js <原始.wav>`。常规构建直接使用已打包的 PCM。
 
-原有 8 条 ElevenLabs 录音继续使用。项目方已确认拥有这 8 条 ElevenLabs Sound Effects v2 录音的使用授权。素材与 [Kenney CC0 采样](../assets/audio/combat/)及原创合成音一起使用，覆盖 22 种提示、28 个音色变体。15 首微信配乐保持原样。
+原有 8 条 ElevenLabs 录音继续使用。项目方已确认拥有这 8 条 ElevenLabs Sound Effects v2 录音的使用授权。素材与 [Kenney CC0 采样](../assets/audio/combat/)及原创合成音一起使用，覆盖 22 种提示、28 个音色变体。
 
 | 录音 | 游戏中的用途 |
 | --- | --- |

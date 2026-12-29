@@ -1065,3 +1065,70 @@ test('a failed depth shader falls back to the clear colour without recompiling e
   assert.deepEqual(gl.draws.map(draw => draw.role), ['world', 'world'])
   surface.dispose()
 })
+
+test('one fleet draw between like-blended world batches on both backends, with context-safe texture reuse', () => {
+  const { AircraftLayer } = require('../assets/scripts/aircraft.ts')
+  const { PAPER } = require('../assets/scripts/visual-era.ts')
+  for (const instancing of [true, false]) {
+    const gl = new MockGl({ instancing })
+    const canvas = new MockCanvas(gl)
+    const surface = new GlSurface(canvas)
+    const layer = new AircraftLayer(), r = new VectorRenderer(64, instancing)
+    const opt = { ...FRAME_OPTIONS, ink: true, aircraft: layer }
+    r.begin()
+    r.rectFill(0, 0, 3, 2)
+    layer.begin(r.layerBreak(), PAPER, null, false)
+    layer.player({ x: 3, y: 4, angle: 0 }, 'lance', 0)
+    layer.tracer({ x: 5, y: 6, vx: 0, vy: 20 }, false, true)
+    r.rectFill(3, 2, 3, 2)
+    r.rectFill(9, 0, 1, 6)
+    r.setBlendMode('additive')
+    r.glowOrb(4, 5, 5)
+    assert.equal(r.batches.length, 3)
+    for (let i = 0; i < 3; i++) {
+      gl.draws.length = 0
+      const before = gl.named('bufferSubData').length
+      surface.drawFrame(r, [], opt)
+      assert.deepEqual(gl.draws.map(d => d.role), ['world', 'text', 'world', 'world'])
+      assert.equal(gl.draws[1].count, 12)
+      assert.deepEqual(gl.draws[1].blendFactors, [gl.ONE, gl.ONE_MINUS_SRC_ALPHA])
+      assert.deepEqual(gl.draws[3].blendFactors, [gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA])
+      assert.equal(gl.named('bufferSubData').length - before, 2)
+      assert.equal(gl.named('texImage2D').length, 1)
+    }
+    const upload = gl.named('texImage2D')[0].args
+    assert.deepEqual(upload.slice(3,5), [1024, 1024])
+    assert.equal(upload[8].byteLength, 4 * 1024 * 1024)
+    assert.deepEqual(gl.named('pixelStorei').slice(-2).map(a => a.args[1]), [1, 1])
+    const texture = gl.draws[1].texture
+    gl.lost = true
+    canvas.dispatch('webglcontextlost')
+    gl.lost = false
+    canvas.dispatch('webglcontextrestored')
+    gl.draws.length = 0
+    surface.drawFrame(r, [], { ...opt, ink: false })
+    assert.equal(gl.named('texImage2D').length, 2)
+    assert.notEqual(gl.draws[1].texture, texture)
+    assert.deepEqual(gl.draws[3].blendFactors, [gl.SRC_ALPHA, gl.ONE])
+    surface.dispose()
+    assert.ok(gl.named('deleteTexture').some(c => c.args[0] === gl.draws[1].texture))
+  }
+})
+
+test('failed fleet storage is released and retried only after context restoration', () => {
+  for (const failure of ['failBuffers','failTextures','textureStorageError']) {
+    const gl = new MockGl(), canvas = new MockCanvas(gl), surface = new GlSurface(canvas)
+    gl.options[failure] = true
+    assert.equal(surface.prepareAircraft(8192), false)
+    const attempts = gl.calls.length
+    assert.equal(surface.prepareAircraft(8192), false)
+    assert.equal(gl.calls.length, attempts)
+    if (failure !== 'failBuffers') assert.equal(gl.named('deleteBuffer').length, 1)
+    if (failure !== 'failTextures') assert.equal(gl.named('deleteTexture').length, 1)
+    gl.options[failure] = false
+    canvas.dispatch('webglcontextlost')
+    canvas.dispatch('webglcontextrestored')
+    assert.ok(surface.prepareAircraft(8192))
+    surface.dispose()
+  }
+})

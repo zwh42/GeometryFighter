@@ -6,6 +6,7 @@ const { BACKGROUND_THEMES } = require('../assets/scripts/design-tokens.ts')
 const { selectBackgroundTheme, ReactiveGridLattice, gridBounds } = require('../assets/scripts/presentation.ts')
 const { VectorRenderer } = require('../assets/scripts/renderer.ts')
 const { GameApp } = require('../assets/scripts/game-app.ts')
+const { EraDeck } = require('../assets/scripts/visual-era.ts')
 
 test('each arena palette reaches the rendered frame and survives restart and resize', () => {
   const random = Math.random
@@ -159,6 +160,10 @@ test('the shaft tracks flight behind a fixed combat camera, freezes on pause and
     metrics: () => metrics
   }, { drawFrame: (renderer, labels, options) => { frame = options } })
   app.world.reset(7)
+  app.eras = new EraDeck(213) // mono → coast → neon in this fixture
+  app.render()
+  assert.equal(frame.depth, undefined, 'the opening dot field skips the depth shader')
+  app.world.expedition.cleared = 2
   app.world.player.x = 300
   app.updateVisualState(1 / 60)
   app.render()

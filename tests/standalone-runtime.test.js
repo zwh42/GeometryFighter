@@ -187,9 +187,10 @@ test('homing missile tokens describe a finned missile, not an arrow orb', functi
   assert.equal(MISSILE_ART.contrailSegments, 4)
 })
 
-test('a missile volley renders fuselage, fins, flame, and contrail primitives', function () {
+test('a vector fallback volley keeps its finned missile, flame and contrail when no texture can be allocated', function () {
   // Given: a game firing one volley under missile lock versus a plain volley.
   const missileRun = makeApp()
+  missileRun.sink.prepareAircraft = () => false
   missileRun.app.world.reset()
   missileRun.app.world.missileTimer = 5
   missileRun.app.world.update(0.016, { move: { x: 1, y: 0 }, aim: { x: 0, y: 0 }, engaged: true, start: false, pause: false })
@@ -200,6 +201,7 @@ test('a missile volley renders fuselage, fins, flame, and contrail primitives', 
   const missileFills = missileRun.app.renderer.stats.fills
 
   const plainRun = makeApp()
+  plainRun.sink.prepareAircraft = () => false
   plainRun.app.world.reset()
   plainRun.app.world.update(0.016, { move: { x: 1, y: 0 }, aim: { x: 0, y: 0 }, engaged: true, start: false, pause: false })
   assert.ok(plainRun.app.world.bullets.every((bullet) => bullet.kind === 'bullet'))

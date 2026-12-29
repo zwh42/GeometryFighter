@@ -1,5 +1,6 @@
 import { BUILD_GOLD, BUILD_TEAL, ECHO_PORT, GUN_SIDE, LANCE_TIP, RELAY_PORT, WING_PORT, gunForward } from './airframe.ts'
 import type { FlightMod, FrameKind } from './airframe.ts'
+import { MONO, NEON, PIXEL, STARDUST, drawPixelPilot, type Era } from './visual-era.ts'
 import type { VectorRenderer } from './renderer.ts'
 
 // Local points are (forward, starboard). Shape layers share their hardpoints
@@ -63,7 +64,11 @@ export interface AirframeTravelArt {
 }
 
 export function drawAirframe(r: VectorRenderer, x: number, y: number, angle: number, scale: number,
-  frame: FrameKind, fire: number, armor: number, plates: number, flight?: AirframeTravelArt, mod?: FlightMod | null): void {
+  frame: FrameKind, fire: number, armor: number, plates: number, flight?: AirframeTravelArt, mod?: FlightMod | null,
+  era?: Era, modeled = false): void {
+  const pixels = era !== undefined && era <= PIXEL
+  const luminous = era !== undefined && era >= NEON
+  const trimLight = era === STARDUST ? '#d1adff' : '#51ffec'
   const c = Math.cos(angle) * scale, s = Math.sin(angle) * scale
   const bank = flight?.bank ?? 0
   // Foreshorten just the near outer wing. The cockpit and main gun stay on axis.
@@ -103,8 +108,8 @@ export function drawAirframe(r: VectorRenderer, x: number, y: number, angle: num
     const offset = flight?.modOffset ?? 0
     const stage = fire + armor + (mod ? (mod === 'echo' || mod === 'guard' ? 1 : 2) : 0)
     const trim = mod === 'echo' || mod === 'hunt' || mod === 'split' || (!mod && fire > armor) ? BUILD_GOLD : BUILD_TEAL
-    if (stage >= 3) facet(TIP[frame], sign, '#315062', trim, 0.85, offset)
-    if (stage >= 2) facet(OUTER[frame], sign, '#1c3747', '#87a9c0', 0.64, offset)
+    if (!modeled && stage >= 3) facet(TIP[frame], sign, '#315062', trim, 0.85, offset)
+    if (!modeled && stage >= 2) facet(OUTER[frame], sign, '#1c3747', '#87a9c0', 0.64, offset)
     if (mod === 'echo' || mod === 'split') {
       if (mod === 'split') facet(SPLIT_PRONG, sign, '#58453b', '#e4b980', 0.6, offset)
       facet(ECHO_VANE, sign, '#665048', '#c6a589', 0.68, offset)
@@ -124,19 +129,23 @@ export function drawAirframe(r: VectorRenderer, x: number, y: number, angle: num
       const charged = flight?.guardReady ?? true
       facet(GUARD_EDGE, sign, charged ? '#7bd9ca' : '#44686e', charged ? '#c7fff0' : '#6c929a', 0.55, offset)
     }
+    if (modeled) continue
     if (frame === 'shear') {
       if (fire === 3) facet(FOLDED_FOIL, sign, '#18343d', '#7fa8b6', 0.65)
       facet(FOIL, sign, sign > 0 ? '#2a5864' : '#48787e', '#9be4da', 0.55)
       facet(WING_BEVEL, sign, '#9edcd2', '#aee4d7', 0.25)
     } else if (frame === 'relay') facet(NACELLE, sign, '#183641', BUILD_TEAL, 0.95)
-    facet(EXHAUST, sign, '#293d46', '#648b92', 0.45)
-    facet(NOZZLE, sign, '#ffb76d', '#ffe3a8', 0.34)
-    facet(BODY, sign, sign > 0 ? '#35515b' : '#65818a', '#9bb0b1', 0.4)
-    facet(CHINE, sign, sign > 0 ? '#385663' : '#63838e', '#d2e5e1', 0.62)
-    facet(BEVEL, sign, sign > 0 ? '#72979e' : '#acccc8', '#c5dbd7', 0.26)
+    if (!pixels) {
+      facet(EXHAUST, sign, '#293d46', '#648b92', 0.45)
+      facet(NOZZLE, sign, '#ffb76d', '#ffe3a8', 0.34)
+      facet(BODY, sign, luminous ? '#0b2439' : sign > 0 ? '#35515b' : '#65818a', luminous ? trimLight : '#9bb0b1', luminous ? 1 : 0.4)
+      facet(CHINE, sign, luminous ? '#123656' : sign > 0 ? '#385663' : '#63838e', '#d2e5e1', 0.62)
+      facet(BEVEL, sign, luminous ? trimLight : sign > 0 ? '#72979e' : '#acccc8', '#c5dbd7', 0.26)
+    }
     if (frame === 'lance') facet(FORK, sign, '#4c7c82', '#acdcd6', 0.55)
   }
-  facet(SPINE, 1, '#233944', '#778f96', 0.48)
+  if (!modeled && pixels) drawPixelPilot(r, x, y, angle, scale, era === MONO, true)
+  else if (!modeled) facet(SPINE, 1, '#233944', luminous ? trimLight : '#778f96', luminous ? 1 : 0.48)
   if (frame === 'relay' && !flight?.podAway) facet(POD, 1, '#23484b', BUILD_TEAL, 0.85, RELAY_PORT + 4)
   for (let i = 0; i < fire && i < 2; i++) {
     const side = i ? 1 : -1
@@ -153,6 +162,7 @@ export function drawAirframe(r: VectorRenderer, x: number, y: number, angle: num
     const intact = i < plates
     facet(PLATES[i], 1, intact ? '#26736e' : '#0a1720', intact ? '#b9ffdc' : '#496674', intact ? 1 : 0.55, i === armor - 1 ? flight?.armorOffset ?? 0 : 0)
   }
+  if (modeled) return
   facet(CANOPY, 1, '#b8ffff', '#effffc', 0.65)
   r.setColor('#fffdf0', 246)
   r.disc(x, y, 1.9 * scale, 8)

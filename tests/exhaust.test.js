@@ -87,3 +87,17 @@ test('boost exhaust is wider and travels farther while keeping its fixed pool on
     assert.equal(boosted.boost, 0)
   }
 })
+
+test('modeled engines follow the tail through a strafe and both nacelles emit without a larger pool', () => {
+  const e = new ExhaustEmitter(), p = { ...player(), angle: Math.PI / 2 }
+  e.update(1 / 30, p, true, 2, 1, false, 33, 10)
+  assert.ok(Math.abs(e.x) < 1e-6)
+  assert.equal(e.y, -33)
+  const first = e.sparks.slice(0, e.count)
+  assert.ok(first.every(s => s.vy < 0 && Math.abs(s.x) >= 7.5))
+  assert.ok(first.some(s => s.x < 0) && first.some(s => s.x > 0))
+  p.angle = -Math.PI / 2
+  e.update(1 / 30, p, true, 2, 1, false, 33, 10)
+  assert.ok(e.sparks.slice(first.length, e.count).every(s => s.y === 33 && s.vy > 0))
+  assert.equal(e.sparks.length, 256)
+})

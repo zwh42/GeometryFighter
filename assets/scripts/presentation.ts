@@ -180,6 +180,7 @@ export class GridWellField {
 export class ReactiveGridLattice {
   private readonly _points: LatticePoint[] = []
   private pointsAccessed = false
+  private dormant = false
   posX = new Float32Array(0)
   posY = new Float32Array(0)
   offsetX = new Float32Array(0)
@@ -210,6 +211,25 @@ export class ReactiveGridLattice {
     this.stiffness = stiffness
     this.damping = damping
     this.coupling = coupling
+  }
+
+  // Faceted walls and star ribbons have no elastic surface. Discard impulses
+  // while hidden so a later grid cannot echo an earlier arena or expedition.
+  setDormant(dormant: boolean): void {
+    if (this.dormant === dormant) return
+    this.dormant = dormant
+    if (!dormant) return
+    this.velocityX.fill(0)
+    this.velocityY.fill(0)
+    this.offsetX.fill(0)
+    this.offsetY.fill(0)
+    this.heat.fill(0)
+    this.heatR.fill(0)
+    this.heatG.fill(0)
+    this.heatB.fill(0)
+    this.posX.set(this.restX)
+    this.posY.set(this.restY)
+    this.pointsAccessed = this.hasHeat = this.hasDisplacement = false
   }
 
   get points(): LatticePoint[] {
@@ -547,6 +567,7 @@ export class ReactiveGridLattice {
   }
 
   kick(layout: GridBounds, spacing: number, x: number, y: number, radius: number, force: number, r = 66, g = 239, b = 255, heatGain = 0.25): void {
+    if (this.dormant) return
     this.ensureSize(layout, spacing)
     const span = Math.max(1, Math.ceil(radius / spacing))
     const column = Math.round(x / spacing)

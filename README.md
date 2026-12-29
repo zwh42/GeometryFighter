@@ -4,9 +4,9 @@
 
 **简体中文** · [English](README.en.md)
 
-**首领远征是唯一玩法。** 当前版本 3.6.4 将机架、机翼、核心、航线和飞行挑战放在同一局中。网页、微信、TapTap 小游戏与小红书小工具均使用简体中文。见[项目约束](AGENTS.md)和[同类游戏调研与复测](docs/research/expedition-3.6.md)。
+**首领远征是唯一玩法。** 当前版本 4.0.0 将机架、机翼、核心、航线和飞行挑战放在同一局中。网页、微信、TapTap 小游戏与小红书小工具均使用简体中文。见[项目约束](AGENTS.md)和[同类游戏调研与复测](docs/research/expedition-3.6.md)。
 
-面向微信和 TapTap 小游戏的竖屏单手霓虹街机射击游戏。使用 TypeScript、自研 WebGL 1 矢量渲染器、离屏 Canvas 文字和 WebAudio，不依赖 Cocos 或其他运行时游戏引擎。
+这是一款竖屏单手射击游戏。开着红白双发战机扫过海港，偶尔会发现敌机队伍里混进了一只像素虫。如果首领是铅笔画的飞艇，击破它，海面就翻成稿纸，你的战机也换上了螺旋桨。游戏使用 TypeScript、自研 WebGL 1 渲染器、离屏 Canvas 文字和 Web Audio。
 
 当前玩法与验证记录见[首领远征](docs/endless.md)。[3.1.1 游戏设计文档](docs/game-design.md)保留了旧版构筑数值。
 
@@ -54,8 +54,9 @@
 ## 画面与运行时
 
 - 战机拖出金白色喷流，转弯时保留弯曲路径，尾部逐渐散成橙色火星；停下后自然消散，暂停时冻结。尾焰独立复用 256 个粒子，画质档位调整发射密度。
-- 每次启动随机选择蓝、紫、青绿、琥珀、玫红、冰蓝六种背景之一，网格、星点与边界统一配色，本次启动内重开和旋转屏幕保持主题。
-- 中高画质下，网格下方的机库随战机移动产生视差，舱壁、平台与点阵地板呈现不同的纵深。低画质保留透视线框。
+- 七种画风随机混搭。战机、主炮和导弹跟着星区换造型，偶尔有一架来自其他画风的敌机乱入，首领预告下一站。开场与局内各自按七种一轮洗牌，跨轮避免连抽同一种。暂停、旋屏和复活保留当前画风。见[画风轮换](docs/endless.md#远征中的画面变化)。
+- 每次启动还会从蓝、紫、青绿、琥珀、玫红、冰蓝中抽取一套配色，重开时沿用这套配色。
+- 霓虹网格在中高画质下启用纵深效果，下方的机库随战机移动产生视差，舱壁、平台与点阵地板呈现不同的纵深。低画质保留透视线框。
 - 网格呈现类似时空曲面的凹陷：敌机、我方战机、僚机和母舰的质量叠加，局部越密集越深，重型目标影响范围更大。凹陷平滑趋于上限，战机离开后回弹，暂停时冻结；爆炸和弹流仍扰动网格。战斗只绘制主网格，标题页在中高画质下额外绘制细网格。
 - 高画质将发光物体提取到 1/4 尺寸纹理，双向高斯模糊后叠加柔和光晕；中低画质关闭这一步，保留核心轮廓。
 - 发光粒子、弹道和外轮廓使用加法混合；实体轮廓、黑洞暗核和 HUD 保持正常遮挡。支持的设备使用实例化绘制，其他设备使用直接顶点路径。
@@ -85,7 +86,11 @@
 
 最新命中、爆裂、声音与镜头反馈见[打击反馈优化记录](docs/impact-feedback-2026-09-08.md)，包含浏览器和微信模拟器验证。
 
-需要支持 Node 内置 TypeScript 类型擦除的 Node 版本来运行现有测试；本轮使用 Node 26.13.1。
+运行测试需要支持内置 TypeScript 类型擦除的 Node 版本。本轮使用 Node 26.15.1。
+
+机身、武器和地图的绘制脚本位于 [scripts/aircraft](scripts/aircraft)。修改后运行 `node scripts/aircraft/bake.js` 更新内嵌图集，运行 `node scripts/aircraft/bake.js --check` 验证一致性。用 `node scripts/benchmark-visual-eras.js` 复测七种画风的绘制预算，添加 `--direct` 测非实例化路径。
+
+运行 `node scripts/benchmark-expedition.js 48 60 --visitors` 可复测乱入频率。每条航线分别统计已通关星区中抽中和实际入画的次数，数组依次代表零架、一架、两架的星区数。
 
 ```sh
 npm install
@@ -96,11 +101,11 @@ npm run build:taptap
 npm run build:xhs
 ```
 
-TapTap 竖屏开发包在 `build/taptap/nova-rift-3.6.4.zip`，入口为 `html5/index.html`。TapTap 只保存本机成绩，复用微信版的战斗、渲染、15 首配乐、节拍和结算逻辑。[平台适配代码](assets/scripts/taptap-platform.ts)
+TapTap 竖屏开发包在 `build/taptap/nova-rift-4.0.0.zip`，入口为 `html5/index.html`。TapTap 的成绩和开场画风记录保存在本机，复用微信版的战斗、渲染、15 首配乐、节拍和结算逻辑。[平台适配代码](assets/scripts/taptap-platform.ts)
 
-小红书小工具使用 `npm run build:xhs` 生成 `build/xhs/nova-rift-xhs-3.6.3.zip`。构建需要 `fonttools` 和 `zip`，入口为根目录的 `index.html`。在[创作服务平台](https://creator.xiaohongshu.com/new/red-app)选择「休闲玩法」与「不需要权限」。仅使用小工具本地缓存，读取失败时保留会话成绩，不覆盖原存档。包内保留四首配乐，不接入广告、云榜或用户资料。发布表单的版本号和赞赏开关需与 `XHS_RELEASE` 一致。客户端 9.53.3 及以上且支持赞赏时，竖屏结算页提供自愿赞赏，无游戏奖励。更新时按上传页指定版本校验 ZIP，在模拟器和 Android、iOS 真机中复测。
+小红书小工具使用 `npm run build:xhs` 生成 `build/xhs/nova-rift-xhs-4.0.0.zip`。构建需要 `fonttools` 和 `zip`，入口为根目录的 `index.html`。在[创作服务平台](https://creator.xiaohongshu.com/new/red-app)选择「休闲玩法」与「不需要权限」。仅使用小工具本地缓存，读取失败时保留会话成绩，不覆盖原存档。包内保留四首配乐，不接入广告、云榜或用户资料。发布表单的版本号和赞赏开关需与 `XHS_RELEASE` 一致。客户端 9.53.3 及以上且支持赞赏时，竖屏结算页提供自愿赞赏，无游戏奖励。更新时按上传页指定版本校验 ZIP，在模拟器和 Android、iOS 真机中复测。
 
-微信开发者工具导入 `build/wechat-3-6-4`。浏览器预览建议通过本地 HTTP 服务运行：
+微信开发者工具导入 `build/wechat-4-0-0`。浏览器预览建议通过本地 HTTP 服务运行：
 
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory build/web-preview

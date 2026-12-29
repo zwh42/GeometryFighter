@@ -104,6 +104,7 @@ export class VectorRenderer {
   private lineWidth = 1
   private blendMode: BlendMode = 'alpha'
   private batchStart = 0
+  private layerBoundary = -1
   private readonly drawBatches: DrawBatch[] = []
   private readonly batchPool: DrawBatch[] = []
   private scratchPolyX = new Float64Array(32)
@@ -146,6 +147,7 @@ export class VectorRenderer {
     this.instanceCount = 0
     this.blendMode = 'alpha'
     this.batchStart = 0
+    this.layerBoundary = -1
     this.drawBatches.length = 0
     this.stats.vertices = 0
     this.stats.triangles = 0
@@ -159,12 +161,20 @@ export class VectorRenderer {
     this.blendMode = mode
   }
 
+  // Leave an insertion point for the textured flight layer between the grid
+  // and the threat markers, even if both use the same blend mode.
+  layerBreak(): number {
+    this.finishBatch()
+    this.layerBoundary = this.drawBatches.length
+    return this.layerBoundary
+  }
+
   private finishBatch(): void {
     const cursor = this.instanced ? this.instanceCount : this.vertexCount
     const count = cursor - this.batchStart
     if (count === 0) return
     let batch = this.drawBatches[this.drawBatches.length - 1]
-    if (!batch || batch.blendMode !== this.blendMode) {
+    if (!batch || batch.blendMode !== this.blendMode || this.drawBatches.length === this.layerBoundary) {
       const index = this.drawBatches.length
       batch = this.batchPool[index]
       if (!batch) {
@@ -1238,13 +1248,14 @@ export class VectorRenderer {
     eyeX: number,
     eyeY: number,
     time: number,
-    packedColor: number
+    packedColor: number,
+    limit = stars.length
   ): void {
     // Keep stars between the screen plane and the recessed deck.
     const parallaxX = eyeX * 0.27
     const parallaxY = eyeY * 0.27
-    const count = stars.length
-    if (count === 0) return
+    const count = Math.min(stars.length, limit)
+    if (count <= 0) return
     const hw = width * 0.5
     const hh = height * 0.5
     if (this.instanced) {

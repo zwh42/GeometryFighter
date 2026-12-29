@@ -510,6 +510,9 @@ export class GeometryWorld {
   private openingTargetPending = false
   private beatSyncPending = false
   private spawnSequence = 0
+  // Notify the presentation layer once per nonempty batch. The new enemies
+  // occupy [first, enemies.length), including both halves of a formation.
+  onEnemyBatch?: (first: number, sequence: number) => void
   private setPieceCursor = 0
   fireClock = 0
   fireHeading = 0
@@ -3750,6 +3753,7 @@ export class GeometryWorld {
   }
 
   spawnWave(): void {
+    const first = this.enemies.length
     const waveClock = this.difficultyClock()
     this.beatSyncPending = false
     sampleDifficulty(waveClock, this.difficulty)
@@ -3806,6 +3810,7 @@ export class GeometryWorld {
       }
     }
     this.spawnClock = schedule ? schedule.nextSpawnIn : interval * (0.78 + this.random() * 0.44)
+    if (first < this.enemies.length) this.onEnemyBatch?.(first, this.spawnSequence)
   }
 
   // One formation replaces a regular batch. The second group enters later so

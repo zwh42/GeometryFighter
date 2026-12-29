@@ -3,7 +3,12 @@ import { SORTIES, REWARD_SECONDS } from './flight-events.ts'
 import { CORES, CORE_FROM_BOSS } from './flight-core.ts'
 import { coreEmblem, drawEvolution, previewFrame } from './evolution-art.ts'
 import { AirframeBuild, BUILD_GOLD, BUILD_TEAL, FIELD_REPAIR_COST, FLIGHT_MODS, FRAME_NAMES, SLIP_BANK_TIME } from './airframe.ts'
+import { AircraftLayer } from './aircraft.ts'
 import { drawAirframe } from './airframe-art.ts'
+import {
+  MONO, PIXEL, FACET, NEON, STARDUST, COAST, PAPER, bossMaterialSlots, EraDeck, OPENING_KEY, type Era, visualEra, visualSector, victoryCaption, unfold,
+  drawPixelPilot, drawPilotFaces, drawPixelEnemy, drawBossMaterial, gemstone, drawDotField, drawHangarFaces, drawStardust
+} from './visual-era.ts'
 import { ArenaDepth } from './arena-depth.ts'
 import { GAME_NAME } from './branding.ts'
 import { drawBoss, drawBossBullets, drawBossOpaqueMasks } from './boss-art.ts'
@@ -75,7 +80,7 @@ import {
   WEAPON_PICKUP_LABELS,
   WEAPON_PICKUP_STYLE
 } from './design-tokens.ts'
-import { Synth } from './synth.ts'
+import { Synth, type BeatState } from './synth.ts'
 import { IMPACT } from './sound-bank.ts'
 import { TouchControls } from './touch-controls.ts'
 import type { StickState } from './touch-controls.ts'
@@ -250,6 +255,7 @@ const MUTATOR_JITTER_SIN_STEP = Math.sin(4.7)
 
 export interface FrameSink {
   readonly available?: boolean
+  prepareAircraft?(capacity: number): boolean
   drawFrame(renderer: VectorRenderer, labels: readonly TextLabel[], options: FrameOptions): void
 }
 
@@ -422,6 +428,15 @@ export class GameApp {
   private hullWarningY: number | null = null
   private cameraZoom = 1
   private qualityTier = 2
+  private eras = new EraDeck(7)
+  private openings = ''
+  private openingsWritable = false
+  private openingPending = false
+  private era: Era = NEON
+  private bossEra: Era = NEON
+  private readonly fleet = new AircraftLayer()
+  private compactArt = false
+  private dustBeat: BeatState | null = null
   private qualityHold = 0
   private qualityDirection = 0
   private frameCost = 16.7
@@ -460,6 +475,8 @@ export class GameApp {
   private readonly keyboardMove: Vector = { x: 0, y: 0 }
   private readonly distortionLenses: DistortionLens[] = Array.from({ length: 4 }, () => ({ uvX: 0.5, uvY: 0.5, radiusUv: 0.1, strength: 0 }))
   private readonly frameOptions = {
+    aircraft: undefined as AircraftLayer | undefined,
+    ink: false,
     camera: { halfWidth: 360, halfHeight: 640, offsetX: 0, offsetY: 0 },
     background: this.backgroundTheme.background,
     depth: undefined as ArenaDepth | undefined,
@@ -498,6 +515,7 @@ export class GameApp {
     this.reviveEligibility = new ReviveEligibility(platform)
     this.sink = sink
     this.world = new GeometryWorld()
+    this.world.onEnemyBatch = (first, sequence) => this.eras.considerBatch(this.world, first, sequence)
     this.glCanvas = platform.glCanvas as { width: number; height: number }
     this.leaderboard = new LocalLeaderboard(platform)
     this.rankCollection = new RankCollection(platform)
@@ -529,6 +547,10 @@ export class GameApp {
       for (const label of this.revivePanel?.labels ?? []) label.dirty = true
     })
     this.populateStars()
+    try {
+      this.openings = platform.storageGet(OPENING_KEY) || ''
+      this.openingsWritable = true
+    } catch {}
     let legacy = 0
     try {
       const value = Number(platform.storageGet(highScoreKey(DEFAULT_MODE)))
@@ -561,6 +583,8 @@ export class GameApp {
     this.leaderboardPanel.hide()
     this.reviveState = 'inactive'
     this.runTracked = false
+    this.eras = new EraDeck(7)
+    this.openingPending = false
     this.highScoreFlash = 0
     const mode = kind === true ? 'missile' : kind === false ? 'play' : kind
     this.world.reset(7)
@@ -1009,6 +1033,13 @@ export class GameApp {
     this.highScoreWriteFailed = false
     this.refitTimer = 0
     this.world.reset(undefined, mode, !this.tutorialSeen)
+    // Copy the seed after setup. No extra draw from either combat or shared randomness.
+    this.eras = new EraDeck(this.world.seed, this.openings)
+    this.openingPending = true
+    this.dustBeat = null
+    this.gridLattice.setDormant(true)
+    const opening = this.eras.at(0)
+    if (opening <= PIXEL || opening === NEON) this.gridLattice.setDormant(false)
     this.hullWarningAt = -Infinity
     this.leaderboard.beginRun(mode)
     this.social.beginRun(mode)
@@ -1275,6 +1306,15 @@ export class GameApp {
       return
     }
     const started = this.platform.now()
+    // Commit the opening only when the run actually starts. Hands-free art
+    // previews may replace the opening run before its first frame.
+    if (this.openingPending) {
+      this.openingPending = false
+      this.openings = this.eras.openings
+      if (this.openingsWritable) {
+        try { this.platform.storageSet(OPENING_KEY, this.openings) } catch { this.openingsWritable = false }
+      }
+    }
     if (this.sink.available === false && this.world.state === 'playing') this.suspendRun()
     const frameMs = Math.min(50, dt * 1000)
     this.frameCost += (frameMs - this.frameCost) * 0.08
@@ -1879,7 +1919,9 @@ export class GameApp {
     }
     this.wasPlayerAlive = this.world.player.alive && this.world.state === 'playing'
     const exhaustDt = this.world.state === 'paused' || this.world.awaitingPilot ? 0 : dt
-    this.exhaust.update(exhaustDt, this.world.player, this.world.state === 'playing', this.qualityTier, this.unitsPerCssPixel, this.world.escapeBoostTimer > 0)
+    const fleet = this.frameOptions.aircraft, frame = this.world.build?.frame
+    this.exhaust.update(exhaustDt, this.world.player, this.world.state === 'playing', this.qualityTier,
+      this.unitsPerCssPixel, this.world.escapeBoostTimer > 0, fleet?.nozzle(frame), fleet?.nacelle(frame))
     if (!this.world.inDeathPause) this.messageTimer -= dt
     if (this.messageTimer <= 0) this.labelOf('message').visible = false
   }
@@ -1887,15 +1929,32 @@ export class GameApp {
   private render(): void {
     const renderer = this.renderer
     const deathPaused = this.world.inDeathPause
+    const previousEra = this.era
+    const expedition = this.world.state === 'title' ? null : this.world.expedition
+    this.era = visualEra(expedition, this.eras)
+    if (expedition) {
+      const sector = visualSector(expedition)
+      this.bossEra = this.eras.at(sector + 1)
+    }
+    this.compactArt = this.qualityTier === 0 || this.world.bullets.length > 72 || this.world.enemies.length > 32
     renderer.begin()
     const inHangar = Boolean(this.world.build && this.world.expedition?.choosing && this.world.state === 'playing')
+    const modeled = expedition && (this.sink.prepareAircraft?.(this.fleet.data.byteLength) ?? true)
+    this.frameOptions.aircraft = modeled ? this.fleet : undefined
+    this.frameOptions.ink = Boolean(modeled && !inHangar && this.era === PAPER && (this.world.state === 'playing' || this.world.state === 'paused') &&
+      !this.leaderboardPanel.visible && !deathPaused && this.reviveState === 'inactive')
     // The HUD keeps pulsing while damaged. Only a new hit can flash the screen.
     const { hull, elapsed } = this.world
     const danger = hull > 0 && hull <= 2 && this.world.player.alive && this.world.state === 'playing' &&
       !this.world.expedition?.choosing && !this.leaderboardPanel.visible
     this.hullPulse = danger ? 0.5 + 0.5 * Math.cos(elapsed * Math.PI * (hull === 1 ? 3.2 : 2)) : 0
     if (!inHangar) {
+      if (modeled && this.era >= COAST) {
+        this.fleet.begin(0, this.era, this.eras.guest, this.compactArt)
+        this.fleet.chart(this.world.width, this.world.height, elapsed, unfold(expedition), this.frameOptions.ink)
+      }
       this.renderGrid(renderer)
+      if (modeled && this.era < COAST) this.fleet.begin(renderer.layerBreak(), this.era, this.eras.guest, this.compactArt)
       this.renderEntities(renderer)
       this.renderEffects(renderer)
     }
@@ -1915,6 +1974,7 @@ export class GameApp {
     } else if (this.world.expedition?.choosing && this.world.state === 'playing') {
       const run = this.world.expedition
       const ship = this.world.build
+      if (modeled) this.fleet.begin(renderer.layerBreak(), this.era, null, true)
       if (ship?.frame && this.world.height >= 1080) {
         const y = 413 + Math.sin(this.time * 1.8) * 5
         renderer.setWidth(2)
@@ -1924,8 +1984,10 @@ export class GameApp {
           renderer.segment(sign * 86, y, sign * 174, y)
           renderer.disc(sign * 180, y, 3, 8)
         }
-        drawAirframe(renderer, 0, y, Math.PI / 2 + Math.sin(this.time) * 0.13, 2.35,
-          ship.frame, ship.fire, ship.armor, ship.plates, undefined, ship.mod)
+        const angle = Math.PI / 2 + Math.sin(this.time) * 0.13
+        if (modeled) this.fleet.preview(0, y, angle, ship.frame, 2.35)
+        drawAirframe(renderer, 0, y, angle, 2.35,
+          ship.frame, ship.fire, ship.armor, ship.plates, undefined, ship.mod, undefined, !!modeled)
       }
       for (const [index, card] of ROUTE_CARDS.entries()) {
         const left = -ROUTE_WIDTH / 2, bottom = card.y - ROUTE_HEIGHT / 2
@@ -1970,7 +2032,13 @@ export class GameApp {
       renderer.setColor(COLORS.background, 174)
       renderer.rectFill(-width * 0.5, -height * 0.5, width, height)
     }
-    this.labelOf('message').y = deathPaused ? 0 : LAYOUT.messageY
+    const message = this.labelOf('message')
+    // Short combat notices sit under the HUD while a boss occupies centre stage.
+    message.y = deathPaused ? 0 : LAYOUT.messageY
+    if (message.visible && !deathPaused && expedition?.boss) {
+      message.y = this.labelOf('hull').y - 124 - (this.labelOf('weapon').visible ? 48 : 0) -
+        (this.labelOf('objective').visible ? 79 : 0) - (this.labelOf('challenge').visible ? 44 : 0)
+    }
     this.leaderboardPanel.render(renderer)
     const revive = this.reviveState !== 'inactive' ? this.revivePanel : undefined
     revive?.draw(renderer, this.world.width, this.world.height)
@@ -1984,7 +2052,7 @@ export class GameApp {
     const zoom = this.world.state === 'playing' && !deathPaused && !inHangar ? this.cameraZoom : 1
     const halfW = this.world.width * 0.5 / zoom
     const halfH = this.world.height * 0.5 / zoom
-    this.frameOptions.depth = inHangar || this.qualityTier === 0 ? undefined : this.arenaDepth
+    this.frameOptions.depth = inHangar || this.era !== NEON || this.qualityTier === 0 ? undefined : this.arenaDepth
     this.frameOptions.camera.halfWidth = halfW
     this.frameOptions.camera.halfHeight = halfH
     this.frameOptions.camera.offsetX = -jitterX
@@ -2011,7 +2079,17 @@ export class GameApp {
       this.frameOptions.bloomIntensity = Math.min(this.frameOptions.bloomIntensity, 0.68)
       this.frameOptions.trailStrength = Math.min(this.frameOptions.trailStrength, 0.28)
     }
-    if (inHangar) {
+    if (!inHangar && this.world.build && (this.era === NEON || this.era === STARDUST)) {
+      // Cap persistence in crowded fights. Stars belong to the unlit background.
+      const busy = this.compactArt || this.world.incomingShots.length > 8
+      this.frameOptions.bloomIntensity = Math.min(this.frameOptions.bloomIntensity, busy ? 0.32 : 0.52)
+      this.frameOptions.bloomChroma = Math.min(this.frameOptions.bloomChroma, busy ? 0.002 : 0.005)
+      // Neon and stardust can now be adjacent without a direct frame between them.
+      this.frameOptions.trailDecay = previousEra !== this.era || elapsed <= this.frameDt ? 0 : busy ? 0.38 : 0.57
+      this.frameOptions.trailStrength = Math.min(this.frameOptions.trailStrength, busy ? 0.12 : 0.22)
+    }
+    // Hard-edged sprites and flat shading go straight to the back buffer.
+    if (inHangar || this.era <= FACET || this.era >= COAST) {
       this.frameOptions.bloomIntensity = this.frameOptions.trailStrength = this.frameOptions.trailDecay = 0
     }
 
@@ -2058,22 +2136,39 @@ export class GameApp {
   private renderGrid(renderer: VectorRenderer): void {
     const width = this.world.width
     const height = this.world.height
-    this.prepareWarpedGrid(GRID_SPACING)
+    const elastic = this.era <= PIXEL || this.era === NEON
+    this.gridLattice.setDormant(!elastic)
+    if (elastic) this.prepareWarpedGrid(GRID_SPACING)
 
-    // 1. Quiet resting grid lattice in alpha mode (high contrast backdrop).
-    renderer.setBlendMode('alpha')
-    this.drawGridLattice(renderer, false)
-    // A single reactive lattice leaves space between shots. Reserve the
-    // half-cell mesh for the title, where it doesn't compete with hazards.
-    if (this.qualityTier >= 1 && this.world.state === 'title') this.drawFineGrid(renderer)
-
-    // 2. Additive cosmic parallax starfield, heated grid energy waves, and neon arena border.
-    renderer.setBlendMode('additive')
     const { eyeX, eyeY, time } = this.arenaDepth
-    renderer.emitStars(this.world.state === 'title' ? this.stars : this.combatStars, width, height, eyeX, eyeY, time, this.themeStarsPacked)
+    const run = this.world.expedition
+    const elapsed = this.world.elapsed
+    renderer.setBlendMode('alpha')
+    if (this.era <= PIXEL) {
+      drawDotField(renderer, this.gridLattice, width, height, elapsed, this.themeStarsPacked,
+        this.era === MONO, unfold(run), this.compactArt)
+    } else if (this.era === FACET) {
+      drawHangarFaces(renderer, width, height, eyeX, eyeY, this.themeStarsPacked, unfold(run))
+    } else if (this.era === NEON) {
+      this.drawGridLattice(renderer, false)
+      if (this.qualityTier >= 1 && this.world.state === 'title') this.drawFineGrid(renderer)
+    } else if (run && (this.era === STARDUST || !this.frameOptions.aircraft)) {
+      // Route colours already belong to this seed. No random rolls or particle allocations.
+      const tint = run.stages[Math.max(0, visualSector(run) - 1)]?.color
+      const quality = this.compactArt ? Math.min(1, this.qualityTier) : this.qualityTier
+      if (this.world.state === 'playing' && !this.world.inDeathPause) this.dustBeat = this.synth.beatSnapshot()
+      drawStardust(renderer, width, height, elapsed, this.dustBeat,
+        tint ? parseHexRgb(tint) : this.themeStarsPacked, quality, unfold(run))
+    }
 
-    // Draw only heated/warped grid lines additively so ripples literally glow & bloom!
-    this.drawGridLattice(renderer, true)
+    renderer.setBlendMode('additive')
+    if (this.era === NEON || this.era === FACET) {
+      const stars = this.world.state === 'title' ? this.stars : this.combatStars
+      // Relocate stars to the boss chassis within the existing budget.
+      const reserved = this.era === NEON && run?.boss ? bossMaterialSlots(this.bossEra, run.boss) : 0
+      renderer.emitStars(stars, width, height, eyeX, eyeY, time, this.themeStarsPacked, stars.length - reserved)
+    }
+    if (this.era === NEON) this.drawGridLattice(renderer, true)
 
     // 3D extruded stadium neon walls: recessed inner frame + corner depth rails + bright top rim.
     const warning = this.hullPulse
@@ -2084,6 +2179,21 @@ export class GameApp {
     const outerBottom = -height * 0.5 + LAYOUT.arenaInset
     const outerW = width - LAYOUT.arenaInset * 2
     const outerH = height - LAYOUT.arenaInset * 2
+    if (this.era <= FACET || this.era >= COAST) {
+      if (this.era === PAPER && !warning && !this.borderPulse) renderer.setColor(COLORS.white, 135)
+      else if (this.era === MONO && !warning && !this.borderPulse) renderer.setColor('#acced6', 144)
+      else renderer.setRgb(edgeR, edgeG, edgeB, 224)
+      renderer.setWidth(STROKES.gridBoundary + Math.max(this.borderPulse, warning) * 4)
+      renderer.rectStroke(outerLeft, outerBottom, outerW, outerH)
+      for (let side = -1; side <= 1; side += 2) {
+        for (let end = -1; end <= 1; end += 2) {
+          const x = side * outerLeft, y = end * outerBottom
+          renderer.rectFill(x, y, side * 30, end * 7)
+          renderer.rectFill(x, y, side * 7, end * 30)
+        }
+      }
+      return
+    }
     // At low quality the recessed frame carries the perspective without a full-screen pass.
     const depth = this.qualityTier === 0 ? 0.34 : 0.045
     const innerX = outerLeft + (eyeX - outerLeft) * depth
@@ -2243,7 +2353,7 @@ export class GameApp {
         layout.columnCount, layout.rowCount,
         lattice.hasDisplacement, lattice.hasHeat,
         this.world.state === 'title' ? 0.6 : Math.max(0.6, 0.52 * this.unitsPerCssPixel),
-        this.themeGridPacked, this.world.state === 'title' ? GRID_LINES.main.alpha : 60
+        this.themeGridPacked, this.world.state === 'title' ? GRID_LINES.main.alpha : 60 * unfold(this.world.expedition)
       )
       return
     }
@@ -2275,10 +2385,17 @@ export class GameApp {
     this.renderExhaust(renderer)
     this.effects.render(renderer, this.time, this.qualityTier)
     const dense = this.world.build && this.world.bullets.length > 72
-    renderer.emitStandardBullets(
+    const fleet = this.frameOptions.aircraft
+    if (fleet) {
+      const busy = this.world.incomingShots.length > 0
+      for (const bullet of this.world.bullets) {
+        if (bullet.kind === 'bullet' && !bullet.drone) fleet.tracer(bullet, Boolean(dense), busy)
+        else this.drawBullet(renderer, bullet)
+      }
+    } else renderer.emitStandardBullets(
       this.world.bullets,
-      dense ? PROJECTILE_ART.bulletTail * 0.65 : PROJECTILE_ART.bulletTail,
-      PROJECTILE_ART.coreWidth * 1.35,
+      PROJECTILE_ART.bulletTail * (this.era <= PIXEL ? 0.44 : dense ? 0.65 : 1),
+      PROJECTILE_ART.coreWidth * (this.era <= PIXEL ? 1.8 : 1.35),
       PACKED_BULLET_GLOW,
       PACKED_CYAN,
       dense ? 142 : this.world.incomingShots.length ? 180 : 250,
@@ -2319,10 +2436,23 @@ export class GameApp {
       const life = spark.life / spark.duration
       const tail = 0.032 + life * 0.024
       const packed = life > 0.74 ? PACKED_EXHAUST_HOT : life > 0.35 ? PACKED_EXHAUST_GOLD : PACKED_EXHAUST_EMBER
+      if (this.era === PAPER && this.frameOptions.aircraft) {
+        if (life > 0.45 && !(index & 1)) {
+          renderer.setPackedColor(PACKED_WHITE, life * 86)
+          renderer.setWidth(spark.width)
+          renderer.segment(spark.x, spark.y, spark.x - spark.vx * 0.024, spark.y - spark.vy * 0.024)
+        }
+        continue
+      }
       renderer.setPackedColor(packed, (life * 240) | 0)
-      renderer.spark(spark.x, spark.y, spark.x - spark.vx * tail, spark.y - spark.vy * tail, spark.width * (2.2 + life * 2.2), 0.72)
+      if (this.era <= PIXEL) {
+        const size = spark.width * (1.7 + life * 1.5)
+        renderer.rectFill(spark.x - size / 2, spark.y - size / 2, size, size)
+      } else {
+        renderer.spark(spark.x, spark.y, spark.x - spark.vx * tail, spark.y - spark.vy * tail, spark.width * (2.2 + life * 2.2), 0.72)
+      }
     }
-    if (exhaust.strength > 0) {
+    if (exhaust.strength > 0 && (!this.frameOptions.aircraft || this.era < COAST)) {
       const jet = (16 + Math.sin(this.time * 54) * 3) * (1 + exhaust.boost * 1.15) * exhaust.strength * this.unitsPerCssPixel
       renderer.setPackedColor(PACKED_EXHAUST_GOLD, (exhaust.strength * 240) | 0)
       renderer.spark(
@@ -2337,6 +2467,12 @@ export class GameApp {
 
   private drawBullet(renderer: VectorRenderer, bullet: Bullet): void {
     if (bullet.drone) {
+      if (this.frameOptions.aircraft) {
+        this.fleet.missile(bullet)
+        renderer.setColor(CORES.hive.color, 190)
+        renderer.spark(bullet.x, bullet.y, bullet.x - 22 * Math.cos(bullet.angle), bullet.y - 22 * Math.sin(bullet.angle), 4, 0.7)
+        return
+      }
       renderer.setColor(CORES.hive.color, 240)
       renderer.setWidth(2.2)
       renderer.neonPolygon(POLY_3, bullet.x, bullet.y, 9, bullet.angle, 0.84)
@@ -2431,6 +2567,17 @@ export class GameApp {
     const forwardY = Math.sin(bullet.angle)
     const x = bullet.x
     const y = bullet.y
+    if (this.frameOptions.aircraft) {
+      this.fleet.missile(bullet)
+      const tail = 14 + 3 * Math.sin(this.time * 46 + x * 0.37 + y * 0.73)
+      renderer.setColor(this.era === PAPER ? COLORS.white : MISSILE_ART.flame, 235)
+      renderer.spark(x - forwardX * 13, y - forwardY * 13, x - forwardX * (15 + tail), y - forwardY * (15 + tail), 6.8, 0.89)
+      if (!this.compactArt) {
+        renderer.setAlpha(94)
+        renderer.spark(x - forwardX * 21, y - forwardY * 21, x - forwardX * (35 + tail), y - forwardY * (35 + tail), 4, 0.42)
+      }
+      return
+    }
     const phase = (x * 0.37 + y * 0.73) % (Math.PI * 2)
     const flame = MISSILE_ART.flameLength + Math.sin(this.time * 46 + phase) * MISSILE_ART.flameFlicker
     const sideX = -forwardY
@@ -2471,7 +2618,12 @@ export class GameApp {
 
     // 1. Opaque void cores for enemy Gravity Wells, Friendly Singularities & Boss Chassis (single alpha batch!).
     renderer.setBlendMode('alpha')
-    if (this.world.expedition?.boss) drawBossOpaqueMasks(renderer, this.world.expedition.boss)
+    const boss = this.world.expedition?.boss
+    if (boss && this.frameOptions.aircraft) this.fleet.boss(boss, this.bossEra, this.world.elapsed)
+    else if (boss) {
+      drawBossOpaqueMasks(renderer, boss)
+      drawBossMaterial(renderer, boss, this.bossEra, this.world.elapsed)
+    }
     for (const enemy of this.world.enemies) {
       if (enemy.dead || enemy.kind !== 'blackhole') continue
       const spawnAlpha = enemy.spawnTimer > 0 ? 1 - enemy.spawnTimer / enemy.spawnGrace : 1
@@ -2492,7 +2644,7 @@ export class GameApp {
     // 2. All luminous vector geometry in additive mode -> crisp hot cores + full dual-level bloom!
     renderer.setBlendMode('additive')
     drawFlightEvent(renderer, this.world)
-    if (this.world.expedition?.boss) drawBoss(renderer, this.world.expedition.boss, this.world.elapsed, this.qualityTier)
+    if (boss) drawBoss(renderer, boss, this.world.elapsed, this.qualityTier, !!this.frameOptions.aircraft)
     for (const hole of this.world.singularities) if (!hole.dead) this.drawSingularity(renderer, hole)
     for (const mine of this.world.mines) if (!mine.dead) this.drawMine(renderer, mine)
     for (const turret of this.world.turrets) if (!turret.dead) this.drawTurret(renderer, turret)
@@ -2516,7 +2668,7 @@ export class GameApp {
     for (const supply of this.world.supplies) if (!supply.dead) this.drawSupply(renderer, supply)
     for (const wing of this.world.wingmen) if (wing.life > 0) this.drawWingman(renderer, wing)
     for (const beacon of this.world.rescue) {
-      this.drawAlly(renderer, beacon)
+      this.drawAlly(renderer, beacon, true)
       renderer.setWidth(2.4)
       renderer.setColor(COLORS.gold, beacon.life < 3 ? 155 + 90 * Math.sin(this.time * 16) : 220)
       renderer.neonPolygon(POLY_6, beacon.x, beacon.y, 34, this.time, 0.9)
@@ -2635,11 +2787,17 @@ export class GameApp {
     const sy = fx
     const blink = wing.life < 2 ? 0.45 + 0.55 * Math.abs(Math.sin(this.time * 16)) : 1
     const alpha = Math.floor(blink * 250)
+    // The escorts keep the opening livery when the player inherits a boss hull.
+    const fleet = this.frameOptions.aircraft
     // Subtle energy formation tether back to the main fighter
     if (this.world.player.alive) {
       renderer.setWidth(1.4 * scale)
       renderer.setColor(WEAPON_PICKUP_ART.wingman, Math.floor(blink * 68))
       renderer.neonSegment(this.world.player.x, this.world.player.y, wing.x, wing.y, 0.5)
+    }
+    if (fleet) {
+      fleet.escort(wing.x, wing.y, wing.angle, this.eras.first, blink, 28 * scale)
+      return
     }
     renderer.setColor(WEAPON_PICKUP_ART.wingman, Math.floor(blink * 170))
     renderer.glowOrb(wing.x - fx * 6 * scale, wing.y - fy * 6 * scale, 8 * scale, 0.35, 0.92)
@@ -2846,6 +3004,7 @@ export class GameApp {
   private drawPlayer(renderer: VectorRenderer): void {
     const player = this.world.player
     const build = this.world.build
+    this.frameOptions.aircraft?.engines(renderer, player, build?.frame, this.world.elapsed)
     if (build?.core || build?.pod || build?.echoes.length) drawEvolution(renderer, this.world, build, this.unitsPerCssPixel)
     if (build?.frame) {
       renderer.setBlendMode('alpha')
@@ -2863,8 +3022,9 @@ export class GameApp {
       this.flightArt.bank = build.slipBankTime > 0 ? build.slipSide * Math.sin(Math.PI * build.slipBankTime / SLIP_BANK_TIME) : 0
       this.flightArt.podAway = Boolean(build.pod)
       this.flightArt.muzzleFlash = build.muzzleFlash > 0
+      this.frameOptions.aircraft?.player(player, build.frame, this.flightArt.bank)
       drawAirframe(renderer, player.x, player.y, player.angle, COMBAT_ART_SCALE,
-        build.frame, build.fire, build.armor, build.plates, this.flightArt, build.mod)
+        build.frame, build.fire, build.armor, build.plates, this.flightArt, build.mod, this.era, !!this.frameOptions.aircraft)
       renderer.setBlendMode('additive')
       const nearby = player.radius * 5
       if (this.world.incomingShots.some(b => !b.dead && (b.x - player.x) ** 2 + (b.y - player.y) ** 2 < nearby * nearby)) {
@@ -2874,11 +3034,27 @@ export class GameApp {
       }
       return
     }
-    renderer.setColor(FIGHTER_GLOW_COLOR, 95)
-    renderer.glowOrb(player.x, player.y, 28 * COMBAT_ART_SCALE, 0.2, 0.6)
-    renderer.setColor(FIGHTER_HULL_COLOR, 255)
-    this.drawPlayerPath(renderer, FIGHTER_OUTER_FLAT, FIGHTER_OUTER_STROKE, player, 0.92)
-    renderer.setColor(FIGHTER_GLOW_COLOR, 245)
+    if (this.frameOptions.aircraft) {
+      this.fleet.player(player, null, 0)
+      return
+    }
+    if (this.era <= PIXEL) {
+      drawPixelPilot(renderer, player.x, player.y, player.angle, COMBAT_ART_SCALE, this.era === MONO, false)
+      return
+    }
+    if (this.era === FACET) {
+      const hull = this.rotateFlat(FIGHTER_OUTER_FLAT, player.x, player.y, player.angle, COMBAT_ART_SCALE)
+      drawPilotFaces(renderer, hull)
+      renderer.setColor(FIGHTER_HULL_COLOR, 207)
+      renderer.setWidth(COMBAT_ART_SCALE)
+      renderer.polyline(hull)
+    } else {
+      renderer.setColor(this.era === STARDUST ? '#b16aff' : FIGHTER_GLOW_COLOR, 95)
+      renderer.glowOrb(player.x, player.y, 28 * COMBAT_ART_SCALE, 0.2, 0.6)
+      renderer.setColor(this.era === STARDUST ? '#e4caff' : FIGHTER_HULL_COLOR, 255)
+      this.drawPlayerPath(renderer, FIGHTER_OUTER_FLAT, FIGHTER_OUTER_STROKE, player, 0.92)
+    }
+    renderer.setColor(this.era === STARDUST ? BUILD_GOLD : FIGHTER_GLOW_COLOR, 245)
     this.drawPlayerPath(renderer, FIGHTER_INNER_FLAT, FIGHTER_INNER_STROKE, player, 0.95)
   }
 
@@ -2901,9 +3077,29 @@ export class GameApp {
     return output
   }
 
-  private drawAlly(renderer: VectorRenderer, ally: Ally): void {
+  private drawAlly(renderer: VectorRenderer, ally: Ally, atBeacon = false): void {
     const forwardX = Math.cos(ally.angle)
     const forwardY = Math.sin(ally.angle)
+    const fleet = this.frameOptions.aircraft
+    if (fleet) {
+      // Rescue beacons count down until pickup. Rescued allies then live to
+      // sector end, keeping the same hull even as they leave the beacon.
+      const rescued = atBeacon || ally.life === Infinity
+      const collecting = ally.role === 'collector'
+      fleet.escort(ally.x, ally.y, ally.angle, rescued ? this.eras.first : this.era, 1, rescued ? 46 : 32,
+        collecting ? 'relay' : 'starter')
+      if (collecting) {
+        const pulse = 1 + Math.sin(this.time * 10 + ally.phase) * 0.12
+        renderer.setColor(ALLY_ART.collectorGlow, 195)
+        renderer.shockRing(ally.x, ally.y, (rescued ? 23 : 16) * pulse, 4, 0.82)
+      } else {
+        const aft = rescued ? 16 : 11
+        renderer.setColor(ALLY_ART.glow, 214)
+        renderer.spark(ally.x - forwardX * aft, ally.y - forwardY * aft,
+          ally.x - forwardX * (aft + 9), ally.y - forwardY * (aft + 9), 4, 0.78)
+      }
+      return
+    }
     const sideX = -forwardY
     const sideY = forwardX
     if (ally.role === 'collector') {
@@ -2918,7 +3114,7 @@ export class GameApp {
       renderer.glowOrb(ally.x, ally.y, 8, 0.45, 0.95)
       return
     }
-    // GW3 Attack Drone: sleek electric-cyan twin-wing escort chevron.
+    // Attack drone: electric-cyan escort chevron.
     renderer.setColor(ALLY_ART.glow, 180)
     renderer.shockRing(ally.x, ally.y, ALLY_ART.coreRadius, 5, 0.85)
     renderer.setWidth(ALLY_ART.coreWidth * 1.45)
@@ -3135,7 +3331,26 @@ export class GameApp {
     renderer.setWidth(stroke)
     renderer.setPackedColor(packedColor, alphaValue)
 
-    if (enemy.kind === 'flanker' || enemy.kind === 'interceptor' || enemy.kind === 'pouncer') {
+    const fleet = this.frameOptions.aircraft
+    if (fleet) fleet.enemy(enemy, radius, alpha)
+    if (fleet && enemy.kind !== 'snake' && enemy.kind !== 'blackhole' && enemy.kind !== 'proton' && enemy.kind !== 'rocket' && enemy.kind !== 'repulsar') {
+      if (enemy.kind === 'pouncer' && enemy.age % 2.4 > 1.25) {
+        renderer.neonPolygon(POLY_4, enemy.x, enemy.y, radius * (1.6 + 0.22 * Math.sin(enemy.age * 30)), enemy.angle, 0.84)
+      }
+    } else if (!fleet && this.era <= PIXEL && drawPixelEnemy(renderer, enemy, radius, packedColor, alphaValue, this.era === MONO, this.compactArt)) {
+      // Keep the shared mutation and armor markings below.
+    } else if (this.era === FACET && (enemy.kind === 'grunt' || enemy.kind === 'spinner' || enemy.kind === 'weaver')) {
+      const angle = enemy.kind === 'grunt' ? 0 : enemy.kind === 'weaver' ? Math.PI / 4 : enemy.angle
+      renderer.neonSquare(enemy.x, enemy.y, radius, angle, coreMix)
+      gemstone(renderer, enemy.x, enemy.y, radius, angle, 4, packedColor, alphaValue)
+      if (enemy.kind === 'spinner') {
+        renderer.setPackedColor(packedColor, alphaValue)
+        const dx = Math.cos(angle)*radius, dy = Math.sin(angle)*radius
+        renderer.setWidth(stroke * 0.65)
+        renderer.segment(enemy.x - dx, enemy.y - dy, enemy.x + dx, enemy.y + dy)
+        renderer.segment(enemy.x + dy, enemy.y - dx, enemy.x - dy, enemy.y + dx)
+      }
+    } else if (enemy.kind === 'flanker' || enemy.kind === 'interceptor' || enemy.kind === 'pouncer') {
       const charging = enemy.kind === 'pouncer' && enemy.age % 2.4 > 1.25
       const shape = enemy.kind === 'flanker' ? POLY_6 : enemy.kind === 'interceptor' ? POLY_3 : POLY_4
       renderer.neonPolygon(shape, enemy.x, enemy.y, radius, enemy.angle, 0.94)
@@ -3200,7 +3415,7 @@ export class GameApp {
       }
       renderer.setWidth(stroke * 1.15)
       renderer.setPackedColor(flashing ? PACKED_WHITE : PACKED_CYAN, alphaValue)
-      renderer.neonTriangle(enemy.x, enemy.y, radius, enemy.angle, 0.94)
+      if (!fleet) renderer.neonTriangle(enemy.x, enemy.y, radius, enemy.angle, 0.94)
     } else if (enemy.kind === 'rocket') {
       const fx = Math.cos(enemy.angle)
       const fy = Math.sin(enemy.angle)
@@ -3210,7 +3425,7 @@ export class GameApp {
         renderer.spark(enemy.x - fx * radius * 0.65, enemy.y - fy * radius * 0.65, enemy.x - fx * (radius * 0.65 + jet), enemy.y - fy * (radius * 0.65 + jet), 7.5, 0.94)
       }
       renderer.setPackedColor(packedColor, alphaValue)
-      renderer.neonPolygon(ROCKET_HULL_FLAT, enemy.x, enemy.y, radius, enemy.angle, coreMix)
+      if (!fleet) renderer.neonPolygon(ROCKET_HULL_FLAT, enemy.x, enemy.y, radius, enemy.angle, coreMix)
       renderer.setPackedColor(PACKED_WHITE, (alphaValue * 0.9) | 0)
       renderer.glowOrb(enemy.x + fx * radius * 0.7, enemy.y + fy * radius * 0.7, radius * 0.38, 0.35, 0.96)
     } else if (enemy.kind === 'mutator') {
@@ -3244,9 +3459,11 @@ export class GameApp {
       renderer.glowOrb(enemy.x, enemy.y, radius * 1.75, 0.75, 0.94)
       renderer.neonSquare(enemy.x, enemy.y, radius, spin, 0.9)
     } else if (enemy.kind === 'repulsar') {
-      renderer.neonPolygon(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, radius, enemy.angle, coreMix)
-      renderer.setWidth(stroke * 0.68)
-      renderer.neonPolygon(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, radius * 0.56, enemy.angle, 0.65)
+      if (!fleet) {
+        renderer.neonPolygon(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, radius, enemy.angle, coreMix)
+        renderer.setWidth(stroke * 0.68)
+        renderer.neonPolygon(REPULSAR_SHELL_FLAT, enemy.x, enemy.y, radius * 0.56, enemy.angle, 0.65)
+      }
       if (enemy.shieldHits > 0) {
         const shieldRadius = radius * 1.18
         const halfArc = REPULSAR_SHIELD_ART.arcHalfAngle
@@ -3363,7 +3580,8 @@ export class GameApp {
       r.setColor(step < b.refits ? BUILD_TEAL : step === b.refits ? BUILD_GOLD : '#324954', 245)
       r.rectFill((step - 1) * 56 - 23, trackY, 46, 4)
     }
-    for (const [i, card] of this.refitCards(b).entries()) {
+    const cards = this.refitCards(b)
+    for (const [i, card] of cards.entries()) {
       const accent = refitColor(b, i)
       const left = -card.width / 2, bottom = card.y - card.height / 2
       r.setColor(accent === BUILD_GOLD ? '#202a2e' : '#132d32', 255)
@@ -3376,7 +3594,11 @@ export class GameApp {
       r.setColor(accent, 52)
       r.setWidth(1)
       r.segment(left + 162, bottom + 23, left + 162, bottom + card.height - 23)
-      previewFrame(r, b, i, left + 84, card.y, card.height, this.time)
+    }
+    const fleet = this.frameOptions.aircraft
+    if (fleet) fleet.begin(r.layerBreak(), this.era, null, true)
+    for (const [i, card] of cards.entries()) {
+      previewFrame(r, b, i, -card.width / 2 + 84, card.y, card.height, this.time, fleet)
     }
   }
 
@@ -3537,7 +3759,7 @@ export class GameApp {
         : ''
       const countdown = Math.ceil(Math.max(0, run.approach))
       const phase = run.celebrationTimer > 0
-        ? '★ 首领已击破 ★'
+        ? victoryCaption(run, this.eras)
         : boss
           ? world.bossName(boss.kind) + bossState
           : run.approach <= BOSS_WARNING_LEAD

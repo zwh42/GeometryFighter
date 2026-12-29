@@ -24,7 +24,7 @@ const TRACK_LUFS: Record<string, number> = {
   'music/amber-vector.mp3': -15.4,
   'music/emerald-current.mp3': -15.4,
   'music/magenta-reactor.mp3': -15.4,
-  'music/cyan-phase-shift.mp3': -15.3,
+  'music/cyan-phase-shift.mp3': -15.4,
   'music/pixel-surge.mp3': -15.4,
   'music/nebula-pursuit.mp3': -15.4,
   'music/neon-vector-space.mp3': -18.5,

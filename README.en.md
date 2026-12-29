@@ -4,9 +4,9 @@
 
 [简体中文](README.md) · **English**
 
-新星裂隙 is a portrait arcade shooter for WeChat and TapTap. Steer with one thumb while the ship tracks nearby threats. Boss Expedition is the only game mode in 3.6.4. The browser, TapTap, Xiaohongshu and WeChat builds use Simplified Chinese. [Design and playtest notes](docs/research/expedition-3.6.md)
+新星裂隙 is a portrait arcade shooter for WeChat and TapTap. Steer with one thumb while the ship tracks nearby threats. Boss Expedition is the only game mode in 4.0.0. The browser, TapTap, Xiaohongshu and WeChat builds use Simplified Chinese. [Design and playtest notes](docs/research/expedition-3.6.md)
 
-The game uses TypeScript, a custom WebGL 1 vector renderer, offscreen Canvas text, and Web Audio. It runs without a game engine. See the [endless combat guide](docs/endless.md) for current rules and the [3.1.1 design document](docs/game-design.md) for earlier balance values.
+Fly a twin-engine jet over a harbor and you might spot a lone pixel insect among the enemy planes. Shoot down a pencil-drawn airship and the sea turns to paper as your jet sprouts a propeller. The game uses TypeScript, a custom WebGL 1 renderer, offscreen Canvas text, and Web Audio. See the [expedition guide](docs/endless.md) for current rules and the [3.1.1 design document](docs/game-design.md) for earlier balance values.
 
 ## Play on WeChat
 
@@ -46,7 +46,7 @@ These frames were captured from the 3.0 development build in the WeChat DevTools
 
 ## Optional revival
 
-On TapTap, accumulate 60 seconds of flight and clear a sector to unlock revival. If a rewarded video is ready, choose to watch it in full after your first defeat or go straight to results. You resume the same run at full hull, with three seconds of protection starting when you steer. A second defeat ends the run. Scores are local.
+On TapTap, accumulate 60 seconds of flight and clear a sector to unlock revival. If a rewarded video is ready, choose to watch it in full after your first defeat or go straight to results. You resume the same run at full hull, with three seconds of protection starting when you steer. A second defeat ends the run. TapTap stores scores and opening style history on your device.
 
 ## Scores and leaderboards
 
@@ -55,7 +55,8 @@ Each completed run is recorded once. The score panel flashes briefly when you fi
 ## Visuals, audio, and runtime
 
 - The gold-white exhaust bends through turns and fades into orange sparks. Its separate particle pool holds 256 particles, with emission adjusted to the quality tier. The exhaust fades when the ship stops and freezes when paused.
-- At medium and high quality, the hangar walls, ledge and perforated deck move in parallax beneath the combat grid. Low quality retains a perspective wireframe.
+- Each run mixes seven visual styles. Your aircraft, cannon rounds and missiles match the sector. An occasional enemy flies in with a different look, and the boss previews the next sector. Rescued wingmen keep the opening style. Starts and sectors have separate shuffled cycles. Each uses all seven styles once and avoids repeats across cycle boundaries. Pausing and reviving preserve the current style.
+- In the neon arena, the hangar walls, ledge and perforated deck move in parallax beneath the combat grid at medium and high quality. Low quality retains a perspective wireframe.
 - Each launch selects one of six color themes for the arena grid, stars, and boundary. Ships and heavy objects warp the grid around them. Explosions and bullet streams disturb the main grid. The finer grid appears only on the title screen at medium and high quality.
 - The highest quality tier uses a quarter-size glow texture and a two-pass Gaussian blur. Lower tiers preserve core outlines and attack warnings. Glowing particles and trails use additive blending. The renderer uses instancing where available and can draw vertices directly on other devices.
 - Rings, particle buffers, collision proxies, and draw batches reuse storage. The fireworks particle buffer holds up to 2,048 particles. Swept bullet collisions resolve the first intersection along the flight path, and ship movement uses analytical damping to limit differences across refresh rates.
@@ -75,7 +76,11 @@ npm run check
 npm run build:wechat
 ```
 
-Import `build/wechat-3-6-4` into WeChat DevTools. To serve the browser preview locally, run the following command.
+After changing the [aircraft and map artwork](scripts/aircraft), run `node scripts/aircraft/bake.js` to regenerate the embedded atlas and `node scripts/aircraft/bake.js --check` to verify it. Use `node scripts/benchmark-visual-eras.js` to measure the rendering budget for all seven styles. Add `--direct` to test without instancing.
+
+Run `node scripts/benchmark-expedition.js 48 60 --visitors` to check how often visitors appear on each route. Each array counts cleared sectors with zero, one or two visitors. The report separates selections from aircraft whose centers entered the screen after materializing.
+
+Import `build/wechat-4-0-0` into WeChat DevTools. To serve the browser preview locally, run the following command.
 
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory build/web-preview
@@ -83,9 +88,9 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory build/web-preview
 
 Open the [browser preview](http://127.0.0.1:8765/) or the [centered portrait layout](http://127.0.0.1:8765/play.html) on desktop. The preview accepts `?demo=play`, `?demo=boss`, [low hull warning](http://127.0.0.1:8765/play.html?demo=warning), [Fission Core](http://127.0.0.1:8765/play.html?demo=fission), [Swarm Queen](http://127.0.0.1:8765/play.html?demo=swarm), `?demo=missile`, and `?demo=showcase`. The showcase displays six weapon types and the shield pickup. Add `renderer=direct` to compare the direct rendering path.
 
-Run `npm run build:xhs` with `fonttools` and `zip` installed to generate `build/xhs/nova-rift-xhs-3.6.3.zip`. The Xiaohongshu mini tool uses a root HTML entry, four music tracks and container-local scores. It needs no personal data permissions. Match the version and tipping setting in `XHS_RELEASE` to the release form. Voluntary tips from the results screen require client 9.53.3+ and never affect gameplay. Verify the ZIP in [Builder Hub](https://creator.xiaohongshu.com/new/red-app) and on Android and iOS.
+Run `npm run build:xhs` with `fonttools` and `zip` installed to generate `build/xhs/nova-rift-xhs-4.0.0.zip`. The Xiaohongshu mini tool uses a root HTML entry, four music tracks and container-local scores. It needs no personal data permissions. Match the version and tipping setting in `XHS_RELEASE` to the release form. Voluntary tips from the results screen require client 9.53.3+ and never affect gameplay. Verify the ZIP in [Builder Hub](https://creator.xiaohongshu.com/new/red-app) and on Android and iOS.
 
-Run `npm run build:taptap` to generate `build/taptap/nova-rift-3.6.4.zip` with the portrait H5 entry at `html5/index.html`.
+Run `npm run build:taptap` to generate `build/taptap/nova-rift-4.0.0.zip` with the portrait H5 entry at `html5/index.html`.
 
 Run `npm run build:itch` to generate `build/itch/nova-breach-html5.zip`.
 

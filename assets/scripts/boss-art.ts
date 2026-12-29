@@ -161,7 +161,7 @@ export function drawBossOpaqueMasks(r: VectorRenderer, boss: BossFight): void {
   r.disc(boss.x, boss.y, boss.radius * (opening ? 0.96 : 1.04), boss.kind === 'mine' || boss.kind === 'prism' ? 6 : 8)
 }
 
-function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qualityTier: number): void {
+function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qualityTier: number, modeled: boolean): void {
   for (const part of boss.parts) {
     if (part.dead) continue
     const flashing = part.hitFlash > 0.02
@@ -176,7 +176,12 @@ function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qual
 
     r.setWidth(flashing ? 4.4 : 3)
     r.setColor(accent, 250)
-    if (part.kind === 'pylon') {
+    if (modeled) {
+      if (flashing || part.kind === 'twin' || part.kind === 'daughter') {
+        r.setWidth(2.4)
+        r.neonArc(part.x, part.y, part.radius * 1.17, part.angle - 1.2, part.angle + 1.2, 0.8)
+      }
+    } else if (part.kind === 'pylon') {
       r.neonPolygon(PYLON_HULL, part.x, part.y, part.radius * 1.08, part.angle, 0.88)
       if (qualityTier >= 1) {
         r.setWidth(1.8)
@@ -247,7 +252,7 @@ function drawBossParts(r: VectorRenderer, boss: BossFight, elapsed: number, qual
   }
 }
 
-export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qualityTier = 2): void {
+export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qualityTier = 2, modeled = false): void {
   drawHazards(r, boss, elapsed)
 
   const { x, y, radius, color } = boss
@@ -280,7 +285,7 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
     r.setColor(COLORS.white, boss.phase === 'strike' ? 220 : 120)
     r.neonSegment(boss.parts[0].x, boss.parts[0].y, boss.parts[1].x, boss.parts[1].y, 0.8)
   }
-  drawBossParts(r, boss, elapsed, qualityTier)
+  drawBossParts(r, boss, elapsed, qualityTier, modeled)
 
   // Phase 2 overdrive geometric aura.
   if (enraged && qualityTier >= 1) {
@@ -291,7 +296,15 @@ export function drawBoss(r: VectorRenderer, boss: BossFight, elapsed: number, qu
 
   // Distinct multi-layered geometric chassis per BossKind!
   const arms = FORMATIONS[boss.kind]
-  if (arms) {
+  if (modeled) {
+    // The attack state belongs to the fight, regardless of which hull arrives.
+    if (boss.kind === 'lance' && (boss.phase === 'warning' || boss.phase === 'strike')) {
+      r.setColor(COLORS.red, 218)
+      r.setWidth(3.8)
+      r.neonPolygon(LANCE_CHEVRON, x - Math.cos(boss.heading) * radius * 1.26,
+        y - Math.sin(boss.heading) * radius * 1.26, radius * 0.56, boss.heading, 0.9)
+    }
+  } else if (arms) {
     const frame = FORMATION_HULLS[boss.kind as keyof typeof FORMATION_HULLS]
     r.setWidth(3.6)
     r.setColor(hullColor, 250)
