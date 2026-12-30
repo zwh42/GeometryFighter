@@ -4,7 +4,10 @@ import type { Xhs } from './xhs-platform.ts'
 
 async function start(): Promise<void> {
   const warning = document.getElementById('session-only')!
+  let warned = false
   const warn = () => {
+    if (warned) return
+    warned = true
     warning.hidden = false
     window.setTimeout(() => { warning.hidden = true }, 4000)
   }

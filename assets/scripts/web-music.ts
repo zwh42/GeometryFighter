@@ -1,7 +1,6 @@
-import type { PlatformHost } from './platform.ts'
-import type { MusicHost } from './synth.ts'
+import type { MusicHost, StorageAdapter } from './core-types.ts'
 
-export function webMusic(storage: Pick<PlatformHost, 'storageGet' | 'storageSet'>, tracks?: readonly string[]): MusicHost {
+export function webMusic(storage: StorageAdapter, tracks?: readonly string[]): MusicHost {
   return {
     tracks,
     getStorageSync: key => storage.storageGet(key),

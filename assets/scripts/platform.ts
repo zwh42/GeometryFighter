@@ -1,5 +1,5 @@
 import { webMusic } from './web-music.ts'
-import type { MusicHost } from './synth.ts'
+import type { MusicHost } from './core-types.ts'
 // One platform seam for the standalone runtime: WeChat mini-game on one side,
 // browsers on the other. The game shell sees logical-pixel touches, window
 // metrics with a y-down safe area, cached storage, and a rasterizing text
@@ -374,6 +374,7 @@ export class WeChatPlatform implements PlatformHost {
   private interstitialAd: MiniGameInterstitialAd | null = null
   private interstitialPromise: Promise<void> | null = null
   private finishInterstitialAd: (() => void) | null = null
+  private interstitialTimeout: ReturnType<typeof setTimeout> | null = null
   private rewardedAd: MiniGameRewardedVideoAd | null = null
   private rewardedPromise: Promise<RewardedAdResult> | null = null
   private finishRewardedAd: ((result: RewardedAdResult) => void) | null = null
@@ -516,10 +517,13 @@ export class WeChatPlatform implements PlatformHost {
       if (this.finishInterstitialAd !== finish) return
       this.finishInterstitialAd = null
       this.interstitialPromise = null
+      if (this.interstitialTimeout !== null) clearTimeout(this.interstitialTimeout)
+      this.interstitialTimeout = null
       complete()
     }
     this.interstitialPromise = pending
     this.finishInterstitialAd = finish
+    this.interstitialTimeout = setTimeout(() => finish(), 60_000)
     try {
       // show() resolves on display; only onClose releases the game input.
       ad.show().catch((error: unknown) => {
@@ -763,19 +767,27 @@ export abstract class WebCanvasPlatform implements PlatformHost {
 
   onTouch(handlers: TouchHandlers): void {
     const canvas = this.canvas
-    const point = (event: PointerEventLike): TouchPoint => {
-      const bounds = this.embedded ? canvas.getBoundingClientRect?.() : undefined
+    let cachedBounds: { left: number; top: number } | undefined
+    const refreshBounds = (): { left: number; top: number } | undefined => {
+      cachedBounds = this.embedded ? canvas.getBoundingClientRect?.() : undefined
+      return cachedBounds
+    }
+    if (this.embedded) this.win.addEventListener('resize', () => { cachedBounds = undefined })
+    const point = (event: PointerEventLike, fresh = false): TouchPoint => {
+      const bounds = this.embedded ? (fresh || !cachedBounds ? refreshBounds() : cachedBounds) : undefined
       return { id: event.pointerId, x: event.clientX - (bounds?.left ?? 0), y: event.clientY - (bounds?.top ?? 0) }
     }
     canvas.addEventListener('pointerdown', (raw) => {
-      const event = raw as PointerEventLike
+      const event = raw as PointerEventLike & { button?: number }
+      if (typeof event.button === 'number' && event.button !== 0) return
       event.preventDefault?.()
       if (this.embedded) canvas.focus?.({ preventScroll: true })
       canvas.setPointerCapture?.(event.pointerId)
-      handlers.start(point(event))
+      handlers.start(point(event, true))
     })
     canvas.addEventListener('pointermove', (raw) => {
-      const event = raw as PointerEventLike
+      const event = raw as PointerEventLike & { buttons?: number; pointerType?: string }
+      if (event.pointerType === 'mouse' && event.buttons === 0) return
       handlers.move(point(event))
     })
     canvas.addEventListener('pointerup', raw => {

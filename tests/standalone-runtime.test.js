@@ -4,6 +4,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { VectorRenderer } = require('../assets/scripts/renderer.ts')
 const { GameApp } = require('../assets/scripts/game-app.ts')
+const { drawAlly, drawLightningArcs, drawSupport } = require('../assets/scripts/combat-renderer.ts')
 const { HULL_REPAIR_COST, MAX_BULLETS, MAX_LIVE_ENEMIES, SUPER_DURATIONS } = require('../assets/scripts/simulation.ts')
 const { GRID_SPACING, gridPointIndex, hudLayout } = require('../assets/scripts/presentation.ts')
 const { LIGHTNING_ART, MISSILE_ART } = require('../assets/scripts/design-tokens.ts')
@@ -450,7 +451,7 @@ test('low-quality lightning preserves the wide primary beam and rings only the f
 
   const strokes = []
   let color, width
-  app.drawLightningArcs({
+  drawLightningArcs(app, {
     setColor(value) { color = value },
     setWidth(value) { width = value },
     glowOrb() {},
@@ -908,7 +909,7 @@ test('ally wings emit mirrored connections at every heading', () => {
   for (const angle of [0,Math.PI / 2,0.72,-2.3]) {
     const lines = []
     const renderer = {setWidth(){},setColor(){},shockRing(){},neonSegment(...line){lines.push(line)}}
-    app.drawAlly(renderer,{x:31,y:-42,angle,role:'attack'})
+    drawAlly(app, renderer,{x:31,y:-42,angle,role:'attack'})
     const local = lines.map(line => [0,2].map(i => {
       const x = line[i] - 31, y = line[i+1] + 42
       return [Math.round((x*Math.cos(angle)+y*Math.sin(angle))*1e6)/1e6,Math.round((-x*Math.sin(angle)+y*Math.cos(angle))*1e6)/1e6]
@@ -926,7 +927,7 @@ test('support shield electric arcs follow the player', () => {
   app.world.player.y=-80
   const paths=[]
   const renderer={setWidth(){},setColor(){},shockRing(){},neonPolyline(points){paths.push(points.slice())}}
-  app.drawSupport(renderer,false)
+  drawSupport(app, renderer)
   assert.equal(paths.length,3)
   for (const path of paths) for (let i=0;i<path.length;i+=2) {
     const radius=Math.hypot(path[i]-50,path[i+1]+80)/app.unitsPerCssPixel

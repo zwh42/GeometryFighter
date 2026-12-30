@@ -7,240 +7,150 @@ import { COMBAT_ART_SCALE } from './design-tokens.ts'
 import { BossRun, BossFight, CLOSE_DISTANCE, FOCUS_DISTANCE, BOSS_BULLET_HIT_SCALE, BOSS_CELEBRATION_DURATION, BOSS_NAMES, BOSS_WAVE_INTERVAL, BOSS_WARNING_LEAD, LINKS, RUSH_FAULT_AT, RUSH_SECONDS, UPGRADES } from './boss-run.ts'
 import type { BossBullet, BossKind, BossPart } from './boss-run.ts'
 import { COLORS, ENEMY_ART_COLOR, GEOM_ART, LIGHTNING_ART, MUTATED_ART, REPULSAR_SHIELD_ART, SUPER_EVENT_ART, SUPER_WEAPON_ART, WEAPON_PICKUP_ART, WEAPON_PICKUP_LABELS } from './design-tokens.ts'
+import {
+  angleDelta,
+  clamp,
+  length,
+  normalized,
+  normalizeInto,
+  segmentCircleEntry,
+  snakeSegmentRadius
+} from './simulation-math.ts'
+export {
+  clamp,
+  length,
+  normalized,
+  normalizeInto,
+  snakeSegmentRadius
+} from './simulation-math.ts'
+import {
+  MAX_LIVE_ENEMIES,
+  ONSCREEN_SPAWN_GRACE,
+  ONSCREEN_SPAWN_MARGIN,
+  SPAWN_MIN_DISTANCE,
+  SPAWN_MIN_DISTANCE_ONSCREEN,
+  pickEnemyKind,
+  spawnEnemyOnscreenPos,
+  spawnMutatorOutbreakFormation,
+  spawnRocketWallSweepFormation,
+  spawnWaveBatch,
+  type WaveDirectorContext
+} from './simulation-waves.ts'
+export {
+  MAX_LIVE_ENEMIES,
+  ONSCREEN_SPAWN_GRACE,
+  ONSCREEN_SPAWN_MARGIN,
+  SPAWN_MIN_DISTANCE,
+  SPAWN_MIN_DISTANCE_ONSCREEN
+} from './simulation-waves.ts'
+import {
+  HOMING_BURST_COUNT,
+  MAX_SUPPLIES,
+  MINE_BLAST_RADIUS,
+  MINE_COUNT,
+  MINE_TRIGGER_RADIUS,
+  SINGULARITY_PULL_RADIUS,
+  SUPER_DURATIONS,
+  SUPPLY_HITS,
+  SUPPORT_GAP,
+  activateSuperWeaponSupport,
+  collectSupplyBeacon,
+  endSuperWeaponSupport,
+  spawnAllyBullet,
+  spawnSupplyBeacon,
+  updateAllyUnits,
+  updateMineUnits,
+  updateSingularityUnits,
+  updateSupplyBeacons,
+  updateTurretUnits,
+  type SupportContext
+} from './simulation-support.ts'
+export {
+  HOMING_BURST_COUNT,
+  MAX_SUPPLIES,
+  MINE_BLAST_RADIUS,
+  MINE_COUNT,
+  MINE_TRIGGER_RADIUS,
+  SINGULARITY_PULL_RADIUS,
+  SUPER_DURATIONS,
+  SUPPLY_HITS,
+  SUPPORT_GAP
+} from './simulation-support.ts'
 import { SpatialIndex } from './spatial-index.ts'
 import { sampleDifficulty } from './progression.ts'
 import type { Difficulty } from './progression.ts'
-import type { BeatState } from './synth.ts'
-
-export type EnemyKind = 'flanker' | 'pouncer' | 'interceptor' | 'wanderer' | 'grunt' | 'weaver' | 'spinner' | 'snake' | 'rocket' | 'repulsar' | 'blackhole' | 'mutator' | 'proton'
-export type GameState = 'title' | 'playing' | 'paused' | 'gameover'
-export type GameMode = 'expedition'
-export const DEFAULT_MODE: GameMode = 'expedition'
-export const GAME_MODES: readonly GameMode[] = ['expedition']
-export type SuperWeaponKind = 'turret' | 'homing' | 'mines' | 'singularity' | 'drone' | 'overload' | 'shield'
-type TemporaryWeaponKind = 'wingman' | 'lightning' | 'homing' | 'split' | 'ricochet' | 'overload'
-export type WeaponPickupKind = TemporaryWeaponKind | 'shield'
-export const WEAPON_PICKUP_KINDS: readonly WeaponPickupKind[] = ['wingman', 'lightning', 'homing', 'split', 'ricochet', 'overload', 'shield']
-
-export const WEAPON_DURATIONS: Readonly<Record<TemporaryWeaponKind, number>> = {
-  wingman: 12,
-  lightning: 9.5,
-  homing: 10,
-  split: 11,
-  ricochet: 10.5,
-  overload: 9
-}
-
-export interface Vector {
-  x: number
-  y: number
-}
-
-export interface Player extends Vector {
-  vx: number
-  vy: number
-  angle: number
-  radius: number
-  alive: boolean
-  invulnerable: number
-}
-
-export type ShotKind = 'bullet' | 'missile' | 'overload' | 'cluster' | 'ricochet'
-
-export interface Bullet extends Vector {
-  secondary?: boolean
-  fork?: boolean
-  drone?: boolean
-  fragmentsOnImpact?: boolean
-  previousX?: number
-  previousY?: number
-  sweepPending?: boolean
-  vx: number
-  vy: number
-  angle: number
-  life: number
-  radius: number
-  kind: ShotKind | 'shard' | 'aux' | 'pulse' | 'echo'
-  source: 'player' | 'ally'
-  target: Enemy | null
-  damage?: number
-  volley?: number
-  pierced?: Enemy | BossPart
-  pierces?: boolean
-  bounces?: number
-}
-
-export interface WeaponPickup extends Vector {
-  kind: WeaponPickupKind
-  vx: number
-  vy: number
-  radius: number
-  age: number
-  life: number
-  spawnTimer: number
-  dead: boolean
-}
-
-export interface Wingman extends Vector {
-  side: -1 | 1
-  angle: number
-  fireTimer: number
-  life: number
-  phase: number
-}
-
-export interface LightningArc {
-  points: number[]
-  branches: number[][]
-  primary: boolean
-  life: number
-  maxLife: number
-}
-
-export interface SnakeSegment extends Vector {
-  angle: number
-}
-
-export interface Enemy extends Vector {
-  kind: EnemyKind
-  vx: number
-  vy: number
-  angle: number
-  radius: number
-  speed: number
-  speedScale: number
-  health: number
-  maxHealth: number
-  shieldHits: number
-  armored: boolean
-  mutated: boolean
-  value: number
-  hitFlash: number
-  age: number
-  phase: number
-  spawnTimer: number
-  spawnGrace: number
-  dead: boolean
-  mass: number
-  awake: boolean
-  devoured: number
-  segments: SnakeSegment[]
-  selfDestruct: number
-  dodgeTimer: number
-  childScale: number
-  splitGeneration: number
-  spawnExtension: number
-}
+import type { BeatState } from './core-types.ts'
+import {
+  DEFAULT_MODE,
+  GAME_MODES,
+  WEAPON_DURATIONS,
+  WEAPON_PICKUP_KINDS
+} from './simulation-types.ts'
+import type {
+  Ally,
+  Bullet,
+  ControlState,
+  DroneRole,
+  Enemy,
+  EnemyKind,
+  FriendlySingularity,
+  GameMode,
+  GameState,
+  Geom,
+  LightningArc,
+  Mine,
+  Player,
+  ShotKind,
+  SnakeSegment,
+  SuperWeaponKind,
+  Supply,
+  TemporaryWeaponKind,
+  Turret,
+  Vector,
+  WeaponPickup,
+  WeaponPickupKind,
+  Wingman,
+  WorldEvent,
+  WorldEventKind
+} from './simulation-types.ts'
+export {
+  DEFAULT_MODE,
+  GAME_MODES,
+  WEAPON_DURATIONS,
+  WEAPON_PICKUP_KINDS
+} from './simulation-types.ts'
+export type {
+  Ally,
+  Bullet,
+  ControlState,
+  DroneRole,
+  Enemy,
+  EnemyKind,
+  FriendlySingularity,
+  GameMode,
+  GameState,
+  Geom,
+  LightningArc,
+  Mine,
+  Player,
+  ShotKind,
+  SnakeSegment,
+  SuperWeaponKind,
+  Supply,
+  Turret,
+  Vector,
+  WeaponPickup,
+  WeaponPickupKind,
+  Wingman,
+  WorldEvent,
+  WorldEventKind
+} from './simulation-types.ts'
 
 interface EnemyCollider extends Vector {
   enemy: Enemy
   radius: number
   segment?: Vector
   head: boolean
-}
-
-export interface Supply extends Vector {
-  radius: number
-  health: number
-  maxHealth: number
-  effect: SuperWeaponKind
-  spawnTimer: number
-  age: number
-  life: number
-  dead: boolean
-}
-
-export type DroneRole = 'attack' | 'collector'
-
-export interface Ally extends Vector {
-  role: DroneRole
-  angle: number
-  phase: number
-  life: number
-  fireTimer: number
-  target: Enemy | null
-}
-
-// Geometry Wars 3 deployable Auto-Turret: stationary twin-barrel plasma cannon.
-export interface Turret extends Vector {
-  angle: number
-  life: number
-  maxLife: number
-  fireTimer: number
-  target: Enemy | null
-  dead: boolean
-}
-
-// Geometry Wars 3 Proximity Mine: arms briefly then blasts enemies and chains nearby mines.
-export interface Mine extends Vector {
-  vx: number
-  vy: number
-  radius: number
-  triggerRadius: number
-  blastRadius: number
-  armTimer: number
-  life: number
-  maxLife: number
-  phase: number
-  chainDelay: number
-  dead: boolean
-}
-
-// Geometry Wars 3 Friendly Singularity: pulls and crushes enemies for full score + Geoms.
-export interface FriendlySingularity extends Vector {
-  vx: number
-  vy: number
-  radius: number
-  pullRadius: number
-  life: number
-  maxLife: number
-  devoured: number
-  angle: number
-  dead: boolean
-}
-
-export interface Geom extends Vector {
-  vx: number
-  vy: number
-  life: number
-  phase: number
-  dead: boolean
-}
-
-export type WorldEventKind =
-  | 'shoot' | 'hit' | 'pierce' | 'kill' | 'hull_hit' | 'hull_repair' | 'death' | 'wave'
-  | 'blackhole' | 'supply' | 'super' | 'eruption' | 'supernova'
-  | 'geom' | 'shield' | 'wall' | 'milestone'
-  | 'mine' | 'mutate' | 'deflect' | 'singularity'
-  | 'pickup' | 'lightning' | 'split' | 'resonance' | 'build_refit' | 'build_shot' | 'build_fault' | 'build_lost' | 'slip_counter'
-  | 'flight_target' | 'gate_pass' | 'flight_reward'
-  | 'core_trigger' | 'boost' | 'boss_lock' | 'boss_strike'
-  | 'boss_part' | 'boss_phase' | 'boss_warning' | 'boss_defeat' | 'boss_firework'
-
-export interface WorldEvent {
-  kind: WorldEventKind
-  x: number
-  y: number
-  color: string
-  amount: number
-  text: string
-  weight: number
-  angle?: number
-  enemyKind?: EnemyKind
-  bossKind?: BossKind
-  surface?: 'hull' | 'armor' | 'core'
-  core?: CoreKind
-  shotKind?: ShotKind
-  shieldBroken?: boolean
-}
-
-export interface ControlState {
-  move: Vector
-  aim: Vector
-  independentAim?: boolean
-  engaged: boolean
-  start: boolean
-  pause: boolean
 }
 
 const ENEMY_VALUE: Record<EnemyKind, number> = {
@@ -308,7 +218,6 @@ const ENEMY_LOGICAL_RADIUS: Record<EnemyKind, number> = {
   proton: 7.5
 }
 
-export const MAX_LIVE_ENEMIES = 115
 const MAX_ARMORED_ENEMIES = 3
 const ARMORED_SPEED_SCALE = 0.38
 export const CONTACT_RADIUS_SCALE = 0.76
@@ -324,13 +233,8 @@ const WEAPON_PATTERNS: readonly (readonly number[])[] = [
 const STANDARD_INTERVAL = [0.088, 0.08, 0.072, 0.064, 0.056] as const
 const WEAPON_TIER_SCORES: readonly number[] = [10000, 45000, 140000, 350000]
 const OVERLOAD_PATTERN: readonly number[] = [-0.28, -0.21, -0.14, -0.07, 0, 0.07, 0.14, 0.21, 0.28]
-const ENEMY_SPAWN_POOL: readonly EnemyKind[] = ['wanderer', 'grunt', 'grunt', 'weaver', 'spinner', 'snake', 'rocket', 'repulsar', 'mutator']
 const MISSILE_SPEED = 700
 const MISSILE_TURN_RATE = 6.8
-export const HOMING_BURST_COUNT = 18
-export const SUPPLY_HITS = 4
-const SUPPLY_LIFE = 18
-export const MAX_SUPPLIES = 1
 export const MAX_WEAPON_PICKUPS = 2
 const WEAPON_PICKUP_LIFE = 14
 const WEAPON_PICKUP_MAGNET_RANGE = 115
@@ -349,21 +253,6 @@ const LIGHTNING_CHAIN_RANGE = 235
 const LIGHTNING_MAX_CHAINS = 3
 export const MAX_LIGHTNING_ARCS = 24
 const RICOCHET_BOUNCES = 3
-const SUPPLY_EFFECTS: readonly SuperWeaponKind[] = ['turret', 'homing', 'mines', 'singularity', 'drone', 'overload', 'shield']
-export const SUPPORT_GAP = 20
-export const SUPER_DURATIONS: Readonly<Record<SuperWeaponKind, number>> = {
-  turret: 10,
-  homing: 4.5,
-  mines: 12,
-  singularity: 5.5,
-  drone: 10,
-  overload: 6.5,
-  shield: 8
-}
-export const MINE_COUNT = 6
-export const MINE_TRIGGER_RADIUS = 68
-export const MINE_BLAST_RADIUS = 148
-export const SINGULARITY_PULL_RADIUS = 290
 const REPULSAR_SHIELD_DOT = Math.cos(REPULSAR_SHIELD_ART.arcHalfAngle)
 const REPULSAR_SHIELD_HITS = 5
 const ENEMY_INDEX_CELL_SIZE = 96
@@ -389,11 +278,6 @@ export const MAX_MULTIPLIER = 999
 export const MAX_SCORE = 99999999
 const MULTIPLIER_MILESTONES: readonly number[] = [10, 25, 50, 100, 150, 200, 300, 500, 750]
 
-export const SPAWN_MIN_DISTANCE = 240
-export const ONSCREEN_SPAWN_GRACE = 0.95
-export const SPAWN_MIN_DISTANCE_ONSCREEN = 340
-export const ONSCREEN_SPAWN_MARGIN = 110
-const ONSCREEN_SPAWN_ATTEMPTS = 8
 const MATERIALIZE_CLEARANCE = 34
 const MATERIALIZE_EXTENSION = 0.2
 const MATERIALIZE_EXTENSION_LIMIT = 1.0
@@ -410,48 +294,6 @@ const SPINNER_CHILD_GRACE = 0.32
 export const START_HULL = 5
 export const MAX_HULL = 7
 export const HULL_REPAIR_COST = 6
-
-export function snakeSegmentRadius(segmentCount: number, index: number): number {
-  return 7 + (segmentCount - index) * 0.35
-}
-
-function segmentCircleEntry(startX: number, startY: number, travelX: number, travelY: number, centerX: number, centerY: number, radius: number): number {
-  const offsetX = startX - centerX
-  const offsetY = startY - centerY
-  const outside = offsetX * offsetX + offsetY * offsetY - radius * radius
-  if (outside <= 0) return 0
-  const travelSquared = travelX * travelX + travelY * travelY
-  if (travelSquared === 0) return Number.POSITIVE_INFINITY
-  const projection = offsetX * travelX + offsetY * travelY
-  if (projection >= 0) return Number.POSITIVE_INFINITY
-  const discriminant = projection * projection - travelSquared * outside
-  if (discriminant < 0) return Number.POSITIVE_INFINITY
-  const entry = (-projection - Math.sqrt(discriminant)) / travelSquared
-  return entry <= 1 ? entry : Number.POSITIVE_INFINITY
-}
-
-export function clamp(value: number, low: number, high: number): number {
-  return Math.max(low, Math.min(high, value))
-}
-
-export function length(x: number, y: number): number {
-  return Math.sqrt(x * x + y * y)
-}
-
-function angleDelta(from: number, to: number): number {
-  return Math.atan2(Math.sin(to - from), Math.cos(to - from))
-}
-
-export function normalized(x: number, y: number): Vector {
-  return normalizeInto(x, y, { x: 0, y: 0 })
-}
-
-export function normalizeInto(x: number, y: number, output: Vector): Vector {
-  const size = length(x, y)
-  output.x = size < 0.0001 ? 0 : x / size
-  output.y = size < 0.0001 ? 0 : y / size
-  return output
-}
 
 export function weaponTier(score: number): number {
   if (score >= WEAPON_TIER_SCORES[3]) return 5
@@ -556,8 +398,11 @@ export class GeometryWorld {
   private readonly normalizationScratch: Vector = { x: 0, y: 0 }
   private readonly lightningArcPool: LightningArc[] = []
   private readonly lightningBranchPool: number[][] = []
-  private readonly lightningCandidates: { x: number; y: number; enemy: Enemy | null; part: BossPart | null; boss: BossFight | null }[] = []
+  private readonly lightningCandidates: { x: number; y: number; enemy: Enemy | null; part: BossPart | null; boss: BossFight | null; supply: Supply | null }[] = []
   private readonly lightningVisited = new Set<number>()
+  private readonly chainVisited = new Set<Enemy | BossPart | null>()
+  private readonly repulsarCos: number[] = []
+  private readonly repulsarSin: number[] = []
   private enemyIndexDirty = true
 
   bossName(kind: BossKind): string {
@@ -574,6 +419,15 @@ export class GeometryWorld {
     for (const enemy of this.enemies) enemy.radius *= radiusScale
     for (const supply of this.supplies) supply.radius *= radiusScale
     for (const pickup of this.weaponPickups) pickup.radius *= radiusScale
+    for (const mine of this.mines) {
+      mine.radius *= radiusScale
+      mine.triggerRadius *= radiusScale
+      mine.blastRadius *= radiusScale
+    }
+    for (const hole of this.singularities) {
+      hole.radius *= radiusScale
+      hole.pullRadius *= radiusScale
+    }
     this.width = Math.max(640, width)
     this.height = Math.max(360, height)
     this.flightTarget?.place(this.width, this.height)
@@ -634,6 +488,8 @@ export class GeometryWorld {
     this.spawnSequence = 0
     this.setPieceCursor = 0
     this.supportCooldown = 0
+    this.allies.length = 0
+    this.colliderPool.length = 0
     this.endSuperWeapon()
     this.endTemporaryWeapon()
     this.pickupShieldHits = 0
@@ -1285,7 +1141,7 @@ export class GeometryWorld {
     if (this.fireClock <= 1e-9) {
       const remainder = this.fireClock
       this.fire(firingAngle)
-      this.fireClock += remainder
+      this.fireClock = Math.max(0, this.fireClock + remainder)
     }
     if (this.build?.frame) this.updateAirframe(dt, firingAngle)
   }
@@ -1392,7 +1248,9 @@ export class GeometryWorld {
   private chainDischarge(origin: Vector, struck: Enemy | BossPart | null, hops: number): void {
     const boss = this.expedition?.boss
     const candidates = boss ? boss.parts : this.enemies
-    const visited = new Set([struck])
+    const visited = this.chainVisited
+    visited.clear()
+    visited.add(struck)
     for (let i = 0; i < hops; i++) {
       let next: Enemy | BossPart | null = null
       let best = 235 ** 2
@@ -1421,6 +1279,7 @@ export class GeometryWorld {
       visited.add(next)
       origin = next
     }
+    visited.clear()
   }
 
   private fireEcho(build: AirframeBuild, echo: Echo): void {
@@ -1462,6 +1321,7 @@ export class GeometryWorld {
     build.muzzleFlash = Math.max(0, build.muzzleFlash - dt)
     if (build.pod) {
       build.pod.life -= dt
+      if (build.secondPod) build.secondPod.life -= dt
       if (build.pod.life <= 0 && (!build.pod.away || !this.aimTarget)) {
         build.pod = build.secondPod = null
         build.cooldown = 1.8
@@ -1566,7 +1426,17 @@ export class GeometryWorld {
           pod.x += dx / distance * step
           pod.y += dy / distance * step
         }
-        second = build.secondPod ?? undefined
+        const secondPod = build.secondPod
+        second = secondPod ?? undefined
+        if (secondPod) {
+          const sdx = p.x - secondPod.x, sdy = p.y - secondPod.y, sDist = Math.hypot(sdx, sdy)
+          if (sDist >= 60 * this.unitsPerPixel) secondPod.away = true
+          if (secondPod.away && fire === 3 && sDist > 0) {
+            const step = Math.min(sDist, 35 * this.unitsPerPixel * dt)
+            secondPod.x += sdx / sDist * step
+            secondPod.y += sdy / sDist * step
+          }
+        }
         const near = Math.min(distance, second ? Math.hypot(p.x - second.x, p.y - second.y) : Infinity)
         const returned = pod.away && near <= RECALL_RANGE * this.unitsPerPixel
         // An abandoned armed pod still fires a weaker parting volley. Coming
@@ -1957,10 +1827,10 @@ export class GeometryWorld {
 
     const candidates = this.lightningCandidates
     let candidateCount = 0
-    const pushCandidate = (x: number, y: number, enemy: Enemy | null, part: BossPart | null, boss: BossFight | null): void => {
+    const pushCandidate = (x: number, y: number, enemy: Enemy | null, part: BossPart | null, boss: BossFight | null, supply: Supply | null = null): void => {
       let slot = candidates[candidateCount]
       if (!slot) {
-        slot = { x, y, enemy, part, boss }
+        slot = { x, y, enemy, part, boss, supply }
         candidates.push(slot)
       } else {
         slot.x = x
@@ -1968,6 +1838,7 @@ export class GeometryWorld {
         slot.enemy = enemy
         slot.part = part
         slot.boss = boss
+        slot.supply = supply
       }
       candidateCount += 1
     }
@@ -1975,14 +1846,18 @@ export class GeometryWorld {
     this.prepareEnemyIndex()
     for (const enemy of this.activeEnemies) {
       if (enemy.dead || enemy.spawnTimer > 0) continue
-      pushCandidate(enemy.x, enemy.y, enemy, null, null)
+      pushCandidate(enemy.x, enemy.y, enemy, null, null, null)
+    }
+    for (const supply of this.supplies) {
+      if (supply.dead || supply.spawnTimer > 0) continue
+      pushCandidate(supply.x, supply.y, null, null, null, supply)
     }
     const boss = this.expedition?.boss ?? null
     if (boss && boss.health > 0 && boss.phase !== 'arrival') {
       for (const part of boss.parts) {
-        if (!part.dead) pushCandidate(part.x, part.y, null, part, null)
+        if (!part.dead) pushCandidate(part.x, part.y, null, part, null, null)
       }
-      pushCandidate(boss.x, boss.y, null, null, boss)
+      pushCandidate(boss.x, boss.y, null, null, boss, null)
     }
 
     // Pick first target closest to player's aim vector within lightning range.
@@ -2017,6 +1892,7 @@ export class GeometryWorld {
         c.enemy = null
         c.part = null
         c.boss = null
+        c.supply = null
       }
       return
     }
@@ -2049,6 +1925,10 @@ export class GeometryWorld {
         }
       } else if (current.part && boss && !current.part.dead) {
         this.applyBossPartHit(boss, current.part, (hop === 0 ? 1.55 : 1.0) * impactScale, current.x, current.y, zapAngle)
+      } else if (current.supply && !current.supply.dead) {
+        current.supply.health -= hop === 0 ? 2 : 1.35
+        if (current.supply.health <= 0) this.collectSupply(current.supply)
+        else this.pushEvent('hit', current.x, current.y, art.color, 1, '', 0, zapAngle)
       } else if (current.boss && current.boss.health > 0) {
         const dmg = current.boss.phase === 'open' ? (hop === 0 ? 1.45 : 0.9) : 0.45 * impactScale
         current.boss.damageCore(dmg)
@@ -2064,7 +1944,7 @@ export class GeometryWorld {
       for (let i = 0; i < candidateCount; i += 1) {
         if (visited.has(i)) continue
         const c = candidates[i]
-        if (c.enemy?.dead || c.part?.dead || (c.boss && c.boss.health <= 0)) continue
+        if (c.enemy?.dead || c.part?.dead || c.supply?.dead || (c.boss && c.boss.health <= 0)) continue
         const dx = c.x - fromX
         const dy = c.y - fromY
         const dSq = dx * dx + dy * dy
@@ -2081,6 +1961,7 @@ export class GeometryWorld {
       c.enemy = null
       c.part = null
       c.boss = null
+      c.supply = null
     }
   }
 
@@ -2140,6 +2021,18 @@ export class GeometryWorld {
     this.prepareEnemyIndex()
     const halfW = this.width * 0.5 - 8
     const halfH = this.height * 0.5 - 8
+    const repulsarCount = this.activeRepulsars.length
+    const repulsarRange = 115 * this.unitsPerPixel
+    const repulsarRangeSq = repulsarRange * repulsarRange
+    if (repulsarCount > 0) {
+      this.repulsarCos.length = repulsarCount
+      this.repulsarSin.length = repulsarCount
+      for (let r = 0; r < repulsarCount; r += 1) {
+        const angle = this.activeRepulsars[r].angle
+        this.repulsarCos[r] = Math.cos(angle)
+        this.repulsarSin[r] = Math.sin(angle)
+      }
+    }
     const count = this.bullets.length
     for (let index = 0; index < count; index += 1) {
       const bullet = this.bullets[index]
@@ -2161,17 +2054,21 @@ export class GeometryWorld {
           bullet.vy = Math.sin(bullet.angle) * MISSILE_SPEED
         }
       }
-      for (const enemy of this.activeRepulsars) {
+      let velocityChanged = false
+      for (let r = 0; r < repulsarCount; r += 1) {
+        const enemy = this.activeRepulsars[r]
         if (!enemy.shieldHits) continue
         const dx = bullet.x - enemy.x
         const dy = bullet.y - enemy.y
-        const distance = Math.max(1, length(dx, dy))
-        if (distance < 115 * this.unitsPerPixel) {
-          const frontDot = (dx * Math.cos(enemy.angle) + dy * Math.sin(enemy.angle)) / distance
+        const distSq = dx * dx + dy * dy
+        if (distSq < repulsarRangeSq) {
+          const distance = Math.max(1, Math.sqrt(distSq))
+          const frontDot = (dx * this.repulsarCos[r] + dy * this.repulsarSin[r]) / distance
           if (frontDot > REPULSAR_SHIELD_DOT) {
-            const force = (115 * this.unitsPerPixel - distance) * 11.5
+            const force = (repulsarRange - distance) * 11.5
             bullet.vx += dx / distance * force * dt
             bullet.vy += dy / distance * force * dt
+            velocityChanged = true
           }
         }
       }
@@ -2180,7 +2077,7 @@ export class GeometryWorld {
       const travelTime = Math.max(0, Math.min(dt, bullet.life, xExitTime, yExitTime))
       bullet.x += bullet.vx * travelTime
       bullet.y += bullet.vy * travelTime
-      bullet.angle = Math.atan2(bullet.vy, bullet.vx)
+      if (velocityChanged) bullet.angle = Math.atan2(bullet.vy, bullet.vx)
       bullet.life -= dt
 
       const hitX = Math.abs(bullet.x) >= halfW - 0.5
@@ -2206,6 +2103,7 @@ export class GeometryWorld {
         bullet.x = clamp(bullet.x, -halfW, halfW)
         bullet.y = clamp(bullet.y, -halfH, halfH)
         bullet.life = 0
+        bullet.sweepPending = false
         this.detonateClusterBullet(bullet)
         continue
       }
@@ -2425,7 +2323,7 @@ export class GeometryWorld {
       }
       wing.fireTimer -= dt
       if (player.alive && target && wing.fireTimer <= 0) {
-        this.spawnAllyBullet(wing.x, wing.y, wing.angle, 0)
+        spawnAllyBullet(this as unknown as SupportContext, wing.x, wing.y, wing.angle, 0)
         wing.fireTimer = 0.145 / rapidScale
       }
     }
@@ -2739,12 +2637,14 @@ export class GeometryWorld {
   }
 
   dodgeIncomingFire(enemy: Enemy): boolean {
+    const rangeSq = WEAVER_DODGE_RANGE * WEAVER_DODGE_RANGE
     for (const bullet of this.bullets) {
       if (bullet.life <= 0 || bullet.source !== 'player') continue
       const dx = enemy.x - bullet.x
       const dy = enemy.y - bullet.y
-      const distance = Math.max(1, length(dx, dy))
-      if (distance > WEAVER_DODGE_RANGE) continue
+      const distSq = dx * dx + dy * dy
+      if (distSq > rangeSq) continue
+      const distance = Math.max(1, Math.sqrt(distSq))
       if ((bullet.vx * dx + bullet.vy * dy) / distance < 140) continue
       const bulletSpeed = Math.max(1, length(bullet.vx, bullet.vy))
       const cross = bullet.vx * dy - bullet.vy * dx
@@ -2770,17 +2670,21 @@ export class GeometryWorld {
         player.vy += dy / distance * force * dt
       }
     }
+    const swallowRadius = enemy.radius * 0.72
+    const bulletReachSq = Math.max(270, swallowRadius) ** 2
     for (const bullet of this.bullets) {
       if (bullet.life <= 0) continue
       const dx = enemy.x - bullet.x
       const dy = enemy.y - bullet.y
-      const distance = Math.max(8, length(dx, dy))
+      const distSq = dx * dx + dy * dy
+      if (distSq >= bulletReachSq) continue
+      const distance = Math.max(8, Math.sqrt(distSq))
       if (distance < 270 && enemy.awake) {
         const force = enemy.mass * 54000 / (distance * distance)
         bullet.vx += dx / distance * force * dt
         bullet.vy += dy / distance * force * dt
       }
-      if (distance < enemy.radius * 0.72) {
+      if (distance < swallowRadius) {
         bullet.life = 0
         enemy.awake = true
         enemy.mass += 0.024
@@ -2793,12 +2697,14 @@ export class GeometryWorld {
       }
     }
     if (!enemy.awake) return false
+    const enemyReachSq = 320 * 320
     for (const other of this.enemies) {
       if (other === enemy || other.dead || other.spawnTimer > 0 || other.kind === 'blackhole') continue
       const dx = enemy.x - other.x
       const dy = enemy.y - other.y
-      const distance = Math.max(12, length(dx, dy))
-      if (distance >= 320) continue
+      const distSq = dx * dx + dy * dy
+      if (distSq >= enemyReachSq) continue
+      const distance = Math.max(12, Math.sqrt(distSq))
       const force = enemy.mass * 29000 / (distance + 28)
       other.vx += dx / distance * force * dt
       other.vy += dy / distance * force * dt
@@ -2874,456 +2780,39 @@ export class GeometryWorld {
   }
 
   spawnSupply(x?: number, y?: number, effect?: SuperWeaponKind): Supply {
-    let living = 0
-    let deadSlot = -1
-    let oldest: Supply | null = null
-    for (let index = 0; index < this.supplies.length; index += 1) {
-      const supply = this.supplies[index]
-      if (supply.dead) {
-        if (deadSlot < 0) deadSlot = index
-        continue
-      }
-      living += 1
-      if (!oldest || supply.age > oldest.age) oldest = supply
-    }
-    if (living >= MAX_SUPPLIES && oldest) return oldest
-    const spawnX = x ?? (this.random() - 0.5) * Math.max(120, this.width - 136)
-    const spawnY = y ?? (this.random() - 0.5) * Math.max(220, this.height - 210)
-    const selectedEffect = effect ?? this.pickSuperWeapon()
-    const supply: Supply = {
-      x: spawnX,
-      y: spawnY,
-      radius: 22 * this.unitsPerPixel,
-      health: SUPPLY_HITS,
-      maxHealth: SUPPLY_HITS,
-      effect: selectedEffect,
-      spawnTimer: 0.6,
-      age: 0,
-      life: SUPPLY_LIFE,
-      dead: false
-    }
-    if (deadSlot >= 0) this.supplies[deadSlot] = supply
-    else this.supplies.push(supply)
-    this.pushEvent('supply', supply.x, supply.y, SUPER_EVENT_ART[selectedEffect], supply.maxHealth, '超级补给接近')
-    return supply
-  }
-
-  private pickSuperWeapon(): SuperWeaponKind {
-    if (this.supplyBag.length === 0) {
-      this.supplyBag.push(...SUPPLY_EFFECTS)
-      for (let index = this.supplyBag.length - 1; index > 0; index -= 1) {
-        const swap = Math.floor(this.random() * (index + 1))
-        const effect = this.supplyBag[index]
-        this.supplyBag[index] = this.supplyBag[swap]
-        this.supplyBag[swap] = effect
-      }
-    }
-    const last = this.supplyBag.length - 1
-    if (this.supplyBag[last] === this.lastSupplyEffect) {
-      const other = this.supplyBag.findIndex(effect => effect !== this.lastSupplyEffect)
-      if (other >= 0) [this.supplyBag[last], this.supplyBag[other]] = [this.supplyBag[other], this.supplyBag[last]]
-    }
-    if (this.supplyBag.length === 3 && this.supplyBag[0] === this.supplyBag[1]) {
-      [this.supplyBag[1], this.supplyBag[2]] = [this.supplyBag[2], this.supplyBag[1]]
-    }
-    const effect = this.supplyBag.pop() as SuperWeaponKind
-    this.lastSupplyEffect = effect
-    return effect
+    return spawnSupplyBeacon(this as unknown as SupportContext, x, y, effect)
   }
 
   updateSupplies(dt: number): void {
-    const player = this.player
-    for (const supply of this.supplies) {
-      if (supply.dead) continue
-      supply.age += dt
-      supply.spawnTimer = Math.max(0, supply.spawnTimer - dt)
-      supply.life -= dt
-      if (supply.life <= 0) {
-        supply.dead = true
-        this.supportCooldown = Math.max(this.supportCooldown, SUPPORT_GAP)
-        continue
-      }
-      // Dual activation: either fly over the Prism Core OR shoot it 4 times!
-      if (supply.spawnTimer <= 0 && player.alive) {
-        const dx = player.x - supply.x
-        const dy = player.y - supply.y
-        const touchRadius = player.radius + supply.radius * 0.95
-        if (dx * dx + dy * dy <= touchRadius * touchRadius) {
-          this.collectSupply(supply)
-        }
-      }
-    }
+    updateSupplyBeacons(this as unknown as SupportContext, dt)
   }
 
   collectSupply(supply: Supply): void {
-    if (supply.dead) return
-    supply.dead = true
-    this.activateSuperWeapon(supply.effect)
+    collectSupplyBeacon(this as unknown as SupportContext, supply)
   }
 
   activateSuperWeapon(effect: SuperWeaponKind): boolean {
-    if (!this.player.alive || this.supportCooldown > 0 || this.superTimer > 0) return false
-    this.endSuperWeapon()
-    this.activeSuper = effect
-    this.superTimer = SUPER_DURATIONS[effect]
-    this.supportCooldown = this.superTimer + SUPPORT_GAP
-    for (const supply of this.supplies) supply.dead = true
-
-    if (effect === 'turret') {
-      this.turrets.push({
-        x: this.player.x,
-        y: this.player.y,
-        angle: this.player.angle,
-        life: SUPER_DURATIONS.turret,
-        maxLife: SUPER_DURATIONS.turret,
-        fireTimer: 0.08,
-        target: null,
-        dead: false
-      })
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.turret, 1, '自动炮塔 · 10 秒')
-      return true
-    }
-
-    if (effect === 'homing') {
-      this.missileTimer = SUPER_DURATIONS.homing
-      // Instant synchronized 360-degree Homing Swarm burst!
-      const replaced = Math.max(0, HOMING_BURST_COUNT - Math.max(0, MAX_BULLETS - this.bullets.length))
-      const firstReplacement = this.bullets.length - replaced
-      const candidates = this.enemies.filter((e) => !e.dead && e.spawnTimer <= 0)
-      for (let i = 0; i < HOMING_BURST_COUNT; i += 1) {
-        const angle = i * Math.PI * 2 / HOMING_BURST_COUNT
-        const dx = Math.cos(angle)
-        const dy = Math.sin(angle)
-        const target = candidates.length > 0 ? candidates[i % candidates.length] : null
-        const shot: Bullet = {
-          x: this.player.x + dx * 18 * this.unitsPerPixel,
-          y: this.player.y + dy * 18 * this.unitsPerPixel,
-          vx: dx * MISSILE_SPEED,
-          vy: dy * MISSILE_SPEED,
-          angle,
-          life: 2.5,
-          radius: 4.5 * this.unitsPerPixel,
-          kind: 'missile',
-          source: 'player',
-          target
-        }
-        if (i < replaced) this.bullets[firstReplacement + i] = shot
-        else this.bullets.push(shot)
-      }
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.homing, 1, '追踪弹群')
-      return true
-    }
-
-    if (effect === 'mines') {
-      for (let i = 0; i < MINE_COUNT; i += 1) {
-        const angle = i * Math.PI * 2 / MINE_COUNT + this.player.angle
-        this.mines.push({
-          x: this.player.x + Math.cos(angle) * 26 * this.unitsPerPixel,
-          y: this.player.y + Math.sin(angle) * 26 * this.unitsPerPixel,
-          vx: Math.cos(angle) * 180,
-          vy: Math.sin(angle) * 180,
-          radius: 12 * this.unitsPerPixel,
-          triggerRadius: MINE_TRIGGER_RADIUS * this.unitsPerPixel,
-          blastRadius: MINE_BLAST_RADIUS * this.unitsPerPixel,
-          armTimer: 0.28,
-          life: SUPER_DURATIONS.mines,
-          maxLife: SUPER_DURATIONS.mines,
-          phase: i * 1.1,
-          chainDelay: 0,
-          dead: false
-        })
-      }
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.mines, 1, '感应地雷')
-      return true
-    }
-
-    if (effect === 'singularity') {
-      const dirX = Math.cos(this.player.angle)
-      const dirY = Math.sin(this.player.angle)
-      this.singularities.push({
-        x: clamp(this.player.x + dirX * 42 * this.unitsPerPixel, -this.width * 0.42, this.width * 0.42),
-        y: clamp(this.player.y + dirY * 42 * this.unitsPerPixel, -this.height * 0.42, this.height * 0.42),
-        vx: dirX * 260,
-        vy: dirY * 260,
-        radius: 24 * this.unitsPerPixel,
-        pullRadius: SINGULARITY_PULL_RADIUS * this.unitsPerPixel,
-        life: SUPER_DURATIONS.singularity,
-        maxLife: SUPER_DURATIONS.singularity,
-        devoured: 0,
-        angle: 0,
-        dead: false
-      })
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.singularity, 1, '奇点部署')
-      return true
-    }
-
-    if (effect === 'drone') {
-      this.spawnDrones()
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.drone, 1, '双无人机支援')
-      return true
-    }
-
-    if (effect === 'overload') {
-      this.overloadTimer = SUPER_DURATIONS.overload
-      this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.overload, 1, '武器超载')
-      return true
-    }
-
-    // Energy Shield
-    this.shieldCharges = 1
-    this.pushEvent('super', this.player.x, this.player.y, SUPER_EVENT_ART.shield, 1, '电弧护盾 · 8 秒')
-    return true
+    return activateSuperWeaponSupport(this as unknown as SupportContext, effect)
   }
 
   private endSuperWeapon(): void {
-    this.activeSuper = null
-    this.superTimer = 0
-    this.missileTimer = this.overloadTimer = this.shieldCharges = 0
-    this.allies.length = 0
-    this.turrets.length = 0
-    this.mines.length = 0
-    this.singularities.length = 0
-  }
-
-  private spawnDrones(): void {
-    this.allies.length = 0
-    const roles: readonly DroneRole[] = ['attack', 'collector']
-    for (let index = 0; index < roles.length; index += 1) {
-      const phase = index * Math.PI
-      this.allies.push({
-        role: roles[index],
-        x: this.player.x + Math.cos(phase) * 44 * this.unitsPerPixel,
-        y: this.player.y + Math.sin(phase) * 44 * this.unitsPerPixel,
-        angle: this.player.angle,
-        phase,
-        life: SUPER_DURATIONS.drone,
-        fireTimer: 0.08,
-        target: null
-      })
-    }
+    endSuperWeaponSupport(this as unknown as SupportContext)
   }
 
   updateAllies(dt: number): void {
-    const halfW = this.width * 0.5 - 20
-    const halfH = this.height * 0.5 - 20
-    for (let index = 0; index < this.allies.length; index += 1) {
-      const ally = this.allies[index]
-      ally.life -= dt
-      if (ally.life <= 0) continue
-
-      if (ally.role === 'collector') {
-        // GW3 Collector Drone: autonomously zips across the arena to vacuum up Geoms!
-        let nearestGeom: Geom | null = null
-        let bestDistSq = Number.POSITIVE_INFINITY
-        for (const geom of this.geoms) {
-          if (geom.dead) continue
-          const dx = geom.x - ally.x
-          const dy = geom.y - ally.y
-          const dSq = dx * dx + dy * dy
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq
-            nearestGeom = geom
-          }
-        }
-        if (nearestGeom) {
-          const dx = nearestGeom.x - ally.x
-          const dy = nearestGeom.y - ally.y
-          const dist = Math.max(1, length(dx, dy))
-          const stepDist = Math.min(dist, 560 * dt)
-          ally.x = clamp(ally.x + dx / dist * stepDist, -halfW, halfW)
-          ally.y = clamp(ally.y + dy / dist * stepDist, -halfH, halfH)
-          ally.angle = Math.atan2(dy, dx)
-        } else {
-          ally.phase += dt * 2.2
-          const orbit = 52 * this.unitsPerPixel
-          const tx = this.player.x + Math.cos(ally.phase) * orbit
-          const ty = this.player.y + Math.sin(ally.phase) * orbit
-          const follow = clamp(dt * 8, 0, 1)
-          ally.x += (tx - ally.x) * follow
-          ally.y += (ty - ally.y) * follow
-          ally.angle = ally.phase + Math.PI * 0.5
-        }
-        // Vacuum all Geoms near Collector Drone!
-        const vacuumSq = (32 * this.unitsPerPixel) ** 2
-        for (const geom of this.geoms) {
-          if (geom.dead) continue
-          const dx = geom.x - ally.x
-          const dy = geom.y - ally.y
-          if (dx * dx + dy * dy <= vacuumSq) this.collectGeom(geom, ally.x, ally.y)
-        }
-        continue
-      }
-
-      // GW3 Attack Drone: tight combat escort firing rapid plasma streams.
-      ally.phase += dt * 2.4
-      const orbit = 42 * this.unitsPerPixel
-      const targetX = this.player.x + Math.cos(ally.phase) * orbit
-      const targetY = this.player.y + Math.sin(ally.phase) * orbit
-      const follow = clamp(dt * 9, 0, 1)
-      ally.x += (targetX - ally.x) * follow
-      ally.y += (targetY - ally.y) * follow
-      ally.fireTimer -= dt
-      if (this.expedition?.boss) ally.target = null
-      else if (!ally.target || ally.target.dead || ally.target.spawnTimer > 0) ally.target = this.nearestEnemy(ally)
-      const target = ally.target ?? this.findBossTargetPoint(ally)
-      ally.angle = target ? Math.atan2(target.y - ally.y, target.x - ally.x) : this.player.angle
-      if (target && ally.fireTimer <= 0) {
-        this.spawnAllyBullet(ally.x, ally.y, ally.angle, 0)
-        ally.fireTimer = 0.16
-      }
-    }
-  }
-
-  private spawnAllyBullet(x: number, y: number, angle: number, lateralOffset: number): void {
-    if (this.bullets.length >= MAX_BULLETS) return
-    const dx = Math.cos(angle)
-    const dy = Math.sin(angle)
-    const sx = -dy * lateralOffset
-    const sy = dx * lateralOffset
-    this.bullets.push({
-      x: x + dx * 14 * this.unitsPerPixel + sx,
-      y: y + dy * 14 * this.unitsPerPixel + sy,
-      vx: dx * 920,
-      vy: dy * 920,
-      angle,
-      life: 1.25,
-      radius: 3.1 * this.unitsPerPixel,
-      kind: 'bullet',
-      source: 'ally',
-      target: null
-    })
+    updateAllyUnits(this as unknown as SupportContext, dt)
   }
 
   updateTurrets(dt: number): void {
-    for (const turret of this.turrets) {
-      if (turret.dead) continue
-      turret.life -= dt
-      if (turret.life <= 0) {
-        turret.dead = true
-        continue
-      }
-      if (!turret.target || turret.target.dead || turret.target.spawnTimer > 0) turret.target = this.nearestEnemy(turret)
-      if (turret.target) {
-        const desired = Math.atan2(turret.target.y - turret.y, turret.target.x - turret.x)
-        turret.angle += angleDelta(turret.angle, desired) * -Math.expm1(-dt * 16)
-        turret.fireTimer -= dt
-        if (turret.fireTimer <= 0) {
-          const offset = 5.5 * this.unitsPerPixel
-          this.spawnAllyBullet(turret.x, turret.y, turret.angle, offset)
-          this.spawnAllyBullet(turret.x, turret.y, turret.angle, -offset)
-          turret.fireTimer = 0.115
-        }
-      } else {
-        turret.angle += dt * 1.4
-      }
-    }
+    updateTurretUnits(this as unknown as SupportContext, dt)
   }
 
   updateMines(dt: number): void {
-    const halfW = this.width * 0.5 - 26
-    const halfH = this.height * 0.5 - 26
-    for (const mine of this.mines) {
-      if (mine.dead) continue
-      mine.phase += dt * 6
-      mine.life -= dt
-      if (mine.life <= 0) {
-        this.detonateMine(mine)
-        continue
-      }
-      const drag = Math.exp(-5.5 * dt)
-      mine.vx *= drag
-      mine.vy *= drag
-      mine.x = clamp(mine.x + mine.vx * dt, -halfW, halfW)
-      mine.y = clamp(mine.y + mine.vy * dt, -halfH, halfH)
-      if (mine.chainDelay > 0) {
-        mine.chainDelay -= dt
-        if (mine.chainDelay <= 0) this.detonateMine(mine)
-        continue
-      }
-      if (mine.armTimer > 0) {
-        mine.armTimer = Math.max(0, mine.armTimer - dt)
-        continue
-      }
-      const triggerSq = mine.triggerRadius * mine.triggerRadius
-      for (const enemy of this.enemies) {
-        if (enemy.dead || enemy.spawnTimer > 0) continue
-        const dx = enemy.x - mine.x
-        const dy = enemy.y - mine.y
-        if (dx * dx + dy * dy <= triggerSq) {
-          this.detonateMine(mine)
-          break
-        }
-      }
-    }
-  }
-
-  private detonateMine(mine: Mine): void {
-    if (mine.dead) return
-    mine.dead = true
-    const blastSq = mine.blastRadius * mine.blastRadius
-    let killed = 0
-    for (const enemy of this.enemies) {
-      if (enemy.dead) continue
-      const dx = enemy.x - mine.x
-      const dy = enemy.y - mine.y
-      if (dx * dx + dy * dy <= blastSq) {
-        const wasBlackhole = enemy.kind === 'blackhole'
-        this.killEnemy(enemy, true, true, false)
-        if (wasBlackhole) this.triggerBlackholeSupernova(enemy)
-        killed += 1
-      }
-    }
-    const chainSq = (mine.blastRadius * 1.15) ** 2
-    for (const other of this.mines) {
-      if (other.dead || other.chainDelay > 0) continue
-      const dx = other.x - mine.x
-      const dy = other.y - mine.y
-      if (dx * dx + dy * dy <= chainSq) other.chainDelay = 0.08
-    }
-    this.pushEvent('mine', mine.x, mine.y, SUPER_EVENT_ART.mines, killed, killed >= 4 ? `地雷 ×${killed}！` : '', Math.min(120, 56 + killed * 6))
+    updateMineUnits(this as unknown as SupportContext, dt)
   }
 
   updateSingularities(dt: number): void {
-    const halfW = this.width * 0.5 - 36
-    const halfH = this.height * 0.5 - 36
-    for (const hole of this.singularities) {
-      if (hole.dead) continue
-      hole.angle += dt * 4.2
-      const drag = Math.exp(-3.4 * dt)
-      hole.vx *= drag
-      hole.vy *= drag
-      hole.x = clamp(hole.x + hole.vx * dt, -halfW, halfW)
-      hole.y = clamp(hole.y + hole.vy * dt, -halfH, halfH)
-      hole.life -= dt
-      const pullRange = hole.pullRadius
-      const crushRadius = hole.radius * 1.15
-      for (const enemy of this.enemies) {
-        if (enemy.dead || enemy.spawnTimer > 0) continue
-        const dx = hole.x - enemy.x
-        const dy = hole.y - enemy.y
-        const dist = Math.max(10, length(dx, dy))
-        if (dist > pullRange) continue
-        const force = 42000 / (dist + 22)
-        enemy.vx += dx / dist * force * dt
-        enemy.vy += dy / dist * force * dt
-        if (dist <= crushRadius + enemy.radius * 0.5) {
-          this.killEnemy(enemy, true, true, false)
-          hole.devoured += 1
-          hole.radius = Math.min(44 * this.unitsPerPixel, hole.radius + 0.85 * this.unitsPerPixel)
-        }
-      }
-      if (hole.life <= 0) {
-        hole.dead = true
-        const collapseRadiusSq = (165 * this.unitsPerPixel) ** 2
-        for (const enemy of this.enemies) {
-          if (enemy.dead) continue
-          const dx = enemy.x - hole.x
-          const dy = enemy.y - hole.y
-          if (dx * dx + dy * dy <= collapseRadiusSq) this.killEnemy(enemy, true, true, false)
-        }
-        this.pushEvent('singularity', hole.x, hole.y, SUPER_EVENT_ART.singularity, hole.devoured, hole.devoured >= 5 ? `奇点 ×${hole.devoured}！` : '', 110)
-      }
-    }
+    updateSingularityUnits(this as unknown as SupportContext, dt)
   }
 
   spawnGeoms(x: number, y: number, count: number): void {
@@ -3357,6 +2846,9 @@ export class GeometryWorld {
     const starterAssist = this.build && !this.build.frame && Math.hypot(player.vx, player.vy) > 25 * this.unitsPerPixel
       ? clamp((this.elapsed - 8) / 10, 0, 1) : 0
     const magnetRange = baseRange * (1 + (this.expedition?.upgrades.magnet ?? 0) * 0.25) * (this.build?.guardReady ? 4 / 3 : 1 + starterAssist) * this.unitsPerPixel
+    const magnetRangeSq = magnetRange * magnetRange
+    const collectRadius = GEOM_COLLECT_RADIUS * this.unitsPerPixel + player.radius * 0.5
+    const collectRadiusSq = collectRadius * collectRadius
     const halfW = this.width * 0.5 - 16
     const halfH = this.height * 0.5 - 16
     for (const geom of this.geoms) {
@@ -3367,19 +2859,23 @@ export class GeometryWorld {
         continue
       }
       geom.phase += dt * 7.5
-      const dx = player.x - geom.x
-      const dy = player.y - geom.y
-      const distance = Math.max(1, length(dx, dy))
-      if (player.alive && distance < magnetRange) {
-        const pull = GEOM_MAGNET_PULL * (1.45 - distance / magnetRange)
-        geom.vx += dx / distance * pull * dt
-        geom.vy += dy / distance * pull * dt
+      let distSq = Number.POSITIVE_INFINITY
+      if (player.alive) {
+        const dx = player.x - geom.x
+        const dy = player.y - geom.y
+        distSq = dx * dx + dy * dy
+        if (distSq < magnetRangeSq) {
+          const distance = Math.max(1, Math.sqrt(distSq))
+          const pull = GEOM_MAGNET_PULL * (1.45 - distance / magnetRange)
+          geom.vx += dx / distance * pull * dt
+          geom.vy += dy / distance * pull * dt
+        }
       }
       geom.vx *= drag
       geom.vy *= drag
       geom.x = clamp(geom.x + geom.vx * dt, -halfW, halfW)
       geom.y = clamp(geom.y + geom.vy * dt, -halfH, halfH)
-      if (player.alive && distance < GEOM_COLLECT_RADIUS * this.unitsPerPixel + player.radius * 0.5) {
+      if (player.alive && distSq < collectRadiusSq) {
         this.collectGeom(geom, player.x, player.y)
       }
     }
@@ -3753,266 +3249,23 @@ export class GeometryWorld {
   }
 
   spawnWave(): void {
-    const first = this.enemies.length
-    const waveClock = this.difficultyClock()
-    this.beatSyncPending = false
-    sampleDifficulty(waveClock, this.difficulty)
-    const living = this.livingEnemyCount()
-    const available = Math.max(0, this.difficulty.cap - living)
-    const interval = this.difficulty.interval
-    const schedule = this.beat === null ? null : this.scheduleOnBeat(this.beat, interval)
-
-    let batch = this.difficulty.batch
-    if (schedule?.landingIsDownbeat) batch = Math.min(10, batch + 1)
-    const manifestChance = clamp((waveClock - 34) / 140, 0, 0.32)
-    this.spawnSequence += 1
-
-    // Choreographed canonical Geometry Wars set-pieces every 5th wave after 18s!
-    if (waveClock >= 18 && this.spawnSequence % 5 === 0 && available >= 4) {
-      const piece = this.setPieceCursor++ % 6
-      if (piece === 0) {
-        this.spawnFourCornerRush(this.wave % 2 === 0 ? 'spinner' : 'grunt', Math.min(3, Math.max(2, Math.floor(batch / 2))), available)
-      } else if (piece === 1 && waveClock >= 35) {
-        this.spawnRocketWallSweep(Math.min(available, 11, Math.max(7, batch + 4)))
-      } else if (piece === 2) {
-        this.spawnPerimeterRing(this.wave % 2 === 0 ? 'weaver' : 'grunt', Math.min(available, 10, Math.max(6, batch + 2)))
-      } else if (piece === 3 && waveClock >= 60) {
-        this.spawnTwinBlackholes()
-      } else if (piece === 4 && waveClock >= 65) {
-        this.spawnMutatorOutbreak(available)
-      } else if (piece === 5 && waveClock >= 65) {
-        this.spawnFormation('repulsar', Math.min(4, Math.max(2, Math.floor(batch / 2))))
-      } else if (waveClock >= 35) {
-        const snakes = Math.min(3, Math.max(2, Math.floor(this.wave / 3) + 1))
-        for (let s = 0; s < Math.min(snakes, available); s += 1) this.spawnEnemy('snake')
-      } else {
-        this.spawnFourCornerRush('grunt', 2, available)
-      }
-    } else if (waveClock >= 72 && this.spawnSequence % 8 === 0 && available >= 3 && this.difficulty.phase !== 'breather') {
-      this.spawnCrossfire(Math.min(available, batch), waveClock)
-    } else if (waveClock >= 28 && batch >= 2 && this.spawnSequence % 4 === 0) {
-      const kind = this.wave % 3 === 0 ? 'spinner' : this.wave % 3 === 1 ? 'grunt' : 'weaver'
-      const amount = Math.min(batch, available)
-      const firstCount = waveClock >= 90 ? Math.ceil(amount / 2) : amount
-      const anchor = this.spawnFormation(kind, firstCount)
-      if (anchor && firstCount < amount) this.spawnFormation(kind, amount - firstCount, anchor)
-    } else {
-      let remaining = available
-      for (let index = 0; index < batch && remaining > 0; index += 1) {
-        const kind = this.pickEnemy()
-        if (kind === 'rocket') {
-          remaining -= this.spawnRocketWallSweep(Math.min(5, remaining)).length
-        } else {
-          if (kind !== 'blackhole' && this.random() < manifestChance) this.spawnEnemyOnscreen(kind)
-          else this.spawnEnemy(kind)
-          remaining -= 1
-        }
-      }
-    }
-    this.spawnClock = schedule ? schedule.nextSpawnIn : interval * (0.78 + this.random() * 0.44)
-    if (first < this.enemies.length) this.onEnemyBatch?.(first, this.spawnSequence)
+    spawnWaveBatch(this as unknown as WaveDirectorContext)
   }
 
-  // One formation replaces a regular batch. The second group enters later so
-  // its approach can be read before the two groups converge.
-  private spawnCrossfire(count: number, clock: number): void {
-    const pattern = this.formationIndex++ % 4
-    const delay = Math.max(0.24, 0.78 - (clock - 72) * 0.002)
-    const first = Math.ceil(count / 2)
-    let anchor: Enemy | null
-    let support: EnemyKind
-    let remaining: number
-    if (pattern === 0) {
-      anchor = this.spawnEnemy('snake')
-      support = 'pouncer'
-      remaining = Math.min(3, count - 1)
-    } else if (pattern === 1) {
-      const start = this.enemies.length
-      anchor = this.spawnFormation('flanker', first)
-      for (let i = start; i < this.enemies.length; i++) this.enemies[i].phase = (i - start) % 2 * Math.PI
-      support = 'interceptor'
-      remaining = count - first
-    } else if (pattern === 2) {
-      anchor = this.spawnFormation('repulsar', Math.min(3, first))
-      support = 'grunt'
-      remaining = count - Math.min(3, first)
-    } else {
-      anchor = this.enemies.find(enemy => enemy.kind === 'blackhole' && !enemy.dead) ?? this.spawnEnemyOnscreen('blackhole')
-      support = 'weaver'
-      remaining = count - 1
-    }
-    const start = this.enemies.length
-    this.spawnFormation(support, remaining, pattern === 3 ? undefined : anchor ?? undefined)
-    for (let i = start; i < this.enemies.length; i++) {
-      const enemy = this.enemies[i]
-      enemy.spawnGrace = enemy.spawnTimer = 0.7 + delay + (i - start) * 0.08
-    }
-  }
-
-  // Canonical GW2 Waves Rocket Wall Sweep: lines up Rockets along one arena wall
-  // and streaks them straight across the grid!
   spawnRocketWallSweep(requested: number, sideOverride?: number): Enemy[] {
-    const living = this.enemies.reduce((count, other) => count + Number(!other.dead), 0)
-    const count = Math.min(requested, MAX_LIVE_ENEMIES - living)
-    if (count <= 0) return []
-    const side = sideOverride ?? Math.floor(this.random() * 4)
-    const halfW = this.width * 0.5 - 24
-    const halfH = this.height * 0.5 - 24
-    const spawned: Enemy[] = []
-    for (let i = 0; i < count; i += 1) {
-      const t = count === 1 ? 0 : (i / (count - 1)) * 2 - 1
-      let rx = 0
-      let ry = 0
-      let angle = 0
-      if (side === 0) {
-        rx = -halfW
-        ry = t * (halfH - 42)
-        angle = 0
-      } else if (side === 1) {
-        rx = halfW
-        ry = t * (halfH - 42)
-        angle = Math.PI
-      } else if (side === 2) {
-        rx = t * (halfW - 42)
-        ry = halfH
-        angle = -Math.PI * 0.5
-      } else {
-        rx = t * (halfW - 42)
-        ry = -halfH
-        angle = Math.PI * 0.5
-      }
-      if ((rx - this.player.x) ** 2 + (ry - this.player.y) ** 2 < (130 * this.unitsPerPixel) ** 2) continue
-      const rocket = this.spawnEnemy('rocket', rx, ry, false)
-      rocket.angle = angle
-      rocket.spawnGrace = rocket.spawnTimer = 0.68
-      spawned.push(rocket)
-    }
-    return spawned
+    return spawnRocketWallSweepFormation(this as unknown as WaveDirectorContext, requested, sideOverride)
   }
 
-  // Canonical GW2/3 Mutator Outbreak: 2 Mutators accompanied by a Pinwheel/Grunt flock!
   spawnMutatorOutbreak(available = MAX_LIVE_ENEMIES): void {
-    const living = this.enemies.reduce((count, other) => count + Number(!other.dead), 0)
-    const count = Math.min(8, available, MAX_LIVE_ENEMIES - living)
-    if (count < 2) return
-    this.spawnEnemyOnscreen('mutator')
-    this.spawnEnemyOnscreen('mutator')
-    for (let i = 0; i < count - 2; i += 1) {
-      this.spawnEnemy(i % 2 === 0 ? 'wanderer' : 'grunt', undefined, undefined, false)
-    }
-  }
-
-  private spawnFourCornerRush(kind: EnemyKind, perCorner: number, remaining: number): void {
-    const hw = this.width * 0.5 - 32
-    const hh = this.height * 0.5 - 32
-    const corners: readonly (readonly [number, number])[] = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]
-    for (const [cx, cy] of corners) {
-      if ((cx - this.player.x) ** 2 + (cy - this.player.y) ** 2 < SPAWN_MIN_DISTANCE ** 2) continue
-      for (let i = 0; i < perCorner; i += 1) {
-        if (remaining <= 0) return
-        const jitterX = (this.random() - 0.5) * 48
-        const jitterY = (this.random() - 0.5) * 48
-        const enemy = this.spawnEnemy(kind, cx + jitterX, cy + jitterY, false)
-        enemy.spawnGrace = enemy.spawnTimer = 0.72
-        remaining -= 1
-      }
-    }
-  }
-
-  private spawnPerimeterRing(kind: EnemyKind, count: number): void {
-    const ringRadius = Math.min(this.width, this.height) * 0.36
-    const maxX = this.width * 0.5 - 36
-    const maxY = this.height * 0.5 - 36
-    for (let i = 0; i < count; i += 1) {
-      const angle = (i / count) * Math.PI * 2 + this.elapsed * 0.3
-      const x = clamp(this.player.x + Math.cos(angle) * ringRadius, -maxX, maxX)
-      const y = clamp(this.player.y + Math.sin(angle) * ringRadius, -maxY, maxY)
-      if ((x - this.player.x) ** 2 + (y - this.player.y) ** 2 < (SPAWN_MIN_DISTANCE * 0.85) ** 2) continue
-      const enemy = this.spawnEnemy(kind, x, y, false)
-      enemy.spawnGrace = enemy.spawnTimer = ONSCREEN_SPAWN_GRACE
-    }
-  }
-
-  private spawnTwinBlackholes(): void {
-    const existing = this.enemies.reduce((count, e) => count + Number(!e.dead && e.kind === 'blackhole'), 0)
-    if (existing >= 2) return
-    const offsetX = this.width * 0.28
-    const offsetY = this.height * 0.24
-    const spots: readonly (readonly [number, number])[] = [[-offsetX, offsetY], [offsetX, -offsetY]]
-    for (const [sx, sy] of spots) {
-      if ((sx - this.player.x) ** 2 + (sy - this.player.y) ** 2 < SPAWN_MIN_DISTANCE ** 2) continue
-      const bh = this.spawnEnemy('blackhole', sx, sy, false)
-      bh.spawnGrace = bh.spawnTimer = 0.9
-    }
-  }
-
-  private spawnFormation(kind: EnemyKind, requested: number, opposite?: Enemy): Enemy | null {
-    const living = this.enemies.reduce((count, enemy) => count + (enemy.dead ? 0 : 1), 0)
-    const count = Math.min(requested, MAX_LIVE_ENEMIES - living)
-    if (count <= 0) return null
-    const safeOpposite = opposite && (opposite.x + this.player.x) ** 2 + (opposite.y + this.player.y) ** 2 >= SPAWN_MIN_DISTANCE ** 2
-    const anchor = safeOpposite ? this.spawnEnemy(kind, -opposite.x, -opposite.y) : this.spawnEnemy(kind)
-    const verticalEdge = Math.abs(anchor.x) > this.width * 0.5
-    const halfSpan = (verticalEdge ? this.height : this.width) * 0.5 - 40
-    const spacing = Math.min(44 * this.unitsPerPixel, halfSpan * 2 / Math.max(1, count - 1))
-    const center = clamp(verticalEdge ? anchor.y : anchor.x, -halfSpan + spacing * (count - 1) * 0.5, halfSpan - spacing * (count - 1) * 0.5)
-    for (let index = 0; index < count; index += 1) {
-      const along = center + (index - (count - 1) * 0.5) * spacing
-      const x = verticalEdge ? anchor.x : along
-      const y = verticalEdge ? along : anchor.y
-      const safe = (x - this.player.x) ** 2 + (y - this.player.y) ** 2 >= SPAWN_MIN_DISTANCE ** 2
-      const enemy = index === 0 ? anchor : safe ? this.spawnEnemy(kind, x, y) : this.spawnEnemy(kind)
-      if (safe) {
-        enemy.x = x
-        enemy.y = y
-      }
-      enemy.spawnGrace = enemy.spawnTimer = 0.7
-    }
-    return anchor
-  }
-
-  private scheduleOnBeat(beat: BeatState, interval: number): { nextSpawnIn: number; landingIsDownbeat: boolean } {
-    const halfBeat = beat.secondsPerBeat * 0.5
-    const halfBeats = Math.min(16, Math.max(1, Math.round(interval / halfBeat)))
-    const nextSpawnIn = beat.nextBeatIn + (halfBeats - 1) * halfBeat
-    const landingIsDownbeat =
-      halfBeats % 2 === 1 && (((beat.nextBeatIndex + (halfBeats - 1) / 2) % 4) + 4) % 4 === 0
-    return { nextSpawnIn, landingIsDownbeat }
+    spawnMutatorOutbreakFormation(this as unknown as WaveDirectorContext, available)
   }
 
   pickEnemy(): EnemyKind {
-    // 4-Phase Canonical Geometry Wars Roster Escalation:
-    // 0-15s: Pinwheels + Grunts -> 15-35s: +Weavers/Spinners -> 35-65s: +Snakes/Rockets -> 65s+: +Repulsors/Mutators/Gravity Wells
-    const waveClock = this.difficultyClock()
-    const poolSize =
-      waveClock >= 65 ? 9 :
-      waveClock >= 50 ? 8 :
-      waveClock >= 35 ? 7 :
-      waveClock >= 24 ? 5 :
-      waveClock >= 15 ? 4 : 3
-    if (waveClock >= 55 && this.random() < 0.14 && this.enemies.reduce((count, enemy) => count + Number(!enemy.dead && enemy.kind === 'blackhole'), 0) < 3) return 'blackhole'
-    if (waveClock > 72 && this.random() < 0.26) {
-      return this.random() < 1 / 3 ? 'flanker' : this.random() < 0.5 ? 'interceptor' : 'pouncer'
-    }
-    return ENEMY_SPAWN_POOL[Math.floor(this.random() * poolSize)]
+    return pickEnemyKind(this as unknown as WaveDirectorContext)
   }
 
   spawnEnemyOnscreen(kind: EnemyKind): Enemy {
-    const halfWidth = this.width * 0.5 - ONSCREEN_SPAWN_MARGIN
-    const halfHeight = this.height * 0.5 - ONSCREEN_SPAWN_MARGIN
-    for (let attempt = 0; attempt < ONSCREEN_SPAWN_ATTEMPTS; attempt += 1) {
-      const spawnX = (this.random() - 0.5) * halfWidth * 2
-      const spawnY = (this.random() - 0.5) * halfHeight * 2
-      const dx = spawnX - this.player.x
-      const dy = spawnY - this.player.y
-      if (dx * dx + dy * dy >= SPAWN_MIN_DISTANCE_ONSCREEN * SPAWN_MIN_DISTANCE_ONSCREEN) {
-        const enemy = this.spawnEnemy(kind, spawnX, spawnY)
-        enemy.spawnTimer = ONSCREEN_SPAWN_GRACE
-        enemy.spawnGrace = ONSCREEN_SPAWN_GRACE
-        return enemy
-      }
-    }
-    return this.spawnEnemy(kind)
+    return spawnEnemyOnscreenPos(this as unknown as WaveDirectorContext, kind)
   }
 
   spawnEnemy(kind: EnemyKind, x?: number, y?: number, allowArmor = true): Enemy {

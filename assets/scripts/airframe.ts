@@ -1,5 +1,6 @@
-import type { CoreKind, FlightPod, Echo, Well } from './flight-core.ts'
-export type FrameKind = 'lance' | 'shear' | 'relay'
+import type { CoreKind, FrameKind } from './core-types.ts'
+import type { FlightPod, Echo, Well } from './flight-core.ts'
+export type { FrameKind } from './core-types.ts'
 const FRAMES: readonly FrameKind[] = ['lance', 'shear', 'relay']
 export const FRAME_NAMES = {
   lance: '长枪', shear: '剪翼', relay: '星梭'

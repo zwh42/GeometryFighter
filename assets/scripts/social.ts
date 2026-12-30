@@ -65,6 +65,9 @@ export class SocialLink {
   readonly standings: ImageOverlay
   readonly target: ImageOverlay
   readonly viewer: string
+  private readonly standingsOverlay: readonly ImageOverlay[]
+  private readonly targetOverlay: readonly ImageOverlay[]
+  private static readonly EMPTY_OVERLAYS: readonly ImageOverlay[] = []
   private readonly host: RankingHost | null
   private frame = 0
   private lastTargetFrame = Number.NEGATIVE_INFINITY
@@ -78,6 +81,8 @@ export class SocialLink {
     this.viewer = this.available ? loadViewerToken(platform) : ''
     this.standings = { source: this.host?.canvas ?? null, revision: 0, ...STANDINGS_AREA }
     this.target = { source: this.host?.canvas ?? null, revision: 0, x: 0, y: 0, width: TARGET_WIDTH, height: TARGET_HEIGHT }
+    this.standingsOverlay = [this.standings]
+    this.targetOverlay = [this.target]
   }
 
   publishScore(mode: string, score: number): void {
@@ -138,9 +143,9 @@ export class SocialLink {
   }
 
   overlays(): readonly ImageOverlay[] {
-    if (!this.available) return []
-    if (this.standingsVisible) return [this.standings]
-    return this.playing ? [this.target] : []
+    if (!this.available) return SocialLink.EMPTY_OVERLAYS
+    if (this.standingsVisible) return this.standingsOverlay
+    return this.playing ? this.targetOverlay : SocialLink.EMPTY_OVERLAYS
   }
 
   private post(message: RankingMessage): void {

@@ -1,6 +1,5 @@
 import { CORES } from './flight-core.ts'
-import type { CoreKind } from './flight-core.ts'
-import type { Vector } from './simulation.ts'
+import type { CoreKind, Vector } from './core-types.ts'
 
 export const SORTIES = {
   gates: { goal: '穿过两道星门', reward: '主炮速射', color: '#57ffdf' },

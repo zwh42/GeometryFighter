@@ -57,22 +57,22 @@ float studs(vec2 p, float aa) {
 void main() {
   vec2 p = (vUv * 2.0 - 1.0) * uView.xy + uView.zw;
   vec2 eye = uShaft.zw;
-  vec2 extent = uShaft.xy - 26.0;
+  vec2 extent = max(uShaft.xy - 26.0, vec2(40.0));
   vec2 ray = p - eye;
-  vec2 reach = extent - sign(ray) * eye;
+  vec2 reach = max(extent - sign(ray) * eye, vec2(1.0));
   // Reciprocal distance along the ray. The first plane hit has the largest value.
   vec2 side = abs(ray) / reach;
-  float corner = (abs(ray.x) + abs(ray.y)) / (reach.x + reach.y - 84.0);
+  float corner = (abs(ray.x) + abs(ray.y)) / max(reach.x + reach.y - 84.0, 1.0);
   float invZ = max(max(side.x, side.y), corner);
   // An intermediate lip occludes the deeper wall as the eye moves.
   const float ledgeZ = 0.684;
   const float floorZ = 0.48;
   bool ledge = false;
   if (invZ < ledgeZ) {
-    extent -= 36.0;
-    reach -= 36.0;
+    extent = max(extent - 36.0, vec2(4.0));
+    reach = max(reach - 36.0, vec2(1.0));
     side = abs(ray) / reach;
-    corner = (abs(ray.x) + abs(ray.y)) / (reach.x + reach.y - 84.0);
+    corner = (abs(ray.x) + abs(ray.y)) / max(reach.x + reach.y - 84.0, 1.0);
     invZ = max(max(side.x, side.y), corner);
     ledge = invZ >= ledgeZ;
   }

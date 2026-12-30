@@ -1,5 +1,5 @@
-import type { BossKind } from './boss-run.ts'
-import type { Vector } from './simulation.ts'
+import type { BossKind, CoreKind, Vector } from './core-types.ts'
+export type { CoreKind } from './core-types.ts'
 
 // A core is a single interchangeable part. Every boss belongs to one family.
 export const CORES = {
@@ -11,7 +11,6 @@ export const CORES = {
   mirror:  { name: '镜像核心', color: '#92bcff', effect: '幻影战机每三轮同步齐射一次' },
   web:     { name: '雷网核心', color: '#b0f6ff', effect: '命中传导连锁电弧，剪翼多跳一次' }
 } as const
-export type CoreKind = keyof typeof CORES
 export const CORE_FROM_BOSS: Record<BossKind, CoreKind> = {
   swarm: 'hive', siege: 'hive', fan: 'hive',
   vortex: 'gravity', cage: 'gravity', orbit: 'gravity',

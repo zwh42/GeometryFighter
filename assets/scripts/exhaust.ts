@@ -45,6 +45,7 @@ export class ExhaustEmitter {
     nozzle = 0, separation = 0): void {
     const step = Math.max(0, Math.min(dt, 0.05))
     if (step === 0) return
+    const sparkDrag = this.count > 0 ? Math.exp(-1.7 * step) : 1
     for (let index = 0; index < this.count;) {
       const spark = this.sparks[index]
       spark.life -= step
@@ -56,9 +57,8 @@ export class ExhaustEmitter {
       }
       spark.x += spark.vx * step
       spark.y += spark.vy * step
-      const drag = Math.exp(-1.7 * step)
-      spark.vx *= drag
-      spark.vy *= drag
+      spark.vx *= sparkDrag
+      spark.vy *= sparkDrag
       index += 1
     }
     const speed = Math.hypot(player.vx, player.vy)

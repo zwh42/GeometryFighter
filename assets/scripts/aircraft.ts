@@ -68,7 +68,7 @@ const ENEMY: Record<Enemy['kind'], number> = {
 // One upload and draw for all seven fleets, including both scrolling charts.
 export class AircraftLayer {
   // 115 enemies + 220 shots + shadows, parts, player and scrolling maps.
-  readonly data = new Float32Array(512 * 6 * FLEET_STRIDE)
+  data = new Float32Array(512 * 6 * FLEET_STRIDE)
   vertices = 0
   before = 0
   paper = false
@@ -229,7 +229,14 @@ export class AircraftLayer {
   }
 
   private vertex(x: number, y: number, u: number, v: number, shade: number, opacity: number): void {
-    const buffer = this.data, offset = this.vertices++ * FLEET_STRIDE
+    const offset = this.vertices * FLEET_STRIDE
+    if (offset + FLEET_STRIDE > this.data.length) {
+      const next = new Float32Array(this.data.length * 2)
+      next.set(this.data)
+      this.data = next
+    }
+    this.vertices += 1
+    const buffer = this.data
     buffer[offset] = x
     buffer[offset+1] = y
     buffer[offset+2] = u

@@ -6,6 +6,8 @@ export const EFFECT_SAMPLE_RATE = COMBAT_SAMPLE_RATE
 
 const TAU = Math.PI * 2
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const BASE64_LUT = new Uint8Array(128)
+for (let i = 0; i < BASE64_ALPHABET.length; i += 1) BASE64_LUT[BASE64_ALPHABET.charCodeAt(i)] = i
 let shotPcm: Float32Array | null = null
 let explosionPcm: Float32Array | null = null
 
@@ -17,7 +19,7 @@ function decodePcm16(encoded: string): Float32Array {
   let lowByte = -1
   let sampleIndex = 0
   for (let index = 0; index < encoded.length - padding; index += 1) {
-    packed = (packed << 6) | BASE64_ALPHABET.indexOf(encoded[index])
+    packed = (packed << 6) | BASE64_LUT[encoded.charCodeAt(index)]
     bits += 6
     if (bits < 8) continue
     bits -= 8
@@ -161,7 +163,7 @@ export class SoundClip {
   // A short filtered reflection through the ship's structure. Walk backwards
   // to avoid feeding the delay back into itself.
   hull(delay: number, level: number): void {
-    const lag = frames(delay)
+    const lag = Math.max(1, frames(delay))
     for (let i = this.pcm.length - 1; i > lag; i--) {
       const j = i - lag
       this.pcm[i] += level * (this.pcm[j - 1] + 2 * this.pcm[j] + this.pcm[j + 1]) / 4
@@ -211,7 +213,8 @@ export class SoundClip {
   plume(start: number, duration: number, fromHz: number, toHz: number, level: number, rise: number): void {
     const offset = frames(start)
     const length = Math.min(frames(duration), this.pcm.length - offset)
-    const attack = frames(rise)
+    if (length <= 0) return
+    const attack = Math.max(1, frames(rise))
     let high = 0, low = 0
     let cutoff = 1 - Math.exp(-TAU * fromHz / EFFECT_SAMPLE_RATE)
     const bend = Math.pow((1 - Math.exp(-TAU * toHz / EFFECT_SAMPLE_RATE)) / cutoff, 1 / length)

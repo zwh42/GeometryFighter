@@ -1,8 +1,7 @@
-import type { CoreKind } from './flight-core.ts'
-import type { FrameKind } from './airframe.ts'
+import type { BossKind, CoreKind, FrameKind, Vector } from './core-types.ts'
 import { FIELD_RADIUS, DILATION_RADIUS } from './flight-core.ts'
 import { COLORS } from './design-tokens.ts'
-import type { Vector } from './simulation.ts'
+export type { BossKind } from './core-types.ts'
 
 export const BOSS_NAMES = {
   scissors: '裂空双剪',
@@ -30,7 +29,6 @@ export const BOSS_NAMES = {
   fission: '裂变母核',
   swarm: '蜂后'
 } as const
-export type BossKind = keyof typeof BOSS_NAMES
 
 export const FORMATIONS: Partial<Record<BossKind, number>> = {
   gate: 4, trace: 3, cage: 4, scissors: 2, rail: 2, fan: 3, avalanche: 5,
@@ -332,6 +330,8 @@ export class BossFight {
       }
     }
   }
+
+  private readonly lanceHitHazard: { ax: number; ay: number; bx: number; by: number; radius: number } = { ax: 0, ay: 0, bx: 0, by: 0, radius: 0 }
 
   layout(width: number, height: number, scale: number): void {
     this.unitsPerPixel = scale
@@ -770,7 +770,13 @@ export class BossFight {
   hitDamage(point: Vector, radius: number): 0 | 1 | 2 {
     if (this.phase === 'strike') {
       if (this.kind === 'lance') {
-        if (hazardTouches({ ax: this.previousX, ay: this.previousY, bx: this.x, by: this.y, radius: this.radius }, point, radius)) {
+        const h = this.lanceHitHazard
+        h.ax = this.previousX
+        h.ay = this.previousY
+        h.bx = this.x
+        h.by = this.y
+        h.radius = this.radius
+        if (hazardTouches(h, point, radius)) {
           return 2
         }
       } else {

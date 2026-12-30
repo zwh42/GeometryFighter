@@ -10,10 +10,11 @@
     "build:wechat": "node scripts/build-wechat.js",
     "build:audition": "node scripts/build-audio-audition.js",
     "build:itch": "node scripts/build-wechat.js --itch-demo",
-    "test": "node --test tests/*.test.js",
-    "check": "npm run check:js && npm run check:types",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/*.test.js",
+    "check": "npm run check:js && npm run check:types && npm run check:cycles",
     "check:js": "node scripts/check-js.js",
-    "check:types": "tsc --noEmit"
+    "check:types": "tsc --noEmit",
+    "check:cycles": "node scripts/check-cycles.js"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

@@ -1,4 +1,4 @@
-import type { BossKind } from './boss-run.ts'
+import type { BossKind } from './core-types.ts'
 import { SoundClip } from './combat-audio.ts'
 import type { Fragment } from './combat-audio.ts'
 

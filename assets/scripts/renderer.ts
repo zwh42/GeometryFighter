@@ -44,12 +44,9 @@ export interface DrawBatch {
   count: number
 }
 
-const rgbCache = new Map<string, number>()
-const colorBytes = new Uint8Array(4)
-const colorWord = new Uint32Array(colorBytes.buffer)
-colorBytes[0] = 1
-const IS_LITTLE_ENDIAN = colorWord[0] === 1
-colorBytes[0] = 0
+import { IS_LITTLE_ENDIAN, packRgb, parseHexRgb } from './color.ts'
+export { packRgb, parseHexRgb } from './color.ts'
+
 const circleCache = new Map<number, Float64Array>()
 const MIN_SEGMENT_LENGTH_SQUARED = 0.0001 * 0.0001
 
@@ -65,27 +62,6 @@ function circlePoints(quality: number): Float64Array {
   }
   circleCache.set(quality, points)
   return points
-}
-
-export function packRgb(r: number, g: number, b: number): number {
-  const cr = r < 0 ? 0 : r > 255 ? 255 : r | 0
-  const cg = g < 0 ? 0 : g > 255 ? 255 : g | 0
-  const cb = b < 0 ? 0 : b > 255 ? 255 : b | 0
-  if (IS_LITTLE_ENDIAN) return (cr | (cg << 8) | (cb << 16)) >>> 0
-  colorBytes[0] = cr
-  colorBytes[1] = cg
-  colorBytes[2] = cb
-  colorBytes[3] = 0
-  return colorWord[0]
-}
-
-export function parseHexRgb(hex: string): number {
-  const cached = rgbCache.get(hex)
-  if (cached !== undefined) return cached
-  const number = Number.parseInt(hex.startsWith('#') ? hex.slice(1) : hex, 16)
-  const packed = packRgb((number >> 16) & 255, (number >> 8) & 255, number & 255)
-  rgbCache.set(hex, packed)
-  return packed
 }
 
 export class VectorRenderer {
@@ -428,9 +404,16 @@ export class VectorRenderer {
         let stretch = speed * tailFactor
         if (stretch < 3.5) stretch = 3.5
         else if (stretch > 58) stretch = 58
-        const invSpeed = speed > 0.01 ? stretch / speed : stretch
-        const tailX = x - vx * invSpeed
-        const tailY = y - vy * invSpeed
+        let tailX: number
+        let tailY: number
+        if (speed > 0.01) {
+          const invSpeed = stretch / speed
+          tailX = x - vx * invSpeed
+          tailY = y - vy * invSpeed
+        } else {
+          tailX = x - stretch
+          tailY = y
+        }
         let halfW = pwidth[i] * (0.4 + ratio * 0.75) * 0.5
         if (halfW < 0.75) halfW = 0.75
         const cursor = idx * INSTANCE_WORDS
@@ -730,20 +713,29 @@ export class VectorRenderer {
     const color = this.color
     const alpha = this.alpha
     let cur = this.vertexCount * VERTEX_WORDS
-    const emit = (ax: number, ay: number, bx: number, by: number): void => {
-      const ox = -(by - ay) * invLen
-      const oy = (bx - ax) * invLen
-      data[cur] = ax + ox; data[cur + 1] = ay + oy; words[cur + 2] = color; data[cur + 3] = alpha
-      data[cur + 4] = bx + ox; data[cur + 5] = by + oy; words[cur + 6] = color; data[cur + 7] = alpha
-      data[cur + 8] = bx - ox; data[cur + 9] = by - oy; words[cur + 10] = color; data[cur + 11] = alpha
-      data[cur + 12] = ax + ox; data[cur + 13] = ay + oy; words[cur + 14] = color; data[cur + 15] = alpha
-      data[cur + 16] = bx - ox; data[cur + 17] = by - oy; words[cur + 18] = color; data[cur + 19] = alpha
-      data[cur + 20] = ax - ox; data[cur + 21] = ay - oy; words[cur + 22] = color; data[cur + 23] = alpha
-      cur += 24
-    }
-    emit(x0, y0, x1, y1)
-    emit(x1, y1, x2, y2)
-    emit(x2, y2, x0, y0)
+    let ox = -(y1 - y0) * invLen, oy = (x1 - x0) * invLen
+    data[cur] = x0 + ox; data[cur + 1] = y0 + oy; words[cur + 2] = color; data[cur + 3] = alpha
+    data[cur + 4] = x1 + ox; data[cur + 5] = y1 + oy; words[cur + 6] = color; data[cur + 7] = alpha
+    data[cur + 8] = x1 - ox; data[cur + 9] = y1 - oy; words[cur + 10] = color; data[cur + 11] = alpha
+    data[cur + 12] = x0 + ox; data[cur + 13] = y0 + oy; words[cur + 14] = color; data[cur + 15] = alpha
+    data[cur + 16] = x1 - ox; data[cur + 17] = y1 - oy; words[cur + 18] = color; data[cur + 19] = alpha
+    data[cur + 20] = x0 - ox; data[cur + 21] = y0 - oy; words[cur + 22] = color; data[cur + 23] = alpha
+    cur += 24
+    ox = -(y2 - y1) * invLen; oy = (x2 - x1) * invLen
+    data[cur] = x1 + ox; data[cur + 1] = y1 + oy; words[cur + 2] = color; data[cur + 3] = alpha
+    data[cur + 4] = x2 + ox; data[cur + 5] = y2 + oy; words[cur + 6] = color; data[cur + 7] = alpha
+    data[cur + 8] = x2 - ox; data[cur + 9] = y2 - oy; words[cur + 10] = color; data[cur + 11] = alpha
+    data[cur + 12] = x1 + ox; data[cur + 13] = y1 + oy; words[cur + 14] = color; data[cur + 15] = alpha
+    data[cur + 16] = x2 - ox; data[cur + 17] = y2 - oy; words[cur + 18] = color; data[cur + 19] = alpha
+    data[cur + 20] = x1 - ox; data[cur + 21] = y1 - oy; words[cur + 22] = color; data[cur + 23] = alpha
+    cur += 24
+    ox = -(y0 - y2) * invLen; oy = (x0 - x2) * invLen
+    data[cur] = x2 + ox; data[cur + 1] = y2 + oy; words[cur + 2] = color; data[cur + 3] = alpha
+    data[cur + 4] = x0 + ox; data[cur + 5] = y0 + oy; words[cur + 6] = color; data[cur + 7] = alpha
+    data[cur + 8] = x0 - ox; data[cur + 9] = y0 - oy; words[cur + 10] = color; data[cur + 11] = alpha
+    data[cur + 12] = x2 + ox; data[cur + 13] = y2 + oy; words[cur + 14] = color; data[cur + 15] = alpha
+    data[cur + 16] = x0 - ox; data[cur + 17] = y0 - oy; words[cur + 18] = color; data[cur + 19] = alpha
+    data[cur + 20] = x2 - ox; data[cur + 21] = y2 - oy; words[cur + 22] = color; data[cur + 23] = alpha
     this.vertexCount += 18
     this.stats.vertices += 18
     this.stats.triangles += 6
@@ -1821,7 +1813,7 @@ export class VectorRenderer {
   }
 
   polygon(points: readonly number[], x = 0, y = 0, scale = 1, rotation = 0, fill = true, stroke = true): void {
-    const count = points.length / 2
+    const count = points.length >> 1
     if (count < 2) return
     const cos = Math.cos(rotation)
     const sin = Math.sin(rotation)
@@ -1865,7 +1857,7 @@ export class VectorRenderer {
   }
 
   polyline(points: readonly number[], joints = false): void {
-    const count = points.length / 2
+    const count = points.length >> 1
     if (count < 2) return
     for (let index = 0; index + 1 < count; index += 1) {
       this.segment(points[index * 2], points[index * 2 + 1], points[index * 2 + 2], points[index * 2 + 3])

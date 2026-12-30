@@ -3,6 +3,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { BLACKHOLE_ERUPT_PROTONS, GeometryWorld, PLAYER_CRUISE_SPEED, PLAYER_DRAG, MAX_BULLETS, MAX_LIVE_ENEMIES, ONSCREEN_SPAWN_GRACE, ONSCREEN_SPAWN_MARGIN, SPAWN_MIN_DISTANCE_ONSCREEN, SPINNER_CHILD_COUNT, SUPER_DURATIONS, SUPPORT_GAP, SUPPLY_HITS, normalizeInto, snakeSegmentRadius, SPAWN_MIN_DISTANCE, MAX_SUPPLIES, MAX_GEOMS, MAX_MULTIPLIER, MAX_SCORE } = require('../assets/scripts/simulation.ts')
+const { spawnFormation } = require('../assets/scripts/simulation-waves.ts')
 const { ENEMY_ART_COLOR, SUPER_EVENT_ART } = require('../assets/scripts/design-tokens.ts')
 const { sampleDifficulty } = require('../assets/scripts/progression.ts')
 
@@ -1204,20 +1205,20 @@ test('formations share an edge, keep their warning window and respect player saf
     world.seed = seed
     world.player.x = (seed % 3 - 1) * world.width * 0.4
     world.player.y = (seed % 5 - 2) * world.height * 0.2
-    world.spawnFormation('grunt', 7)
+    spawnFormation(world, 'grunt', 7)
     assert.equal(world.enemies.length, 7)
     assert.ok(world.enemies.every(e => e.kind === 'grunt' && e.spawnGrace === 0.7 && e.spawnTimer === 0.7))
     assert.ok(world.enemies.every(e => Math.hypot(e.x-world.player.x, e.y-world.player.y) >= SPAWN_MIN_DISTANCE))
   }
   const world = new GeometryWorld()
   world.reset()
-  world.spawnFormation('weaver', 7)
+  spawnFormation(world, 'weaver', 7)
   const first = world.enemies[0]
   const vertical = Math.abs(first.x) > world.width/2
   assert.ok(world.enemies.every(e => vertical ? e.x === first.x : e.y === first.y))
   const along = world.enemies.map(e => vertical ? e.y : e.x)
   assert.equal(new Set(along).size, 7)
-  world.spawnFormation('spinner', 200)
+  spawnFormation(world, 'spinner', 200)
   assert.equal(world.enemies.length, MAX_LIVE_ENEMIES)
 })
 

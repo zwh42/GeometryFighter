@@ -1,11 +1,11 @@
 import { BOSS_LEVELS, STRIKE_TRAVEL, renderBoss } from './boss-audio.ts'
 import type { BossCue } from './boss-audio.ts'
-import type { BossKind } from './boss-run.ts'
+import type { BeatState, BossKind, InnerAudioContext, MusicHost, ShotKind } from './core-types.ts'
 import { BEATMAPS } from './beatmaps.ts'
 import { EFFECT_SAMPLE_RATE, toneSamples } from './combat-audio.ts'
-import type { ShotKind } from './simulation.ts'
 import { IMPACT, SOUND_BANK } from './sound-bank.ts'
 import type { Cue } from './sound-bank.ts'
+export type { BeatState, MusicHost } from './core-types.ts'
 
 const MUSIC_NOTES = [110, 110, 164.81, 130.81, 110, 220, 146.83, 164.81] as const
 const MUSIC_STEP_SECONDS = 0.36
@@ -46,7 +46,7 @@ const MUSIC_REROTATE_GUARD_SECONDS = 1
 const BEAT_SNAP_SECONDS = 0.12
 // Keeps beat indices positive so a simple % 4 still identifies downbeats.
 const BEAT_INDEX_BASE = 4096
-const MAX_CACHED_BUFFERS = 48
+const MAX_CACHED_BUFFERS = 96
 // Slight variations on repeated transients without duplicating PCM or advancing the music RNG.
 const STRIKE_GROUPS = new Set(['shot', 'explosion', 'hit', 'block', 'lightning'])
 const STRIKE_RATES = [1, 0.975, 1.017, 0.992, 1.032, 0.982, 1.009]
@@ -65,14 +65,6 @@ interface MusicHistory {
   readonly played: readonly string[]
 }
 
-export interface MusicHost {
-  readonly tracks?: readonly string[]
-  createInnerAudioContext?(): InnerAudioContext
-  loadSubpackage?(options: { readonly name: string; readonly success: () => void }): void
-  getStorageSync?(key: string): string
-  setStorageSync?(key: string, value: string): void
-}
-
 function loadMusicHistory(host?: MusicHost): MusicHistory {
   try {
     const raw = host?.getStorageSync?.(MUSIC_HISTORY_KEY)
@@ -84,25 +76,6 @@ function loadMusicHistory(host?: MusicHost): MusicHistory {
     }
   } catch { /* Storage may be unavailable or contain invalid JSON. */ }
   return { opening: '', played: [] }
-}
-
-export interface BeatState {
-  readonly secondsPerBeat: number
-  readonly nextBeatIn: number
-  // Index of the upcoming beat boundary; index % 4 === 0 marks a downbeat.
-  readonly nextBeatIndex: number
-}
-
-interface InnerAudioContext {
-  loop: boolean
-  autoplay: boolean
-  volume: number
-  src: string
-  play?(): void
-  pause?(): void
-  readonly currentTime?: number
-  readonly duration?: number
-  onEnded?(callback: () => void): void
 }
 
 interface Voice {
@@ -179,6 +152,11 @@ export class Synth {
   private focusUntil = 0
   private lockUntil = 0
   private lastRotateGuardAt = -Infinity
+  private readonly beatScratch: { secondsPerBeat: number; nextBeatIn: number; nextBeatIndex: number } = {
+    secondsPerBeat: MUSIC_STEP_SECONDS,
+    nextBeatIn: MUSIC_STEP_SECONDS,
+    nextBeatIndex: 0
+  }
   private lastSynthTime: number | null = null
   private timeline = 0
   private paused = false
@@ -323,6 +301,7 @@ export class Synth {
         if (this.paused !== paused) this.syncContextState()
       }, () => {
         this.contextTransitionPending = false
+        if (this.paused !== paused) this.syncContextState()
       })
     } catch {
       this.contextTransitionPending = false
@@ -404,16 +383,16 @@ export class Synth {
     const played = this.musicHistory?.played
     const track = played?.[played.length - 1]
     if (!track) return null
-    const beatmap = BEATMAPS[track.replace(/^music\//, '')]
+    const key = track.startsWith('music/') ? track.slice(6) : track
+    const beatmap = BEATMAPS[key]
     if (!beatmap) return null
     const secondsPerBeat = 60 / beatmap.bpm
     const nextBeatIndex = Math.floor((this.musicPosition - beatmap.offset) / secondsPerBeat) + 1 + BEAT_INDEX_BASE
     const nextBeatAt = beatmap.offset + (nextBeatIndex - BEAT_INDEX_BASE) * secondsPerBeat
-    return {
-      secondsPerBeat,
-      nextBeatIn: Math.max(0, nextBeatAt - this.musicPosition),
-      nextBeatIndex
-    }
+    this.beatScratch.secondsPerBeat = secondsPerBeat
+    this.beatScratch.nextBeatIn = Math.max(0, nextBeatAt - this.musicPosition)
+    this.beatScratch.nextBeatIndex = nextBeatIndex
+    return this.beatScratch
   }
 
   boss(kind: BossKind, cue: BossCue, seconds = 0, enraged = false, pan = 0): void {

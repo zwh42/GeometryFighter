@@ -126,10 +126,16 @@ export class XhsPlatform extends WebCanvasPlatform {
 
   override onResize(listener: () => void): void {
     const { api, client } = this.session
+    let resizeSeq = 0
     const refresh = async () => {
+      const seq = ++resizeSeq
       listener()
       if (client >= 9490 && api?.getWindowInfo) {
-        try { this.info = await api.getWindowInfo() } catch { return }
+        try {
+          const next = await api.getWindowInfo()
+          if (seq !== resizeSeq) return
+          this.info = next
+        } catch { return }
         listener()
       }
     }

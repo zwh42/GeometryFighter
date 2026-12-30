@@ -3,45 +3,17 @@
 // live in flat Structure-of-Arrays Float32Arrays and render as single-record
 // GPU tapered sparks, starburst flares, and analytic shockwave rings.
 
+import { companionFireworkRgb, hexToRgb } from './color.ts'
+import type { RgbTuple } from './color.ts'
 import type { VectorRenderer } from './renderer.ts'
+export { companionFireworkRgb, hexToRgb } from './color.ts'
+export type { RgbTuple } from './color.ts'
 
 export const FIREWORK_CAPACITY = 2048
 const SHARD_CAPACITY = 192
 const FLARE_CAPACITY = 64
 const SHOCKWAVE_CAPACITY = 36
 const POPUP_CAPACITY = 44
-
-export interface RgbTuple {
-  readonly r: number
-  readonly g: number
-  readonly b: number
-}
-
-const HEX_RGB_CACHE = new Map<string, RgbTuple>()
-
-export function hexToRgb(hex: string): RgbTuple {
-  let cached = HEX_RGB_CACHE.get(hex)
-  if (cached) return cached
-  const clean = hex.startsWith('#') ? hex.slice(1) : hex
-  const value = Number.parseInt(clean, 16)
-  cached = { r: (value >> 16) & 255, g: (value >> 8) & 255, b: value & 255 }
-  HEX_RGB_CACHE.set(hex, cached)
-  return cached
-}
-
-// Geometry Wars dual-hue firework companion palette: pairs each primary neon
-// color with a hot secondary hue so explosions bloom as multi-tone pyrotechnics.
-export function companionFireworkRgb(hex: string): RgbTuple {
-  const key = hex.toLowerCase()
-  if (key === '#43f6ff' || key === '#42efff') return { r: 74, g: 130, b: 255 } // cyan -> electric cobalt
-  if (key === '#ff48ed') return { r: 255, g: 205, b: 85 } // magenta -> hot gold
-  if (key === '#73ff80' || key === '#4dff67') return { r: 215, g: 255, b: 78 } // green -> neon lime
-  if (key === '#9d61ff' || key === '#aa9aff') return { r: 255, g: 82, b: 224 } // violet -> electric pink
-  if (key === '#ffe45c' || key === '#ffb45c' || key === '#ff9f2f') return { r: 255, g: 76, b: 54 } // gold/orange -> molten crimson
-  if (key === '#ff506d' || key === '#ff554d' || key === '#ff6658') return { r: 255, g: 196, b: 64 } // crimson -> solar amber
-  if (key === '#d8ff7a' || key === '#b9ff36') return { r: 66, g: 239, b: 255 } // lime -> cyan
-  return { r: 255, g: 228, b: 120 }
-}
 
 export interface GravitySource {
   readonly x: number
@@ -452,13 +424,13 @@ export class FireworkEffects {
 
     // Update geometric shatter shards.
     let shardWrite = 0
+    const shardDrag = this.shards.length > 0 ? Math.exp(-3.4 * dt) : 1
     for (let i = 0; i < this.shards.length; i += 1) {
       const shard = this.shards[i]
       shard.life -= dt
       if (shard.life <= 0) continue
-      const drag = Math.exp(-3.4 * dt)
-      shard.vx *= drag
-      shard.vy *= drag
+      shard.vx *= shardDrag
+      shard.vy *= shardDrag
       shard.x += shard.vx * dt
       shard.y += shard.vy * dt
       shard.angle += shard.spin * dt
@@ -491,12 +463,13 @@ export class FireworkEffects {
 
     // Update world-space vector popups.
     let popupWrite = 0
+    const popupDrag = this.popups.length > 0 ? Math.exp(-2.8 * dt) : 1
     for (let i = 0; i < this.popups.length; i += 1) {
       const popup = this.popups[i]
       popup.life -= dt
       if (popup.life <= 0) continue
       popup.y += popup.vy * dt
-      popup.vy *= Math.exp(-2.8 * dt)
+      popup.vy *= popupDrag
       this.popups[popupWrite++] = popup
     }
     this.popups.length = popupWrite
