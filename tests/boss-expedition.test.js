@@ -269,10 +269,11 @@ test('geometric bosses construct destructible sub-parts, stagger on armor break,
     for (let i = 0; i < 25; i++) world.update(1 / 60, idle)
     assert.ok(boss.bullets.length > 0 || kind === 'lance', `${kind} fires geometric projectiles`)
 
-    // Destroying all sub-parts releases salvage and staggers the boss core open.
+    // Destroying all sub-parts releases salvage, converts cleared boss bullets, and staggers the boss core open.
     boss.phase = 'warning'
     boss.timer = 1.2
     const initialCore = boss.health
+    const liveBossBullets = boss.bullets.filter(b => !b.dead).length
     for (const part of boss.parts) {
       part.health = 1
       world.bullets = [{ x: part.x, y: part.y, radius: 4, vx: 100, vy: 0, angle: 0, life: 1, kind: 'bullet', source: 'player', target: null }]
@@ -282,7 +283,8 @@ test('geometric bosses construct destructible sub-parts, stagger on armor break,
     assert.equal(boss.phase, 'open')
     assert.equal(boss.armorBroken, true)
     assert.ok(boss.health < initialCore, 'breaking parts splashes damage into core HP')
-    assert.equal(world.geoms.length, boss.parts.length * 5)
+    assert.equal(world.geoms.filter(g => !g.noHeal).length, boss.parts.length * 5)
+    assert.equal(world.geoms.filter(g => g.noHeal).length, Math.min(8, liveBossBullets))
     assert.equal(world.weaponPickups.length, 0)
 
     // Rendering every geometric boss in instanced & direct modes succeeds cleanly.

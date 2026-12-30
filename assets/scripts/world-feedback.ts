@@ -178,6 +178,28 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       ctx.effects.spawnFlare(event.x, event.y, 34, event.color, 0.14, 0.75)
       ctx.showMessage(event.text, event.color, 1.2)
       ctx.synth.cue(lost ? 'shieldBreak' : 'block')
+    } else if (event.kind === 'fault_surge') {
+      ctx.hudClock = 0
+      ctx.effects.spawnFirework({
+        x: event.x, y: event.y, color: COLORS.gold, secondaryColor: COLORS.orange,
+        count: 26, minSpeed: 120, maxSpeed: 390, duration: 0.45, width: 3.2, bounce: false
+      })
+      ctx.effects.spawnShockwave({
+        x: event.x, y: event.y, radius: 14, speed: 440, life: 0.4,
+        strength: 22, color: COLORS.gold, bandWidth: 10
+      })
+      ctx.effects.spawnFlare(event.x, event.y, 52, COLORS.gold, 0.18, 1.05)
+      if (event.text) ctx.showMessage(event.text, COLORS.gold, 1.15)
+      ctx.synth.cue('powerUp', 0, pan)
+    } else if (event.kind === 'rally') {
+      ctx.hudClock = 0
+      ctx.effects.spawnShockwave({
+        x: event.x, y: event.y, radius: 14, speed: 360, life: 0.34,
+        strength: 18, color: COLORS.green, bandWidth: 9
+      })
+      ctx.effects.spawnFlare(event.x, event.y, 44, COLORS.green, 0.16, 0.95)
+      if (event.text) ctx.showMessage(event.text, COLORS.green, 0.95)
+      ctx.synth.cue('recharge', 0, pan)
     } else if (event.kind === 'build_refit') {
       const { x, y, color } = event
       const rgb = hexToRgb(color)
@@ -277,6 +299,13 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       else ctx.synth.cue('warning')
     } else if (event.kind === 'slip_counter') {
       ctx.hudClock = 0
+      if (event.amount >= 2) {
+        ctx.effects.spawnShockwave({
+          x: event.x, y: event.y, radius: 12, speed: 290, life: 0.28,
+          strength: 14, color: BUILD_GOLD, bandWidth: 7
+        })
+        ctx.effects.spawnPopup(event.x, event.y + 16, `擦弹 ×${event.amount}`, BUILD_GOLD, 1.0, 0.75)
+      }
       ctx.synth.cue('counter')
     } else if (event.kind === 'boss_defeat') {
       const rgb = hexToRgb(event.color)
@@ -329,9 +358,17 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
     } else if (event.kind === 'geom') {
       ctx.effects.spawnFirework({
         x: event.x, y: event.y, color: event.color,
-        secondaryColor: COLORS.cyan, count: event.color === BUILD_GOLD ? 7 : 5, minSpeed: 70, maxSpeed: 190, duration: 0.28, width: 3.0, bounce: false
+        secondaryColor: COLORS.cyan, count: event.color === BUILD_GOLD || event.color === COLORS.gold ? 8 : 5, minSpeed: 70, maxSpeed: 190, duration: 0.28, width: 3.0, bounce: false
       })
       streak = Math.max(streak, event.amount)
+    } else if (event.kind === 'geom_temper') {
+      ctx.effects.spawnFlare(event.x, event.y, 28, COLORS.gold, 0.12, 0.9)
+      ctx.effects.spawnFirework({
+        x: event.x, y: event.y, color: COLORS.gold, secondaryColor: COLORS.white,
+        count: Math.min(18, 6 + event.amount * 2), minSpeed: 65, maxSpeed: 220, duration: 0.3, width: 2.8, bounce: false
+      })
+      if (event.text) ctx.effects.spawnPopup(event.x, event.y + 14, '淬炼 ×3', COLORS.gold, 1.0, 0.78)
+      ctx.synth.cue('pickup', 0, pan)
     } else if (event.kind === 'milestone') {
       if (ctx.world.expedition?.boss) {
         ctx.synth.cue('milestone')
@@ -416,11 +453,17 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
     } else if (event.kind === 'deflect') {
       ctx.effects.spawnFirework({
         x: event.x, y: event.y, color: REPULSAR_SHIELD_ART.color, secondaryColor: COLORS.white,
-        count: 10, minSpeed: 180, maxSpeed: 420, duration: 0.24, width: 3.2,
+        count: event.text ? 18 : 10, minSpeed: 180, maxSpeed: 420, duration: 0.24, width: 3.2,
         angle: event.angle, spread: 1.35, bounce: false
       })
-      ctx.effects.spawnFlare(event.x, event.y, 24, REPULSAR_SHIELD_ART.color, 0.08, 0.9)
-      ctx.synth.cue('deflect', 0, pan)
+      ctx.effects.spawnFlare(event.x, event.y, event.text ? 34 : 24, REPULSAR_SHIELD_ART.color, 0.08, 0.9)
+      if (event.text) {
+        ctx.effects.spawnShatter(event.x, event.y, 18, REPULSAR_SHIELD_ART.color, 6, 220)
+        ctx.effects.spawnPopup(event.x, event.y + 14, event.text, REPULSAR_SHIELD_ART.color, 1.0, 0.75)
+        ctx.synth.cue('shieldBreak', 0, pan)
+      } else {
+        ctx.synth.cue('deflect', 0, pan)
+      }
     } else if (event.kind === 'mutate') {
       const rgb = hexToRgb(MUTATED_ART.color)
       ctx.effects.spawnFirework({

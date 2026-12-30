@@ -191,14 +191,16 @@ export interface Geom extends Vector {
   life: number
   phase: number
   dead: boolean
+  tempered?: boolean
+  noHeal?: boolean
 }
 
 export type WorldEventKind =
   | 'shoot' | 'hit' | 'pierce' | 'kill' | 'hull_hit' | 'hull_repair' | 'death' | 'wave'
   | 'blackhole' | 'supply' | 'super' | 'eruption' | 'supernova'
-  | 'geom' | 'shield' | 'wall' | 'milestone'
+  | 'geom' | 'geom_temper' | 'shield' | 'wall' | 'milestone'
   | 'mine' | 'mutate' | 'deflect' | 'singularity'
-  | 'pickup' | 'lightning' | 'split' | 'resonance' | 'build_refit' | 'build_shot' | 'build_fault' | 'build_lost' | 'slip_counter'
+  | 'pickup' | 'lightning' | 'split' | 'resonance' | 'build_refit' | 'build_shot' | 'build_fault' | 'build_lost' | 'fault_surge' | 'slip_counter' | 'rally'
   | 'flight_target' | 'gate_pass' | 'flight_reward'
   | 'core_trigger' | 'boost' | 'boss_lock' | 'boss_strike'
   | 'boss_part' | 'boss_phase' | 'boss_warning' | 'boss_defeat' | 'boss_firework'

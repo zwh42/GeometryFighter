@@ -202,7 +202,9 @@ export function renderHullWarningLayer(ctx: HudRenderContext, renderer: VectorRe
   hint.y = y - 19
   title.setText(hull === 1 ? '危急 · 仅剩 1 点血量' : '血量过低 · 剩余 2 点')
   title.setColor('#fff2ef')
-  hint.setText(ctx.world.repairDelay > 0 ? '拾取碎片，避开攻击后回血' : '拾取绿色碎片回血')
+  hint.setText(ctx.world.repairDelay > 0
+    ? (ctx.world.rallyTimer > 0 ? '近战击破或避伤后回血' : '拾取碎片，避开攻击后回血')
+    : '拾取绿色碎片回血')
   hint.setColor('#81ffb9')
   renderer.setColor('#290812', 218 * alpha)
   renderer.rectFill(-200, y - 44, 400, 88)
@@ -435,7 +437,8 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
     hull.y = metersY
     hull.setColor(world.hull <= 2 ? COLORS.red : COLORS.white)
     const repair = !world.hullDamaged || !world.player.alive ? ''
-      : world.repairDelay > 0 && world.repairFragments === HULL_REPAIR_COST ? ` · 避伤 ${Math.ceil(world.repairDelay)}秒`
+      : world.repairDelay > 0 && world.repairFragments === HULL_REPAIR_COST
+        ? (world.rallyTimer > 0 ? ` · 避伤 ${Math.ceil(world.repairDelay)}秒 · 近战夺回` : ` · 避伤 ${Math.ceil(world.repairDelay)}秒`)
       : ` · 修复 ${world.repairFragments}/${HULL_REPAIR_COST}`
     const condition = world.hull === 1 ? '危急' : world.hull === 2 ? '低血量' : '血量'
     hull.setText(`${condition} ${world.hull}/${world.maxHull}${repair}`)
@@ -473,15 +476,17 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
     systems.y = metersY - (weaponLabel.visible ? 96 : 48)
     const slipping = build.slipCooldown > build.slipInterval - 0.8
     const fault = build.fault
-    systems.setColor(fault ? COLORS.orange : slipping ? '#c4fff0' : BUILD_TEAL)
+    const surge = build.faultSurge > 0
+    systems.setColor(fault ? COLORS.orange : surge ? COLORS.gold : slipping ? '#c4fff0' : BUILD_TEAL)
     const coaching = build.pod?.away && !build.returns ? '折返增强脉冲' :
       build.maneuvers ? '' : build.frame === 'shear' ? '横切瞄准线' : build.frame === 'lance' ? '稳住瞄准' : '驶离尾梭'
-    const slip = slipping ? '擦弹反击' : !world.expedition?.boss ? coaching :
+    const slip = slipping ? (build.slipStreak >= 2 ? `擦弹连击 ×${build.slipStreak}` : '擦弹反击') : !world.expedition?.boss ? coaching :
       build.slipCooldown > 0 ? `擦弹冷却 ${Math.ceil(build.slipCooldown)} 秒` :
         world.player.invulnerable > 0 || build.counter ? '' : '擦弹就绪'
+    const overdrive = surge ? `超频 ${Math.ceil(build.faultSurge)}秒` : ''
     systems.setText(fault
-      ? `${fault.name}抢修 · 碎片 ${fault.collected}/${FIELD_REPAIR_COST} · ${Math.ceil(fault.remaining)} 秒后脱落`
-      : `火控 ${build.fire}   装甲 ${build.plates}/${build.armor}   ${build.modStatus()}   ${slip}`.trim())
+      ? `${fault.name}抢修 · 碎片 ${fault.collected}/${FIELD_REPAIR_COST} · ${Math.ceil(fault.remaining)} 秒后脱落 · 高压泄流`
+      : `火控 ${build.fire}   装甲 ${build.plates}/${build.armor}   ${build.modStatus()}   ${overdrive}   ${slip}`.replace(/\s{4,}/g, '   ').trim())
   }
   const coreStatus = ctx.labelOf('coreStatus')
   coreStatus.visible = !!(fighting && !panelVisible && !choosingNow && build?.core)
@@ -616,7 +621,7 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
       const next = run.routeBoss(i === 1)
       const spec = ROUTE_CARDS[i]
       const fit = frame && FRAME_FITS[frame].includes(card)
-      const risk = i ? '高危弹幕 · 故障需抢修 · 首领双倍分' : '无故障 · ' + (world.hullDamaged ? '修复 1 点血量' : '机体完好')
+      const risk = i ? '高危弹幕 · 故障泄流增伤 · 首领双倍分' : '无故障 · ' + (world.hullDamaged ? '修复 1 点血量' : '机体完好')
       const prefix = ctx.platform.touchFirst ? '' : (i + 1) + '   '
       route.setText(prefix + spec.title + '   ' + world.bossName(next) + '   ' + (i ? RUSH_SECONDS : BOSS_WAVE_INTERVAL) + ' 秒后迎战')
       route.setColor(spec.color)

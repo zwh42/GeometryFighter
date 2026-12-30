@@ -494,7 +494,12 @@ export function renderCombatEntities(ctx: CombatRenderContext, renderer: VectorR
     const glow = repairing ? COLORS.green : salvage ? BUILD_GOLD : GEOM_ART.glow
     const core = repairing || salvage ? glow : GEOM_ART.core
     renderer.setWidth(GEOM_ART.coreWidth * 1.35)
-    for (const geom of ctx.world.geoms) if (!geom.dead) drawGeom(renderer, geom, glow, core)
+    for (const geom of ctx.world.geoms) {
+      if (geom.dead) continue
+      const gGlow = geom.tempered ? COLORS.gold : geom.noHeal && repairing && !ctx.world.build?.fault ? COLORS.cyan : glow
+      const gCore = geom.tempered ? COLORS.white : geom.noHeal && repairing && !ctx.world.build?.fault ? COLORS.cyan : core
+      drawGeom(renderer, geom, gGlow, gCore)
+    }
   }
   for (const pickup of ctx.world.weaponPickups) {
     if (!pickup.dead) {
@@ -705,10 +710,15 @@ function drawAimReticle(ctx: CombatRenderContext, renderer: VectorRenderer, targ
 function drawGeom(renderer: VectorRenderer, geom: Geom, glow: string, core: string): void {
   const blink = geom.life < 2 ? 0.35 + Math.abs(Math.sin(geom.phase * 2.2)) * 0.65 : 1
   const alpha = (blink * 245) | 0
-  renderer.setColor(glow, (blink * 120) | 0)
-  renderer.glowOrb(geom.x, geom.y, GEOM_ART.radius * 2.4, 0.35, 0.8)
+  const radius = geom.tempered ? GEOM_ART.radius * 1.32 : GEOM_ART.radius
+  renderer.setColor(glow, (blink * (geom.tempered ? 165 : 120)) | 0)
+  renderer.glowOrb(geom.x, geom.y, radius * 2.4, 0.35, 0.8)
   renderer.setColor(core, alpha)
-  renderer.neonSquare(geom.x, geom.y, GEOM_ART.radius, geom.phase * 0.65, 0.52)
+  renderer.neonSquare(geom.x, geom.y, radius, geom.phase * 0.65, 0.52)
+  if (geom.tempered) {
+    renderer.setColor(COLORS.gold, alpha)
+    renderer.neonSquare(geom.x, geom.y, radius * 0.62, -geom.phase * 0.95 + Math.PI * 0.25, 0.72)
+  }
 }
 
 function drawPlayerPath(renderer: VectorRenderer, flat: readonly number[], stroke: number, player: { x: number; y: number; angle: number }, coreMix: number): void {
@@ -750,6 +760,12 @@ function drawPlayer(ctx: CombatRenderContext, renderer: VectorRenderer): void {
         hasNearbyShot = true
         break
       }
+    }
+    if (build.faultOverdrive) {
+      const pulse = 0.85 + 0.15 * Math.sin(ctx.time * 18)
+      const color = build.fault ? COLORS.orange : COLORS.gold
+      renderer.setColor(color, (165 * pulse) | 0)
+      renderer.shockRing(player.x, player.y, (player.radius * 2.35 + 4 * pulse), 3.2, 0.72)
     }
     if (hasNearbyShot) {
       renderer.setColor('#e8fffb', 224)

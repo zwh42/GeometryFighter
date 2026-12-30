@@ -24,6 +24,11 @@ export const SLIP_COOLDOWN = 3
 export const SLIP_BANK_TIME = 0.42
 export const FIELD_REPAIR_SECONDS = 5
 export const FIELD_REPAIR_COST = 12
+export const FAULT_CLUTCH_WINDOW = 1.5
+export const FAULT_SURGE_DURATION = 5.5
+export const FAULT_OVERDRIVE_FIRE_SCALE = 1.35
+export const FAULT_OVERDRIVE_DAMAGE_BONUS = 0.25
+export const FAULT_OVERDRIVE_SPEED_SCALE = 1.12
 type FaultKind = 'fire' | 'armor' | 'mod'
 interface Fault {
   kind: FaultKind
@@ -70,6 +75,8 @@ export class AirframeBuild {
   private lostLevels = 0
   private wearIndex: number
   fault: Fault | null = null
+  faultSurge = 0
+  lastRepairClutch = false
   refittedThisSector = false
   readonly echoes: Echo[] = []
   core: CoreKind | null = null
@@ -94,6 +101,7 @@ export class AirframeBuild {
   slipCooldown = 0
   slipBankTime = 0
   slipSide = 0
+  slipStreak = 0
   deflected = false
   repaired = false
   crystals = 0
@@ -129,6 +137,7 @@ export class AirframeBuild {
   get refits(): number { return this.installedLevels + this.lostLevels }
   get activeFire(): number { return this.fire - Number(this.fault?.kind === 'fire') }
   get activeMod(): FlightMod | null { return this.fault?.kind === 'mod' ? null : this.mod }
+  get faultOverdrive(): boolean { return Boolean(this.fault) || this.faultSurge > 0 }
 
   get nextFault(): Pick<Fault, 'kind' | 'name'> | null {
     const available: FaultKind[] = []
@@ -158,8 +167,17 @@ export class AirframeBuild {
     if (!this.fault) return false
     this.fault.collected++
     if (this.fault.collected < FIELD_REPAIR_COST) return false
+    const clutch = this.fault.remaining <= FAULT_CLUTCH_WINDOW
+    this.lastRepairClutch = clutch
     if (this.fault.intactPlate) this.plates++
     this.fault = null
+    if (clutch) {
+      this.faultSurge = FAULT_SURGE_DURATION
+      if (this.guardCapacity > 0) {
+        this.guardCooldown = 0
+        this.guardCharge = this.guardCapacity
+      }
+    }
     return true
   }
 
@@ -289,7 +307,9 @@ export class AirframeBuild {
     this.resetCoreFlight()
     this.echoes.length = 0
     this.counter = false
-    this.slipCooldown = this.slipBankTime = this.slipSide = 0
+    this.slipCooldown = this.slipBankTime = this.slipSide = this.slipStreak = 0
+    this.faultSurge = 0
+    this.lastRepairClutch = false
     this.cooldown = 0
   }
 

@@ -2,9 +2,25 @@ import { FlightTarget, REWARD_SECONDS, SORTIES, sortieFor } from './flight-event
 import type { Sortie } from './flight-events.ts'
 import { CORES, CORE_FROM_BOSS, RECALL_RANGE, RECALL_TIME, FIELD_RADIUS, DILATION_RADIUS, WELL_RADIUS, availableLanes, mirrorPosition } from './flight-core.ts'
 import type { CoreKind, Echo } from './flight-core.ts'
-import { AirframeBuild, BUILD_GOLD, BUILD_TEAL, ECHO_DELAY, ECHO_PORT, FLIGHT_MODS, GUN_SIDE, LANCE_TIP, RELAY_PORT, SLIP_BANK_TIME, WING_PORT, gunForward } from './airframe.ts'
+import {
+  AirframeBuild,
+  BUILD_GOLD,
+  BUILD_TEAL,
+  ECHO_DELAY,
+  ECHO_PORT,
+  FAULT_OVERDRIVE_DAMAGE_BONUS,
+  FAULT_OVERDRIVE_FIRE_SCALE,
+  FAULT_OVERDRIVE_SPEED_SCALE,
+  FLIGHT_MODS,
+  GUN_SIDE,
+  LANCE_TIP,
+  RELAY_PORT,
+  SLIP_BANK_TIME,
+  WING_PORT,
+  gunForward
+} from './airframe.ts'
 import { COMBAT_ART_SCALE } from './design-tokens.ts'
-import { BossRun, BossFight, CLOSE_DISTANCE, FOCUS_DISTANCE, BOSS_BULLET_HIT_SCALE, BOSS_CELEBRATION_DURATION, BOSS_NAMES, BOSS_WAVE_INTERVAL, BOSS_WARNING_LEAD, LINKS, RUSH_FAULT_AT, RUSH_SECONDS, UPGRADES } from './boss-run.ts'
+import { BossRun, BossFight, CLOSE_DISTANCE, FOCUS_DISTANCE, BOSS_BULLET_HIT_SCALE, BOSS_CELEBRATION_DURATION, BOSS_NAMES, BOSS_WAVE_INTERVAL, BOSS_WARNING_LEAD, LINKS, RUSH_FAULT_AT, RUSH_SECONDS, UPGRADES, hazardTouches } from './boss-run.ts'
 import type { BossBullet, BossKind, BossPart } from './boss-run.ts'
 import { COLORS, ENEMY_ART_COLOR, GEOM_ART, LIGHTNING_ART, MUTATED_ART, REPULSAR_SHIELD_ART, SUPER_EVENT_ART, SUPER_WEAPON_ART, WEAPON_PICKUP_ART, WEAPON_PICKUP_LABELS } from './design-tokens.ts'
 import {
@@ -325,6 +341,9 @@ export class GeometryWorld {
   maxHull = START_HULL
   repairFragments = 0
   repairDelay = 0
+  rallyTimer = 0
+  rallyCooldown = 0
+  private bonusGeomSeq = 0
   private destructionTimer = 0
   multiplier = 1
   kills = 0
@@ -470,7 +489,8 @@ export class GeometryWorld {
     this.elapsed = 0
     this.score = 0
     this.hull = this.maxHull = START_HULL
-    this.repairDelay = this.repairFragments = this.destructionTimer = 0
+    this.repairDelay = this.repairFragments = this.rallyTimer = this.rallyCooldown = this.destructionTimer = 0
+    this.bonusGeomSeq = 0
     this.multiplier = 1
     this.kills = 0
     this.wave = 1
@@ -542,7 +562,7 @@ export class GeometryWorld {
     if (!this.canRevive) return false
     this.revived = true
     this.hull = this.maxHull
-    this.repairDelay = this.repairFragments = this.destructionTimer = 0
+    this.repairDelay = this.repairFragments = this.rallyTimer = this.rallyCooldown = this.destructionTimer = 0
     this.swarmShots.length = 0
     this.player.vx = this.player.vy = 0
     this.player.alive = true
@@ -597,6 +617,8 @@ export class GeometryWorld {
     this.elapsed += step
     run.refitDelay = Math.max(0, run.refitDelay - step)
     this.repairDelay = this.repairDelay > step + 1e-9 ? this.repairDelay - step : 0
+    this.rallyTimer = this.rallyTimer > step + 1e-9 ? this.rallyTimer - step : 0
+    this.rallyCooldown = this.rallyCooldown > step + 1e-9 ? this.rallyCooldown - step : 0
     this.wallEventCooldown = Math.max(0, this.wallEventCooldown - step)
     if (this.killChainTimer > 0) {
       this.killChainTimer = Math.max(0, this.killChainTimer - step)
@@ -622,6 +644,9 @@ export class GeometryWorld {
     const fault = this.build?.fault
     if (fault && this.build?.tickFault(step)) {
       this.pushEvent('build_lost', this.player.x, this.player.y, COLORS.orange, 1, fault.name + '已脱落')
+    }
+    if (this.build && this.build.faultSurge > 0 && run.boss?.phase !== 'arrival' && !run.celebrationTimer) {
+      this.build.faultSurge = Math.max(0, this.build.faultSurge - step)
     }
     const startX = this.player.x, startY = this.player.y
     const skimBoss = this.build?.frame && this.player.invulnerable === 0 &&
@@ -692,7 +717,9 @@ export class GeometryWorld {
 
       shot.skimmed = true
       build.counter = true
-      build.slipCooldown = build.slipInterval
+      build.slipStreak++
+      const streakScale = build.slipStreak >= 3 ? 0.8 : build.slipStreak === 2 ? 0.9 : 1
+      build.slipCooldown = build.slipInterval * streakScale
       if (build.core === 'clock') {
         build.dilation = 2
         this.coreTriggered('clock', p)
@@ -700,7 +727,9 @@ export class GeometryWorld {
       if (build.rechargeOnSlip()) this.pushEvent('shield', p.x, p.y, BUILD_TEAL, 0, '擦弹复盾')
       build.slipBankTime = SLIP_BANK_TIME
       build.slipSide = nearY * Math.cos(p.angle) - nearX * Math.sin(p.angle) >= 0 ? 1 : -1
-      this.pushEvent('slip_counter', p.x, p.y, BUILD_TEAL, 1, '')
+      this.spawnBonusGeoms((p.x + shot.x) * 0.5, (p.y + shot.y) * 0.5, Math.min(3, build.slipStreak), true)
+      if (this.rallyTimer > 0) this.triggerRally(p.x, p.y, true)
+      this.pushEvent('slip_counter', p.x, p.y, BUILD_TEAL, build.slipStreak, build.slipStreak >= 2 ? `擦弹连击 ×${build.slipStreak}` : '')
       return
     }
   }
@@ -1078,7 +1107,9 @@ export class GeometryWorld {
       player.vy = player.vy / velocity * PLAYER_MAX_VELOCITY
     }
     this.updateEscapeBoost(dt, controls.move)
-    const cruiseSpeed = PLAYER_CRUISE_SPEED * (1 + (this.expedition?.upgrades.engine ?? 0) * 0.18) * (this.escapeBoostTimer > 0 ? ESCAPE_BOOST_SPEED_SCALE : 1)
+    const cruiseSpeed = PLAYER_CRUISE_SPEED * (1 + (this.expedition?.upgrades.engine ?? 0) * 0.18) *
+      (this.escapeBoostTimer > 0 ? ESCAPE_BOOST_SPEED_SCALE : 1) *
+      (this.build?.fault ? FAULT_OVERDRIVE_SPEED_SCALE : 1)
     const targetVelocityX = controls.move.x * cruiseSpeed
     const targetVelocityY = controls.move.y * cruiseSpeed
     const oldX = player.x, oldY = player.y
@@ -1499,8 +1530,14 @@ export class GeometryWorld {
       }
       case 'gravity': {
         build.well = { x: target.x, y: target.y, angle, life: 0.88 }
+        let converted = 0
         for (const shot of this.incomingShots) {
-          if ((shot.x - target.x) ** 2 + (shot.y - target.y) ** 2 <= WELL_RADIUS ** 2) shot.dead = true
+          if (shot.dead || (shot.x - target.x) ** 2 + (shot.y - target.y) ** 2 > WELL_RADIUS ** 2) continue
+          shot.dead = true
+          if (converted < 10) {
+            this.spawnBonusGeoms(shot.x, shot.y, 1, true)
+            converted++
+          }
         }
         this.coreTriggered(core, target)
         break
@@ -1653,7 +1690,8 @@ export class GeometryWorld {
     this.volley++
     const tier = this.primaryWeaponTier()
     const weapon = this.activeWeapon
-    const rapidScale = this.expedition ? 1 + 0.2 * this.expedition.upgrades.rapid : 1
+    const rapidScale = (this.expedition ? 1 + 0.2 * this.expedition.upgrades.rapid : 1) *
+      (this.build?.faultOverdrive ? FAULT_OVERDRIVE_FIRE_SCALE : 1)
 
     if (weapon === 'lightning') {
       this.fireLightning(angle)
@@ -2302,7 +2340,8 @@ export class GeometryWorld {
     const player = this.player
     const cos = Math.cos(player.angle)
     const sin = Math.sin(player.angle)
-    const rapidScale = this.expedition ? 1 + 0.2 * this.expedition.upgrades.rapid : 1
+    const rapidScale = (this.expedition ? 1 + 0.2 * this.expedition.upgrades.rapid : 1) *
+      (this.build?.faultOverdrive ? FAULT_OVERDRIVE_FIRE_SCALE : 1)
     for (const wing of this.wingmen) {
       wing.life = this.weaponTimer
       if (wing.life <= 0) continue
@@ -2346,6 +2385,16 @@ export class GeometryWorld {
   }
 
   private applyBossPartHit(boss: BossFight, part: BossPart, damage: number, hitX: number, hitY: number, angle: number): void {
+    // Capture live boss bullets before an armor break clears them so we can convert them into multiplier crystals.
+    const willBreakArmor = !part.dead && boss.phase !== 'arrival' && boss.health > 0 && part.health <= damage && boss.livingParts === 1
+    let clearedShots: Array<{ x: number; y: number }> | null = null
+    if (willBreakArmor && boss.bullets.length) {
+      clearedShots = []
+      for (let i = 0; i < boss.bullets.length && clearedShots.length < 8; i++) {
+        const b = boss.bullets[i]
+        if (!b.dead) clearedShots.push({ x: b.x, y: b.y })
+      }
+    }
     const result = boss.damagePart(part, damage)
     this.pushEvent('hit', hitX, hitY, COLORS.gold, 1, '', 0, angle).surface = 'armor'
     if (result.destroyed) {
@@ -2354,7 +2403,11 @@ export class GeometryWorld {
       this.addScore(reward)
       this.spawnGeoms(part.x, part.y, 5)
       this.pushEvent('boss_part', part.x, part.y, boss.color, reward, `击破部件 +${reward}`, 64)
+      if (this.rallyTimer > 0) this.triggerRally(part.x, part.y, true)
       if (result.armorBreak) {
+        if (clearedShots) {
+          for (const shot of clearedShots) this.spawnBonusGeoms(shot.x, shot.y, 1, true)
+        }
         const extra = (this.expedition?.upgrades.stun ?? 0) * 0.6
         if (extra && boss.phase === 'open') {
           boss.timer += extra
@@ -2528,6 +2581,15 @@ export class GeometryWorld {
         if (cycle >= 1.95) {
           targetX = Math.cos(enemy.angle)
           targetY = Math.sin(enemy.angle)
+          // Enemy crossfire (#087): a dashing pouncer can shatter another ship's frontal shield.
+          for (const other of this.enemies) {
+            if (other === enemy || other.dead || other.spawnTimer > 0 || other.shieldHits <= 0) continue
+            const cdx = other.x - enemy.x, cdy = other.y - enemy.y
+            const reach = enemy.radius + other.radius + 10 * this.unitsPerPixel
+            if (cdx * cdx + cdy * cdy <= reach * reach) {
+              this.shatterEnemyShield(other, Math.atan2(cdy, cdx))
+            }
+          }
         }
       } else if (enemy.kind === 'weaver') {
         const weave = Math.sin(enemy.age * 5.2 + enemy.phase) * 0.95
@@ -2738,7 +2800,21 @@ export class GeometryWorld {
       proton.vx = Math.cos(angle) * 290
       proton.vy = Math.sin(angle) * 290
     }
+    const blastSq = (220 * this.unitsPerPixel) ** 2
+    for (const other of this.enemies) {
+      if (other.dead || other.spawnTimer > 0 || other.shieldHits <= 0) continue
+      const dx = other.x - x, dy = other.y - y
+      if (dx * dx + dy * dy <= blastSq) this.shatterEnemyShield(other, Math.atan2(dy, dx))
+    }
     this.pushEvent('eruption', x, y, COLORS.orange, 2, '引力爆发！')
+  }
+
+  private shatterEnemyShield(enemy: Enemy, angle: number): void {
+    enemy.shieldHits = 0
+    enemy.hitFlash = 0.22
+    this.enemyIndexDirty = true
+    this.spawnBonusGeoms(enemy.x, enemy.y, 2, true)
+    this.pushEvent('deflect', enemy.x, enemy.y, REPULSAR_SHIELD_ART.color, 1, '借势破盾', 16, angle)
   }
 
   // Destroying an awakened black hole before overload rewards a massive
@@ -2815,6 +2891,32 @@ export class GeometryWorld {
     updateSingularityUnits(this as unknown as SupportContext, dt)
   }
 
+  spawnBonusGeoms(x: number, y: number, count: number, noHeal = true, tempered = false): void {
+    count = Math.min(count, MAX_GEOMS)
+    if (count <= 0) return
+    if (this.geoms.length + count > MAX_GEOMS) {
+      this.compactGeoms()
+      const overflow = this.geoms.length + count - MAX_GEOMS
+      if (overflow > 0) this.geoms.splice(0, overflow)
+    }
+    for (let index = 0; index < count; index += 1) {
+      const seq = ++this.bonusGeomSeq
+      const angle = seq * 2.399963229728653
+      const speed = 68 + (seq % 5) * 18
+      this.geoms.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: GEOM_LIFE,
+        phase: (seq * 1.1) % (Math.PI * 2),
+        dead: false,
+        noHeal: noHeal || undefined,
+        tempered: tempered || undefined
+      })
+    }
+  }
+
   spawnGeoms(x: number, y: number, count: number): void {
     count = Math.min(count, MAX_GEOMS)
     if (this.geoms.length + count > MAX_GEOMS) {
@@ -2851,6 +2953,21 @@ export class GeometryWorld {
     const collectRadiusSq = collectRadius * collectRadius
     const halfW = this.width * 0.5 - 16
     const halfH = this.height * 0.5 - 16
+    const boss = this.expedition?.boss
+    const strikeHazards = boss && boss.phase === 'strike' && boss.hazards.length ? boss.hazards : null
+    const temperRadius = 10 * this.unitsPerPixel
+    const holeTemperSq = 125 * 125
+    let awakeHoles: Enemy[] | null = null
+    if (!strikeHazards) {
+      for (const e of this.enemies) {
+        if (!e.dead && e.spawnTimer <= 0 && e.kind === 'blackhole' && e.awake) {
+          (awakeHoles ??= []).push(e)
+        }
+      }
+    }
+    let temperedCount = 0
+    let temperX = 0
+    let temperY = 0
     for (const geom of this.geoms) {
       if (geom.dead) continue
       geom.life -= dt
@@ -2859,6 +2976,26 @@ export class GeometryWorld {
         continue
       }
       geom.phase += dt * 7.5
+      if (!geom.tempered && (strikeHazards || awakeHoles)) {
+        let hitHazard = false
+        if (strikeHazards) {
+          for (let i = 0; i < strikeHazards.length; i++) {
+            if (hazardTouches(strikeHazards[i], geom, temperRadius)) { hitHazard = true; break }
+          }
+        } else if (awakeHoles) {
+          for (let i = 0; i < awakeHoles.length; i++) {
+            const h = awakeHoles[i]
+            const hdx = geom.x - h.x, hdy = geom.y - h.y
+            if (hdx * hdx + hdy * hdy <= holeTemperSq) { hitHazard = true; break }
+          }
+        }
+        if (hitHazard) {
+          geom.tempered = true
+          geom.life = Math.max(geom.life, GEOM_LIFE)
+          if (temperedCount === 0) { temperX = geom.x; temperY = geom.y }
+          temperedCount++
+        }
+      }
       let distSq = Number.POSITIVE_INFINITY
       if (player.alive) {
         const dx = player.x - geom.x
@@ -2879,6 +3016,9 @@ export class GeometryWorld {
         this.collectGeom(geom, player.x, player.y)
       }
     }
+    if (temperedCount > 0) {
+      this.pushEvent('geom_temper', temperX, temperY, COLORS.gold, temperedCount, temperedCount >= 3 ? '淬炼金晶！' : '')
+    }
   }
 
   private repairHull(): void {
@@ -2887,31 +3027,68 @@ export class GeometryWorld {
     this.pushEvent('hull_repair', this.player.x, this.player.y, COLORS.green, 1, '')
   }
 
+  private triggerRally(x: number, y: number, bossBonus = false): void {
+    if (this.rallyTimer <= 0 || this.rallyCooldown > 0 || !this.hullDamaged || !this.player.alive) return
+    if (this.repairDelay > 0) {
+      const cut = Math.min(2, this.repairDelay * 0.5)
+      this.repairDelay = Math.max(0, this.repairDelay - Math.max(1.5, cut))
+      this.rallyTimer = 0
+      this.rallyCooldown = 8
+      const ready = this.repairDelay <= 1e-9
+      if (ready) this.repairDelay = 0
+      this.pushEvent('rally', x, y, COLORS.green, 1, ready ? '反击夺回 · 立即修复' : '反击夺回 · 加速修复')
+      if (ready && this.repairFragments >= HULL_REPAIR_COST) this.repairHull()
+      return
+    }
+    if (bossBonus) {
+      this.rallyTimer = 0
+      this.rallyCooldown = 8
+      this.repairFragments = Math.min(HULL_REPAIR_COST, this.repairFragments + 1)
+      this.pushEvent('rally', x, y, COLORS.green, 1, '反击夺回 · 修复 +1')
+      if (this.repairFragments >= HULL_REPAIR_COST) this.repairHull()
+    }
+  }
+
   private collectGeom(geom: Geom, collectorX: number, collectorY: number): void {
     if (geom.dead || !this.player.alive) return
     geom.dead = true
+    const worth = geom.tempered ? 3 : 1
     const fault = this.build?.fault
-    if (fault && this.build?.collectRepairFragment()) {
-      this.pushEvent('shield', this.player.x, this.player.y, BUILD_TEAL, 0, fault.name + '已修复')
+    if (fault && this.build) {
+      for (let i = 0; i < worth; i++) {
+        if (this.build.collectRepairFragment()) {
+          this.pushEvent('shield', this.player.x, this.player.y, BUILD_TEAL, 0, fault.name + '已修复')
+          if (this.build.lastRepairClutch) {
+            this.pushEvent('fault_surge', this.player.x, this.player.y, COLORS.gold, 1, '压哨超频 · 火力过载')
+          }
+          break
+        }
+      }
     }
     const repairing = this.hullDamaged
     if (repairing) {
-      if (this.repairFragments < HULL_REPAIR_COST) this.repairFragments++
-      if (this.repairFragments === HULL_REPAIR_COST && !this.repairDelay) this.repairHull()
+      if (!geom.noHeal) {
+        if (this.repairFragments < HULL_REPAIR_COST) {
+          this.repairFragments = Math.min(HULL_REPAIR_COST, this.repairFragments + 1)
+        }
+        if (this.repairFragments === HULL_REPAIR_COST && !this.repairDelay) this.repairHull()
+      }
     } else if (this.build && !fault) {
-      this.build.collectSalvage()
-      if (!this.expedition?.celebrationTimer) {
+      for (let i = 0; i < worth; i++) this.build.collectSalvage()
+      if (!this.expedition?.celebrationTimer && !geom.noHeal) {
         if (this.build.collectCrystal()) this.armorRestored()
         if (this.build.collectGuardCrystal()) this.pushEvent('shield', collectorX, collectorY, BUILD_TEAL, 0, '护盾就绪')
       }
     }
-    this.geomTotal += 1
-    this.geomStreak += 1
+    this.geomTotal += worth
+    this.geomStreak += worth
     this.geomStreakTimer = 1.15
     const prevMultiplier = this.multiplier
     const early = Math.min(this.geomTotal, EARLY_MULTIPLIER - 1)
     this.multiplier = Math.min(MAX_MULTIPLIER, 1 + early + Math.floor((this.geomTotal - early) / GEOMS_PER_MULTIPLIER))
-    const color = repairing || fault ? COLORS.green : this.hasRefitAhead ? BUILD_GOLD : GEOM_ART.core
+    const color = geom.tempered ? COLORS.gold :
+      geom.noHeal && repairing ? COLORS.cyan :
+      repairing || fault ? COLORS.green : this.hasRefitAhead ? BUILD_GOLD : GEOM_ART.core
     this.pushEvent('geom', geom.x, geom.y, color, this.geomStreak, '')
     while (this.nextMilestoneIndex < MULTIPLIER_MILESTONES.length && this.multiplier >= MULTIPLIER_MILESTONES[this.nextMilestoneIndex]) {
       const milestone = MULTIPLIER_MILESTONES[this.nextMilestoneIndex]
@@ -3003,6 +3180,7 @@ export class GeometryWorld {
         if (this.hull * 2 <= this.maxHull) scale += mods.rage * 0.40
         if (hitBossCore && boss?.phase === 'open') scale += mods.breach * 0.35
       }
+      if (this.build?.faultOverdrive) scale += FAULT_OVERDRIVE_DAMAGE_BONUS
       const damageScale = scale * (bullet.damage ?? (bullet.kind === 'shard' ? 0.72 : isCluster ? 1.35 : 1))
       const impactUpgrade = 1 + (this.expedition?.upgrades.impact ?? 0)
       if (boss && hitBossPart) {
@@ -3134,6 +3312,20 @@ export class GeometryWorld {
     if (dropGeoms) this.spawnGeoms(enemy.x, enemy.y, GEOM_DROPS[enemy.kind] + (enemy.mutated ? 1 : 0))
     if (allowSplit && enemy.kind === 'spinner' && enemy.splitGeneration < 1) this.splitSpinner(enemy)
     this.addScore(gained)
+    // Counterattack healing (#210): deliberately diving into an armored/elite foe cuts the post-hit repair wait.
+    if (this.rallyTimer > 0 && this.rallyCooldown === 0 && this.repairDelay > 0 && this.player.alive) {
+      const mx = this.build?.motionX ?? this.player.vx
+      const my = this.build?.motionY ?? this.player.vy
+      const pilotSpeed = Math.hypot(mx, my)
+      const dx = enemy.x - this.player.x, dy = enemy.y - this.player.y
+      const dist = Math.hypot(dx, dy)
+      const elite = enemy.armored || enemy.mutated || enemy.kind === 'repulsar' || enemy.kind === 'blackhole' ||
+        enemy.kind === 'snake' || (enemy.kind === 'spinner' && enemy.splitGeneration === 0)
+      if (elite && pilotSpeed > 60 * this.unitsPerPixel && dist > 0 && dist <= CLOSE_DISTANCE &&
+        (mx * dx + my * dy) >= pilotSpeed * dist * 0.7) {
+        this.triggerRally(enemy.x, enemy.y)
+      }
+    }
   }
 
   private addScore(points: number): void {
@@ -3201,6 +3393,7 @@ export class GeometryWorld {
           const dx = bullet.x - p.x, dy = bullet.y - p.y
           if (bullet.dead || Math.hypot(dx, dy) > 60 * this.unitsPerPixel || Math.abs(angleDelta(heading, Math.atan2(dy, dx))) > Math.PI / 4) continue
           bullet.dead = true
+          this.spawnBonusGeoms(bullet.x, bullet.y, 1, true)
           if (++count === 3) break
         }
       }
@@ -3210,8 +3403,10 @@ export class GeometryWorld {
     }
     this.hull = Math.max(0, this.hull - damage)
     if (this.hull > 0) {
+      if (this.build) this.build.slipStreak = 0
       this.player.invulnerable = HULL_HIT_GRACE
-      // Store one repair while under fire. Escaping the swarm lets it complete.
+      if (this.rallyCooldown === 0) this.rallyTimer = 2.5
+      // Store one repair while under fire. Escaping the swarm or rallying lets it complete.
       if (this.expedition && !this.expedition.boss) this.repairDelay = Math.min(6, this.expedition.cleared * 1.5)
       this.pushEvent('hull_hit', this.player.x, this.player.y, COLORS.red, damage, '')
       return
@@ -3222,6 +3417,7 @@ export class GeometryWorld {
       this.build.clearFlight()
       this.build.resetRepairProgress()
     }
+    this.rallyTimer = this.rallyCooldown = 0
     this.player.alive = false
     this.aimTarget = null
     this.expedition?.boss?.interrupt()
