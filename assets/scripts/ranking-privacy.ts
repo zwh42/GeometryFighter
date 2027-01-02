@@ -1,3 +1,4 @@
+import { BAY, RAIL, fasteners, panel, slot } from './pixel-ui.ts'
 import type { PlatformHost, PrivacyReply, TouchPoint } from './platform.ts'
 import type { VectorRenderer } from './renderer.ts'
 import { TextLabel } from './text-surface.ts'
@@ -51,9 +52,10 @@ export class RankingPrivacyPrompt {
 
   draw(renderer: VectorRenderer): void {
     renderer.begin()
+    panel(renderer, -342, -258, 684, 516, RAIL, BAY)
+    fasteners(renderer, -342, -258, 684, 516)
     for (const button of buttons) {
-      renderer.setColor('#173449')
-      renderer.rectFill(button.x - button.width / 2, button.y - buttonHeight / 2, button.width, buttonHeight)
+      slot(renderer, button.x - button.width / 2, button.y - buttonHeight / 2, button.width, buttonHeight, RAIL)
     }
     for (const label of this.labels) if (label.dirty) this.platform.rasterizeLabel(label)
   }

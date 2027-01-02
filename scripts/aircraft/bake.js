@@ -4,55 +4,103 @@
 // No build dependencies, no downloaded art, no platform-specific image decoder.
 const fs = require('node:fs')
 const path = require('node:path')
+const { encode } = require('./encode.js')
+const { illustrated } = require('./illustrated.js')
 const { Plate } = require('./paint.js')
 const { mono, pixel } = require('./arcade.js')
 const { facets, neon, stardust } = require('./space.js')
 const harbor = require('./harbor.js')
 const paper = require('./paper.js')
+const acid = require('./acid.js')
 const { orbital } = require('./station.js')
 const chart = require('./chart.js')
 const ordnance = require('./ordnance.js')
 
 const width = 1024, height = 1024
-const roles = ['starter','lance','shear','relay','scout','flanker','dive','interceptor','weaver',
-  'spinner','wanderer','shield','mine','fortress','scythe','wing','battery','tracer','missile','rocket','orbital']
-const sizes = [
-  // player, enemy, boss, turret, munition
-  [20,20,40,20,20], [32,24,64,24,24], [72,48,120,40,40], [72,48,120,40,40],
-  [80,48,128,40,40], [88,56,144,44,48], [88,56,144,44,48]
+const airframes = ['scout','flanker','dive','interceptor','weaver','spinner','wanderer','shield','mine']
+const originals = ['starter','lance','shear','relay',...airframes,
+  'fortress','scythe','wing','battery','tracer','missile','rocket','orbital']
+const variants = [
+  ...airframes.map(role => ({ role, name: role + 'B', series: 1 })),
+  ...airframes.map(role => ({ role, name: role + 'C', series: 2 })),
+  { role: 'serpent', name: 'serpent', series: 1 }
 ]
+const roles = [...originals, ...variants.map(v => v.name)]
+const painters = [mono, pixel, facets, neon, stardust]
+// Design space is 720 units across. Most fighter texels occupy 2–3 units.
+// Preserve the two deliberately coarser 8-bit fleets and their hand-cut masks.
+const sizes = [
+  // pilot, hostile, flagship, turret, squadron
+  [20,20,40,20,20], [32,24,64,24,24], [36,22,64,22,22], [36,22,64,22,22],
+  [38,24,64,24,22], [40,24,72,24,24], [40,24,72,24,24], [38,24,64,24,22],
+  ...illustrated.map(() => [36,22,62,24,22])
+]
+const port = roles.length * sizes.length
+const decorations = ordnance.decorations(port + 2)
+
+// Remove only matched pairs of empty rows/columns. Keeping the original
+// center allows banking, shadows and engine hardpoints to share one pivot.
+function trim(p) {
+  let mx = p.w, my = p.h
+  for (let i = 0; i < p.pixels.length; i++) {
+    if (!p.pixels[i]) continue
+    const x = i % p.w, y = Math.floor(i / p.w)
+    mx = Math.min(mx, x, p.w - 1 - x)
+    my = Math.min(my, y, p.h - 1 - y)
+  }
+  if (mx === p.w) throw Error('Empty aircraft')
+  if (!mx && !my) return p
+  const cut = new Plate(p.w - 2 * mx, p.h - 2 * my, 0)
+  cut.fullWidth = p.w
+  cut.fullHeight = p.h
+  for (let y = 0; y < cut.h; y++) {
+    const start = (y + my) * p.w + mx
+    cut.pixels.set(p.pixels.subarray(start, start + cut.w), y * cut.w)
+  }
+  return cut
+}
 
 function draw() {
   const tiles = []
   for (let era = 0; era < sizes.length; era++) {
-    const [fighter, enemy, flagship, mount, ammo] = sizes[era]
-    for (const [id, role] of roles.entries()) {
+    const [fighter, enemy, flagship, mount, extra] = sizes[era]
+    const isAcid = era === 7, scene = illustrated[era - 8]
+    for (const [id, role] of originals.entries()) {
       const pilot = id < 4, boss = id >= 13 && id < 16
       const side = pilot ? fighter : boss ? flagship : id === 16 ? mount : enemy
       if (role === 'orbital') {
         const orb = new Plate(Math.min(120, flagship))
-        orbital(orb, era)
-        tiles.push(orb)
+        if (scene) scene.paint(orb, role)
+        else if (isAcid) acid.orbital(orb)
+        else orbital(orb, era)
+        tiles.push(trim(orb))
         continue
       }
-      const p = id >= 17 ? new Plate(Math.ceil(ammo * (id === 17 ? 0.38 : 0.5)), ammo, 0)
-        : new Plate(side, boss ? Math.ceil(side * 0.875) : side)
-      if (id >= 17) {
-        p.sx = p.sy = ammo / 100
-        p.ox = p.w / 2
-        p.oy = p.h / 2
-        if (role === 'tracer') ordnance.tracer(p, era)
-        else ordnance.missile(p, era, role === 'rocket')
-      } else if (era < 5) {
-        const drawBody = [mono, pixel, facets, neon, stardust][era]
-        drawBody(p, role, pilot, boss)
+      if (ordnance.ammo.includes(role)) {
+        tiles.push(ordnance.cell(role, era))
+        continue
+      }
+      const p = new Plate(side, boss ? Math.ceil(side * 0.875) : side)
+      if (scene) {
+        scene.paint(p, role)
+      } else if (isAcid) {
+        acid.aircraft(p, role, pilot, boss)
+      } else if (painters[era]) {
+        painters[era](p, role, pilot, boss)
       } else {
         const shop = era === 5 ? harbor : paper
         if (boss) shop.fortress(p, role)
         else if (['spinner','wanderer','mine','battery'].includes(role)) shop.rotor(p, role)
         else shop.fighter(p, role, pilot)
       }
-      tiles.push(p)
+      tiles.push(trim(p))
+    }
+    for (const { role, series } of variants) {
+      const p = new Plate(extra)
+      if (scene) scene.paint(p, role, series)
+      else if (painters[era]) painters[era](p, role, false, false, series)
+      else [harbor, paper, acid][era - painters.length].squadron(p, role, series)
+      tiles.push(trim(p))
     }
   }
   for (const drawMap of [chart.harbor, chart.paper]) {
@@ -61,29 +109,43 @@ function draw() {
     if (p.pixels.includes(0)) throw Error('Scenery must cover the full tile')
     tiles.push(p)
   }
-  return tiles
+  return tiles.concat(decorations.tiles)
 }
 
 // Keep a transparent gutter around every plate. Use integer texels even for
 // the narrowest rounds, and keep the maps out of the UI texture cache.
 function pack(tiles) {
-  const skyline = new Uint16Array(width), pixels = new Uint32Array(width * height)
-  const byHeight = tiles.slice().sort((a,b) => b.h - a.h || b.w - a.w)
-  for (const tile of byHeight) {
+  const placed = [], pixels = new Uint32Array(width * height)
+  // Revisit gaps under overhangs. At a given height, skip past every
+  // intersecting plate in left-to-right order, including both gutters.
+  // Keep nearly equal heights together, widest first. Placing the narrow
+  // clips last in each six-row band lets them fill gaps left by the horizons.
+  const sorted = tiles.slice().sort((a, b) => Math.floor(b.h / 6) - Math.floor(a.h / 6) || b.w - a.w || b.h - a.h)
+  for (const tile of sorted) {
     const { w, h } = tile
-    let top = height, left = -1
-    for (let x = 0; x + w + 2 <= width; x++) {
-      let y = 0
-      for (let i = x; i < x + w + 2; i++) y = Math.max(y, skyline[i])
-      if (y < top) { top = y; left = x }
+    // Adjacent cells may share one *empty* gutter. Only the two scrolling
+    // maps need their own wrapped rows inside that gutter.
+    const wrap = h === 512 ? 1 : 0
+    const span = w + 1, rows = h + 1 + 2 * wrap
+    let top = 0, left = 0
+    while (top + rows < height) {
+      let next = height
+      left = 0
+      for (const other of placed) {
+        if (other.left >= left + span) break
+        if (other.bottom <= top || other.top >= top + rows) continue
+        left = Math.max(left, other.right)
+        next = Math.min(next, other.bottom)
+      }
+      if (left + span < width) break
+      top = next
     }
-    if (left < 0 || top + h + 2 > height) throw Error('Fleet atlas overflow')
-    skyline.fill(top + h + 2, left, left + w + 2)
+    if (top + rows >= height) throw Error('Fleet atlas overflow at ' + w + 'x' + h)
     tile.x = left + 1
-    tile.y = top + 1
-    // MSAA samples can lie outside the edge of a scrolling quad. Wrap the
-    // first and final rows into the guard texels so no clear colour leaks in.
-    if (h === 512) {
+    tile.y = top + 1 + wrap
+    placed.push({ top, left, bottom: top + rows, right: left + span })
+    placed.sort((a, b) => a.left - b.left)
+    if (wrap) {
       pixels.set(tile.pixels.subarray((h - 1) * w), (tile.y - 1) * width + tile.x)
       pixels.set(tile.pixels.subarray(0, w), (tile.y + h) * width + tile.x)
     }
@@ -94,35 +156,24 @@ function pack(tiles) {
   return pixels
 }
 
-function encode(pixels) {
-  const palette = new Map([[0, 0]]), data = []
-  for (let i = 0; i < pixels.length;) {
-    const ink = pixels[i++]
-    if (!palette.has(ink)) palette.set(ink, palette.size)
-    const code = palette.get(ink), start = i - 1
-    while (i - start < 255 && i < pixels.length && pixels[i] === ink) i++
-    const length = i - start
-    if (length > 2) data.push(255, length, code)
-    else if (length === 2) data.push(code, code)
-    else data.push(code)
-  }
-  if (palette.size > 255) throw Error('Too many colors: ' + palette.size)
-  return { palette: Array.from(palette.keys()), data: Buffer.from(data).toString('base64') }
-}
-
 function bake() {
   const tiles = draw()
-  const { palette, data } = encode(pack(tiles))
+  const { palette, data, tree, hi, lo } = encode(pack(tiles))
   const rects = tiles.map(p => [p.x, p.y, p.w, p.h].join(', ')).join(',\n  ')
+  const scales = tiles.map(p => p.fullWidth ? p.w + '/' + p.fullWidth + ', ' + p.h + '/' + p.fullHeight : '1, 1')
   return [
     '// Generated by node scripts/aircraft/bake.js. Edit the source models, not this file.',
-    'export const FLEET_SIZE = ' + width,
+    'export const FLEET_WIDTH = ' + width + ', FLEET_HEIGHT = ' + height,
     'export const MODEL_COUNT = ' + roles.length,
     'export const MODEL = { ' + roles.map((r,i) => r + ': ' + i).join(', ') + ' } as const',
-    'export const PORT_MAP = ' + (tiles.length - 2) + ', PAPER_MAP = ' + (tiles.length - 1),
+    'export const PORT_MAP = ' + port + ', PAPER_MAP = ' + (port + 1),
+    'export const SPRITES = ' + JSON.stringify(decorations.clips) + ' as const',
     'export const RECTS = new Uint16Array([\n  ' + rects + '\n])',
+    'export const TILE_SCALE = new Float32Array([\n  ' + scales.join(',\n  ') + '\n])',
     'export const PALETTE = [' + palette.map(v => '0x' + v.toString(16).padStart(6, '0')).join(', ') + ']',
-    'export const FLEET_RLE =\n  ' + data.match(/.{1,4096}/g).map(s => "'" + s + "'").join(' +\n  '),
+    'export const DISTANCE_HIGH = ' + hi + ', DISTANCE_LOW = ' + lo,
+    'export const CODE_TREE = new Int16Array([' + tree.join(',') + '])',
+    'export const FLEET_BITS =\n  ' + data.match(/.{1,4096}/g).map(s => "'" + s + "'").join(' +\n  '),
     ''
   ].join('\n')
 }
@@ -135,5 +186,5 @@ if (require.main === module) {
   if (process.argv.includes('--check')) {
     if (fs.readFileSync(target, 'utf8') !== text) throw Error('Rebake the aircraft with node scripts/aircraft/bake.js')
   } else fs.writeFileSync(target, text)
-  console.log(roles.length * sizes.length + ' models, 2 maps, ' + Buffer.byteLength(text) + ' source bytes.')
+  console.log(roles.length * sizes.length + ' models, 2 maps, ' + decorations.tiles.length + ' extra cells, ' + Buffer.byteLength(text) + ' source bytes.')
 }

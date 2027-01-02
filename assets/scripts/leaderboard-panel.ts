@@ -1,3 +1,4 @@
+import { BAY, RAIL, STEEL, panel, slot } from './pixel-ui.ts'
 import { drawAirframe } from './airframe-art.ts'
 import type { AirframeBuild } from './airframe.ts'
 import { COLORS, EXPEDITION_RESULT, MODE_COPY } from './design-tokens.ts'
@@ -271,13 +272,13 @@ export class LeaderboardPanel {
     renderer.rectFill(-this.width * 0.5, -this.height * 0.5, this.width, this.height)
     const left = this.panelX - this.panelWidth * 0.5
     const bottom = this.panelY - this.panelHeight * 0.5
-    renderer.setColor('#040e1b', 246)
-    renderer.rectFill(left, bottom, this.panelWidth, this.panelHeight)
-    renderer.setWidth(1.5)
-    renderer.setColor(this.viewingRanks ? COLORS.gold : COLORS.cyan, 150)
-    renderer.rectStroke(left, bottom, this.panelWidth, this.panelHeight)
-    renderer.setColor(this.viewingRanks ? COLORS.cyan : COLORS.magenta, 192)
-    renderer.segment(left, bottom + this.panelHeight - 6, left + this.panelWidth * 0.28, bottom + this.panelHeight - 6)
+    const accent = this.viewingRanks ? COLORS.gold : COLORS.cyan
+    panel(renderer, left, bottom, this.panelWidth, this.panelHeight, RAIL, BAY, false)
+    renderer.setColor(accent)
+    for (const sign of [-1, 1]) {
+      const x = this.panelX + sign * (this.panelWidth / 2 - 24)
+      renderer.rectFill(x, bottom + this.panelHeight - 16, -sign * 64, 6)
+    }
 
     if (!this.browsing && !this.viewingRanks && !this.compact && this.airframe?.frame) {
       drawAirframe(renderer, left + 65, bottom + this.panelHeight - 94, Math.PI / 2, 1.75,
@@ -294,19 +295,18 @@ export class LeaderboardPanel {
           renderer.setColor(COLORS.hud, 22)
           renderer.rectFill(row.x - row.config.width * 0.5, row.y - row.config.height * 0.5, row.config.width, row.config.height)
         }
-        renderer.setColor(this.viewingRanks ? COLORS.gold : COLORS.cyan, 30)
-        renderer.setWidth(1)
-        renderer.segment(row.x - row.config.width * 0.5, row.y - row.config.height * 0.5, row.x + row.config.width * 0.5, row.y - row.config.height * 0.5)
+        renderer.setColor(STEEL)
+        renderer.rectFill(row.x - row.config.width / 2, row.y - row.config.height / 2, row.config.width, 2)
       }
       // The friend image lands on a framed well, so a ranking that is not
       // available still leaves a deliberate, closed shape.
       const area = this.area
       if (this.showsFriendArea) {
-        renderer.setColor('#081826', 246)
-        renderer.rectFill(area.x - area.width * 0.5, area.y - area.height * 0.5, area.width, area.height)
-        renderer.setColor(COLORS.cyan, 36)
-        renderer.setWidth(1)
-        renderer.rectStroke(area.x - area.width * 0.5, area.y - area.height * 0.5, area.width, area.height)
+        slot(renderer, area.x - area.width / 2 - 4, area.y - area.height / 2 - 4,
+          area.width + 8, area.height + 8, RAIL)
+        if (!this.friendsAvailable) {
+          drawRankBadge(renderer, 'cadet', area.x, area.y, 56, false)
+        }
       }
     }
 
@@ -316,11 +316,9 @@ export class LeaderboardPanel {
         : button.action === 'ranks' ? COLORS.gold
           : button.action === 'standings' ? COLORS.cyan
             : button.action === 'menu' ? COLORS.magenta : COLORS.cyan
-      renderer.setColor(accent, isRankCard ? 30 : 18)
-      renderer.rectFill(button.x - button.width * 0.5, button.y - button.height * 0.5, button.width, button.height)
-      renderer.setColor(accent, isRankCard ? 235 : 180)
-      renderer.setWidth(isRankCard ? 2 : 1.5)
-      renderer.rectStroke(button.x - button.width * 0.5, button.y - button.height * 0.5, button.width, button.height)
+      const face = button.action === 'menu' ? '#311b42' : button.action === 'retry' ? '#123e42' : undefined
+      slot(renderer, button.x - button.width / 2, button.y - button.height / 2,
+        button.width, button.height, accent, face)
       if (isRankCard && this.rankAward) {
         drawRankBadge(renderer, this.rankAward.rank.id, button.x - button.width * 0.5 + 46, button.y, 26, true)
       }
@@ -340,17 +338,8 @@ export class LeaderboardPanel {
       const cy = top - MEDAL_GRID_FIRST_Y - row * (MEDAL_CARD_HEIGHT + MEDAL_CARD_GAP_Y)
       const left = cx - MEDAL_CARD_WIDTH * 0.5
       const bottom = cy - MEDAL_CARD_HEIGHT * 0.5
-      const accent = item.unlocked ? item.rank.color : '#2a4154'
-      renderer.setColor(item.unlocked ? '#071929' : '#05111b', 244)
-      renderer.rectFill(left, bottom, MEDAL_CARD_WIDTH, MEDAL_CARD_HEIGHT)
-      renderer.setWidth(item.unlocked ? 1.8 : 1)
-      renderer.setColor(accent, item.unlocked ? 215 : 85)
-      renderer.rectStroke(left, bottom, MEDAL_CARD_WIDTH, MEDAL_CARD_HEIGHT)
-      if (item.unlocked) {
-        renderer.setWidth(2.6)
-        renderer.setColor(accent, 240)
-        renderer.segment(left, bottom + MEDAL_CARD_HEIGHT, left + MEDAL_CARD_WIDTH, bottom + MEDAL_CARD_HEIGHT)
-      }
+      slot(renderer, left, bottom, MEDAL_CARD_WIDTH, MEDAL_CARD_HEIGHT,
+        item.unlocked ? item.rank.color : '#2f4866', item.unlocked ? '#172f4e' : '#101d32')
       drawRankBadge(renderer, item.rank.id, cx - 88, cy, 26, item.unlocked)
     }
   }
@@ -697,7 +686,7 @@ export class LeaderboardPanel {
           card.setColor(item.rank.color)
         } else {
           card.setText(`${item.rank.title}\n${item.rank.grade} · 未解锁\n需 ${formatScoreCompact(item.rank.minScore)} 分`)
-          card.setColor('#6a8599')
+          card.setColor('#9bb9cd')
         }
         card.visible = true
       }
@@ -705,6 +694,7 @@ export class LeaderboardPanel {
 
     if (this.browsing) {
       if (!compact && this.snapshot) {
+        labels.standings.y -= labels.standings.config.lineHeight / 2
         labels.standings.setText('排行榜')
         labels.standings.setColor(COLORS.cyan)
         labels.standings.visible = true
@@ -713,6 +703,7 @@ export class LeaderboardPanel {
       labels.close.setColor(COLORS.cyan)
       labels.close.visible = true
     } else {
+      labels.standings.y -= labels.standings.config.lineHeight / 2
       labels.standings.setText(compact ? '返回' : '返回结算')
       labels.standings.setColor(COLORS.cyan)
       labels.standings.visible = true
@@ -734,21 +725,21 @@ function makeLabels(factory: RasterFactory, registry: TextLabel[], compact: bool
   const listWidth = compact ? 264 : 540
   return {
     death: label(leftWidth, compact ? 27 : 40, compact ? 36 : 50, 1, false, 'center', true),
-    subtitle: label(leftWidth, compact ? 14 : 18, compact ? 22 : 26),
+    subtitle: label(leftWidth, compact ? 16 : 20, compact ? 22 : 26),
     rank: label(leftWidth, 30, compact ? 42 : 40, 1, true),
     rankContext: label(leftWidth, compact ? 16 : 22, compact ? 24 : 32, 1, false),
     currentScore: label(leftWidth, compact ? 24 : 40, compact ? 28 : 44, 1, true),
     friendHeading: label(listWidth, 22, 32, 1, false),
     heading: label(listWidth, compact ? 21 : 24, compact ? 30 : 32),
-    columns: label(listWidth, compact ? 14 : 18, compact ? 22 : 26, 1, false),
+    columns: label(listWidth, compact ? 16 : 20, compact ? 22 : 26, 1, false),
     rows: Array.from({ length: ROW_COUNT }, () => label(listWidth, compact ? 24 : 33, compact ? 28 : 36, 1, true)),
-    footnote: label(listWidth, compact ? 13 : 16, compact ? 20 : 24, 1, true),
+    footnote: label(listWidth, compact ? 15 : 20, compact ? 20 : 24, 1, true),
     rankAward: label(compact ? 1 : 432, 18, 30, 2, true, 'left'),
-    medalCards: compact ? [] : MILITARY_RANKS.map(() => label(176, 15, 26, 3, true, 'left')),
-    standings: label(compact ? COMPACT_BUTTON_WIDTH : HALF_BUTTON_WIDTH, compact ? 15 : 21, compact ? 20 : 28, 2, false),
-    retry: label(compact ? COMPACT_BUTTON_WIDTH : THIRD_BUTTON_WIDTH, compact ? 15 : 22, compact ? 20 : 30, 2, false),
-    menu: label(compact ? COMPACT_BUTTON_WIDTH : THIRD_BUTTON_WIDTH, compact ? 15 : 22, compact ? 20 : 30, 2, false),
-    secondary: label(THIRD_BUTTON_WIDTH, 20, 28, 2, false),
-    close: label(compact ? 160 : WIDE_BUTTON_WIDTH, compact ? 16 : 22, compact ? 24 : 30, compact ? 1 : 2, false),
+    medalCards: compact ? [] : MILITARY_RANKS.map(() => label(176, 20, 26, 3, true, 'left')),
+    standings: label(compact ? COMPACT_BUTTON_WIDTH : HALF_BUTTON_WIDTH, compact ? 17 : 23, compact ? 20 : 28, 2, false),
+    retry: label(compact ? COMPACT_BUTTON_WIDTH : THIRD_BUTTON_WIDTH, compact ? 17 : 26, compact ? 20 : 30, 1, false),
+    menu: label(compact ? COMPACT_BUTTON_WIDTH : THIRD_BUTTON_WIDTH, compact ? 17 : 26, compact ? 20 : 30, 1, false),
+    secondary: label(THIRD_BUTTON_WIDTH, 23, 28, 1, false),
+    close: label(compact ? 160 : WIDE_BUTTON_WIDTH, compact ? 17 : 26, compact ? 24 : 30, 1, false),
   }
 }

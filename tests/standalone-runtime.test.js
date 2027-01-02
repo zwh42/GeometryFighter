@@ -1026,8 +1026,10 @@ test('hull HUD shows repairs separately from banked refit fragments and the hull
 
   const fills = []
   app.renderHullGauge({ setColor() {}, rectFill(...args) { fills.push(args) } })
-  assert.equal(fills.length, 6, 'five hull segments and one partial repair fill')
-  assert.ok(fills.at(-1)[2] < fills[0][2])
+  const segments = fills.filter(([, , , height]) => height === 8)
+  assert.equal(segments.length, 6, 'five hull segments and one partial repair fill')
+  assert.equal(segments.at(-1)[2], segments[0][2] * 2 / HULL_REPAIR_COST)
+  if (!app.frameOptions.ink) assert.equal(fills.filter(([, , , height]) => height === 3).length, w.hull)
 
   dropSalvageAtShip(w, HULL_REPAIR_COST - 2)
   app.update(1 / 60)
@@ -1664,10 +1666,12 @@ test('low hull flashes once per hit, preserves combat messages and fades without
   const w = app.world
   const title = app.labelOf('hullWarning')
   const hint = app.labelOf('repairHint')
+  const { parseHexRgb } = require('../assets/scripts/color.ts')
   let flashes = 0
   const rect = app.renderer.rectFill.bind(app.renderer)
   app.renderer.rectFill = (x, y, width, height) => {
-    if (width === w.width && height === w.height) flashes++
+    // The pause veil also covers the playfield. Only count the hit flash.
+    if (width === w.width && height === w.height && app.renderer.color === parseHexRgb('#ff223d')) flashes++
     rect(x, y, width, height)
   }
   const hit = damage => {
@@ -1776,6 +1780,27 @@ test('shot audio follows the volley even when the weapon changes before events a
   world.activeWeapon = null
   app.processWorldEvents(world.consumeEvents())
   assert.deepEqual(shots, ['bullet', 'missile', 'overload', 'cluster', 'ricochet'])
+})
+
+test('launch, incoming fire and slip pass follow the real event and direction', () => {
+  const { app } = makeApp()
+  const w = app.world
+  const cues = []
+  app.synth.cue = (name, step, pan) => cues.push([name, pan])
+  app.startMode('expedition')
+  app.processWorldEvents(w.consumeEvents())
+  assert.deepEqual(cues.splice(0), [['launch', undefined]])
+  const volley = { kind: 'enemy_volley', x: -w.width / 4, y: 130, amount: 5 }
+  app.processWorldEvents([volley])
+  assert.deepEqual(cues, [], 'the fan was cleared before presentation')
+  w.swarmShots.push({ x: volley.x, y: volley.y })
+  app.processWorldEvents([volley])
+  assert.deepEqual(cues.splice(0), [['enemyVolley', -0.32]])
+  for (const angle of [0, Math.PI, Math.PI / 2]) {
+    app.processWorldEvents([{ kind: 'slip_counter', x: 0, y: 0, amount: 1, angle }])
+  }
+  assert.deepEqual(cues.map(([name, pan]) => [name, Math.round(pan * 100) || 0]),
+    [['counter', -62], ['counter', 62], ['counter', 0]])
 })
 
 test('a frame plays its biggest blast, highest pickup and most consequential boss transition once', () => {
@@ -2200,4 +2225,278 @@ test('armor and exposed cores sound different, while repulsar deflections never 
   boss.phase = 'open'
   shoot(boss)
   assert.deepEqual(heard, ['deflect', IMPACT.armor, IMPACT.armor, IMPACT.armor, IMPACT.core])
+})
+
+test('boss phase notices stay below the last visible HUD row with weapon and challenge text', () => {
+  const { BossFight } = require('../assets/scripts/boss-run.ts')
+  for (const height of [568, 844]) {
+    const { app } = makeApp({ width: height === 568 ? 320 : 390, height })
+    app.start()
+    const w = app.world
+    w.build.install(0)
+    w.build.core = 'clock'
+    const boss = w.expedition.boss = new BossFight('twin', '#ff48ed', 0)
+    boss.layout(w.width, w.height, app.unitsPerCssPixel)
+    w.activeWeapon = 'split'
+    w.weaponTimer = w.weaponMaxTimer = 3
+    app.updateInterface(1)
+    const notice = app.labelOf('message')
+    app.showMessage('核心超载 · 第二阶段', '#ff2233', 1)
+    for (const key of ['weapon', 'coreStatus', 'buildStatus']) assert.ok(app.labelOf(key).visible, key)
+    for (const extra of [false, true]) {
+      const challenge = app.labelOf('challenge')
+      challenge.visible = extra
+      challenge.y = app.labelOf('coreStatus').y - 48
+      app.render()
+      const top = notice.y + notice.config.height / 2
+      const last = extra ? challenge : app.labelOf('buildStatus')
+      assert.ok(top < last.y - last.config.height / 2)
+      w.player.x = 0
+      w.player.y = top - notice.config.lineHeight / 2
+      app.render()
+      assert.ok(notice.opacity < 0.2)
+      w.player.y = -200
+      app.render()
+      assert.equal(notice.opacity, 1)
+    }
+  }
+})
+
+test('the cockpit clears the flight path, clips floating points and restores labels after a save', () => {
+  const { app, platform } = makeApp()
+  app.start()
+  app.update(1 / 60)
+  const w = app.world, score = app.labelOf('score'), hull = app.labelOf('hull')
+  assert.equal(score.visible, true)
+  assert.equal(hull.visible, true)
+  w.player.x = score.x
+  w.player.y = score.y
+  const floating = []
+  app.effects.drawPixelText = (renderer, x, y, text) => floating.push(text)
+  app.effects.spawnPopup(0, hull.y, '500', '#ffffff')
+  app.effects.spawnPopup(0, 0, '600', '#ffffff')
+  app.render()
+  assert.deepEqual(floating, ['600'])
+  assert.ok(score.opacity < 0.25)
+  assert.equal(app.labelOf('status').opacity, 1)
+  w.player.x = hull.x
+  w.player.y = hull.y
+  app.render()
+  assert.equal(hull.opacity, 0.55)
+  w.player.x = w.player.y = 0
+  app.render()
+  assert.equal(score.opacity, 1)
+  assert.equal(hull.opacity, 1)
+  w.player.invulnerable = 0
+  w.hull = 1
+  w.drive.add(100)
+  w.takePlayerHit(1)
+  app.shakeIntensity = 20
+  floating.length = 0
+  app.update(1 / 60)
+  assert.deepEqual(floating, [])
+  assert.equal(app.labelOf('message').opacity, 0)
+  assert.match(hull.string, /空格脱险/)
+  assert.equal(score.opacity, 0.33)
+  assert.equal(Math.hypot(app.frameOptions.camera.offsetX, app.frameOptions.camera.offsetY), 0)
+  platform.keyHandlers.down({ key: ' ' })
+  app.update(1 / 60)
+  assert.equal(w.drive.saved, 1)
+  assert.equal(score.opacity, 1)
+  assert.equal(app.labelOf('message').opacity, 1)
+})
+
+test('one thumb steers through the focus boundary and can launch at the painted safe-area button', () => {
+  const { TOUCH } = require('../assets/scripts/design-tokens.ts')
+  for (const metrics of [
+    { width: 320, height: 568, safeTop: 20, safeBottom: 0, menuBottom: 38 },
+    { width: 390, height: 844, safeRight: 12, safeBottom: 34 },
+    { width: 430, height: 932, safeBottom: 41 }
+  ]) {
+    const { app, platform } = makeApp(metrics)
+    platform.touchFirst = true
+    app.start()
+    const w = app.world, t = platform.touchHandlers
+    const touch = { id: 9, x: 110, y: metrics.height * 0.72 }
+    t.start(touch)
+    for (const strength of [0.16, 0.44, 0.46, 1, 0.15]) {
+      t.move({ ...touch, x: touch.x + TOUCH.deadZone + strength * TOUCH.responseSpan })
+      for (let i = 0; i < 3; i++) app.update(1 / 60)
+      const focus = strength < 0.45
+      assert.equal(w.drive.focus, focus)
+      assert.equal(w.drive.polarity, focus ? 'azure' : 'amber')
+      assert.ok(Math.abs(app.controls.move.x * (focus ? 0.45 : 1) - strength) < 1e-5)
+    }
+    t.end(touch.id, touch)
+    w.drive.add(100)
+    app.updateInterface(1)
+    const label = app.labelOf('pulse')
+    assert.ok(label.visible)
+    assert.equal(label.string, '清弹')
+    const key = {
+      id: 10, x: metrics.width / 2 + label.x / app.unitsPerCssPixel,
+      y: metrics.height / 2 - label.y / app.unitsPerCssPixel
+    }
+    assert.ok(key.y + 54 / app.unitsPerCssPixel <= metrics.height - metrics.safeBottom)
+    assert.ok(key.x + 68 / app.unitsPerCssPixel <= metrics.width - (metrics.safeRight ?? 0))
+    t.start(key)
+    t.move({ ...key, x: key.x - 35 })
+    app.update(1 / 60)
+    assert.equal(w.drive.pulses, 1)
+    assert.equal(w.drive.charge, 0)
+    assert.ok(app.controls.move.x < 0)
+    assert.ok(w.player.invulnerable > 1)
+    t.end(key.id, key)
+    app.update(1 / 60)
+    assert.equal(w.drive.pulses, 1)
+    assert.equal(w.mode, 'expedition')
+  }
+})
+
+test('paper flight text follows the sector, including a pulse key hidden by refit and restored later', () => {
+  const { NEON, PAPER } = require('../assets/scripts/visual-era.ts')
+  const { app } = makeApp()
+  app.start()
+  app.eras.at = () => PAPER
+  app.update(1 / 60)
+  const key = app.labelOf('pulse'), tip = app.labelOf('drillHint')
+  assert.ok(key.visible && tip.visible && key.paper && tip.paper)
+  const revision = key.rasterRevision
+  app.render()
+  assert.equal(key.rasterRevision, revision)
+  app.world.expedition.choosing = true
+  app.updateInterface(1)
+  app.render()
+  assert.ok(!key.visible && !app.labelOf('refitTitle').paper)
+  assert.equal(key.rasterRevision, revision)
+  app.world.expedition.choosing = false
+  app.eras.at = () => NEON
+  app.updateInterface(1)
+  app.render()
+  assert.ok(key.visible && !key.paper && !tip.paper)
+  assert.equal(key.rasterRevision, revision + 1)
+})
+
+test('the first predictive volley teaches absorption on both routes without obscuring a rescue tip', () => {
+  const { BOSS_WAVE_INTERVAL, RUSH_SECONDS } = require('../assets/scripts/boss-run.ts')
+  for (const touch of [true, false]) for (const rush of [true, false]) {
+    const { app, platform } = makeApp()
+    platform.touchFirst = touch
+    app.start()
+    app.update(1 / 60)
+    const w = app.world, run = w.expedition, hint = app.labelOf('drillHint')
+    run.cleared = 1
+    run.rush = rush
+    run.approach = (rush ? RUSH_SECONDS : BOSS_WAVE_INTERVAL) - 2
+    app.updateInterface(1)
+    assert.ok(hint.visible)
+    assert.match(hint.string, touch ? /躲开红弹.*轻推吸收蓝弹/ : /躲开红弹.*Shift 吸收蓝弹/)
+    w.hull = 2
+    w.drive.add(100)
+    app.updateInterface(1)
+    assert.match(hint.string, /致命一击.*脱险/)
+    w.hull = w.maxHull
+    run.approach -= 3
+    app.updateInterface(1)
+    assert.equal(hint.visible, false)
+    run.cleared++
+    run.approach += 3
+    app.updateInterface(1)
+    assert.equal(hint.visible, false)
+  }
+})
+
+test('rescue accepts a release or tap but touch cancellation and backgrounding spend nothing', () => {
+  for (const action of ['release', 'tap', 'cancel', 'hide']) {
+    const { app, platform } = makeApp()
+    platform.touchFirst = true
+    app.start()
+    const w = app.world, t = platform.touchHandlers
+    const point = { id: 1, x: 128, y: 650 }
+    if (action !== 'tap') t.start(point)
+    app.update(1 / 60)
+    w.player.invulnerable = 0
+    w.hull = 1
+    w.drive.add(100)
+    w.takePlayerHit(2)
+    assert.equal(w.drive.critical, true)
+    app.updateInterface(1)
+    assert.equal(app.labelOf('pulse').string, action === 'tap' ? '轻点' : '松手')
+    assert.match(app.labelOf('hull').string, action === 'tap' ? /轻点脱险/ : /松手脱险/)
+    if (action === 'tap') t.start({ ...point, y: 220 })
+    else if (action === 'hide') {
+      platform.visibilityListener(false)
+      t.end(1, point)
+      platform.visibilityListener(true)
+    } else t.end(1, action === 'cancel' ? undefined : point)
+    app.update(1 / 60)
+    const saved = action === 'release' || action === 'tap'
+    assert.equal(w.drive.saved, Number(saved), action)
+    assert.equal(w.drive.critical, !saved, action)
+    assert.equal(w.drive.charge, saved ? 0 : 100)
+    assert.equal(w.player.alive, true)
+    if (action === 'cancel') {
+      assert.equal(app.labelOf('pulse').string, '轻点')
+      assert.match(app.labelOf('hull').string, /轻点脱险/)
+      assert.equal(app.labelOf('drillHint').string, '轻点脱险')
+      t.start({ ...point, id: 2 })
+      app.update(1 / 60)
+      assert.equal(w.drive.saved, 1)
+      assert.equal(w.drive.pulses, 1)
+    }
+    if (action === 'hide') {
+      assert.equal(w.state, 'paused')
+      assert.equal(w.drive.grace, 0.12)
+      app.updateInterface(1)
+      assert.match(app.labelOf('prompt').string, /轻点继续并清弹/)
+      t.start({ ...point, id: 2 })
+      app.update(1 / 60)
+      assert.equal(w.state, 'playing')
+      assert.equal(w.drive.saved, 1)
+      assert.equal(w.drive.pulses, 1)
+    }
+  }
+})
+
+test('keyboard focus, X, space, key repeat and retry never leave a latched pulse', () => {
+  for (const key of ['x', ' ']) {
+    const { app, platform } = makeApp()
+    app.start()
+    const w = app.world, keys = platform.keyHandlers
+    keys.down({ key: 'Shift' })
+    keys.down({ key: 'D' })
+    for (let i = 0; i < 4; i++) app.update(1 / 60)
+    assert.equal(w.drive.polarity, 'azure')
+    w.drive.add(100)
+    keys.down({ key })
+    app.update(1 / 60)
+    assert.equal(w.drive.pulses, 1)
+    for (let i = 0; i < 30; i++) app.update(1 / 60)
+    w.drive.add(100)
+    keys.down({ key })
+    app.update(1 / 60)
+    assert.equal(w.drive.charge, 100)
+    keys.up({ key })
+    keys.up({ key: 'D' })
+    keys.up({ key: 'Shift' })
+    for (let i = 0; i < 4; i++) app.update(1 / 60)
+    assert.equal(w.drive.polarity, 'amber')
+    w.hull = 1
+    w.player.invulnerable = 0
+    w.takePlayerHit()
+    if (key === ' ') {
+      platform.visibilityListener(false)
+      platform.visibilityListener(true)
+      assert.equal(w.state, 'paused')
+    }
+    keys.down({ key })
+    app.update(1 / 60)
+    assert.equal(w.drive.saved, 1)
+    assert.ok(w.player.invulnerable > 1.4)
+    app.startMode()
+    app.update(1 / 60)
+    assert.equal(w.drive.pulses, 0)
+    assert.equal(w.drive.saved, 0)
+    assert.equal(w.drive.focus, false)
+  }
 })

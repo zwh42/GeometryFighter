@@ -1,5 +1,7 @@
 'use strict'
 
+const { stamp } = require('./ordnance.js')
+
 // Vertical loops. Fixed drawing seed is intentionally unrelated to a run seed.
 // The water and the paper both cross the tile boundary without a horizon line.
 function source(seed) {
@@ -129,6 +131,7 @@ function harbor(p) {
   carrier(123, 153, 0.85)
   carrier(72, 357, 1)
   carrier(108, 334, 0.53)
+  stamp(p, 'lighthouse', 182, 185)
 }
 
 function paper(p) {
@@ -166,5 +169,6 @@ function paper(p) {
       for (let j = 0; j < 6; j++) p.line(hatch, 1, 3*j-25, 7, 3*j-21, 3)
     })
   }
+  stamp(p, 'doodle', 82, 146)
 }
 module.exports = { harbor, paper }

@@ -35,6 +35,31 @@ export function clamp(value: number, low: number, high: number): number {
   return Math.max(low, Math.min(high, value))
 }
 
+// The signed squared distance to a growing circle is a quadratic. A
+// minimum inside the time interval matters when both endpoints are safe.
+export function expandingCircleTouches(x: number, y: number, dx: number, dy: number, r: number, dr: number): boolean {
+  if (x * x + y * y <= r * r || (x + dx) ** 2 + (y + dy) ** 2 <= (r + dr) ** 2) return true
+  const square = dx * dx + dy * dy - dr * dr
+  const t = square > 0 ? (r * dr - x * dx - y * dy) / square : 0
+  return t > 0 && t < 1 && (x + dx * t) ** 2 + (y + dy * t) ** 2 <= (r + dr * t) ** 2
+}
+
+// Relative motion keeps a crossing target hittable even when the two final
+// positions are far apart. A ricochet or pierce reuses only its fraction of
+// the target's path, never its whole movement a second time.
+export interface MovingPoint extends Vector {
+  previousX?: number
+  previousY?: number
+}
+
+export function movingCircleEntry(x: number, y: number, dx: number, dy: number, point: MovingPoint,
+  radius: number, from: number, until: number): number {
+  const mx = point.x - (point.previousX ?? point.x)
+  const my = point.y - (point.previousY ?? point.y)
+  return segmentCircleEntry(x, y, dx - mx * (until - from), dy - my * (until - from),
+    point.x - mx * (1 - from), point.y - my * (1 - from), radius)
+}
+
 export function length(x: number, y: number): number {
   return Math.sqrt(x * x + y * y)
 }

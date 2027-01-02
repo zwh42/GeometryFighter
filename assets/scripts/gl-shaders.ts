@@ -194,12 +194,22 @@ void main() {
 export const TEXT_VERTEX_SOURCE = `
 attribute vec2 aPosition;
 attribute vec4 aUv;
+attribute vec3 aLight;
+varying vec3 vLight;
+uniform vec4 uSkyPool;
+uniform vec4 uSkyColor;
 uniform vec2 uHalf;
 uniform vec4 uRect;
 varying vec4 vUv;
 void main() {
   gl_Position = vec4((aPosition * uRect.zw + uRect.xy) / uHalf, 0.0, 1.0);
   vUv = aUv;
+  vLight = aLight;
+  if (uSkyColor.w > 0.0 && aUv.z < 1.0) {
+    vec2 d = (gl_Position.xy - uSkyPool.xy) * uSkyPool.zw;
+    float light = max(0.0, 1.0 - dot(d, d));
+    vLight = min(vec3(0.85), aLight + uSkyColor.rgb * (uSkyColor.w * light * light));
+  }
 }
 `
 
@@ -208,9 +218,27 @@ precision mediump float;
 uniform sampler2D uSampler;
 uniform vec4 uTint;
 varying vec4 vUv;
+varying vec3 vLight;
 void main() {
   // Labels supply xy only. WebGL expands them to (x, y, 0, 1).
   vec4 texel = texture2D(uSampler, vUv.xy) * uTint;
+  if (vUv.z == 0.0 && dot(vLight, vLight) == 0.0) {
+    gl_FragColor = texel * vUv.w;
+    return;
+  }
+  if (vUv.z > 1.5) {
+    // A low-opacity, coloured emitter. The alpha shoulder limits overlapping
+    // lights on snow, paper and pale sky without another framebuffer pass.
+    float energy = texel.r * vUv.w;
+    gl_FragColor = vec4(vLight * energy, energy * 0.53);
+    return;
+  }
+  // The input attribute is disabled (zero) for the screen and glyph quads.
+  float peak = max(vLight.r, max(vLight.g, vLight.b));
+  // Preserve the unlit keyline around the shell. Enamel takes a highlight
+  // while the dark edges still separate a salvo from its own exhaust.
+  float enamel = clamp(max(max(texel.r, texel.g), texel.b) * 2.0 - 0.29, 0.0, 1.0);
+  texel.rgb = texel.rgb * (1.0 - peak * 0.30) + vLight * (texel.a * 0.045 + 0.60 * enamel);
   texel.rgb = mix(texel.rgb, vec3(step(vUv.z, 0.0) * texel.a), abs(vUv.z));
   gl_FragColor = texel * vUv.w;
 }
@@ -351,8 +379,12 @@ void main() {
   vec2 vigPos = vUv * 2.0 - 1.0;
   float vignette = 1.0 - dot(vigPos, vigPos) * 0.11;
 
-  vec3 hdr = (scene + trail + bloom) * vignette;
-  vec3 mapped = mix(clamp(hdr, 0.0, 1.0), acesFilm(hdr * 1.18), 0.7);
+  // Roll off only the scattered light. A dense salvo should not bleach the
+  // dark gaps between cels. One shared gain preserves the hue of the flame.
+  vec3 scattered = trail + bloom;
+  float density = max(scattered.r, max(scattered.g, scattered.b));
+  vec3 hdr = (scene + scattered / (1.0 + 5.5 * density)) * vignette;
+  vec3 mapped = mix(clamp(hdr, 0.0, 1.0), acesFilm(hdr * 1.18), 0.38);
   gl_FragColor = vec4(mapped, 1.0);
 }
 `

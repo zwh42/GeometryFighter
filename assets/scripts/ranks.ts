@@ -329,7 +329,8 @@ export class RankCollection {
   }
 }
 
-// Geometric vector insignia rendered directly in the panel's alpha batch (zero textures, zero extra draw calls).
+// Stamped enamel on a 17-dot grid. Draw the colored metal and its relief
+// in the existing panel batch, including in the no-texture fallback.
 export function drawRankBadge(
   renderer: VectorRenderer,
   rankId: RankId,
@@ -339,108 +340,66 @@ export function drawRankBadge(
   unlocked: boolean
 ): void {
   const rank = RANK_BY_ID[rankId]
-  const primary = unlocked ? rank.color : '#2c4154'
-  const core = unlocked ? COLORS.white : '#3a5166'
-  const fillAlpha = unlocked ? 36 : 16
-  const strokeAlpha = unlocked ? 235 : 105
-  const line = Math.max(1.3, radius * 0.09)
-
-  // Outer geometric frame: hexagon for lower tiers, octagonal/shield crest for senior officers.
-  renderer.setColor('#05111e', unlocked ? 236 : 200)
-  renderer.disc(x, y, radius * 1.06, rank.tier >= 5 ? 8 : 6)
-  renderer.setColor(primary, fillAlpha)
-  renderer.disc(x, y, radius * 0.96, rank.tier >= 5 ? 8 : 6)
-  renderer.setWidth(line)
-  renderer.setColor(primary, strokeAlpha)
-  renderer.ring(x, y, radius * 0.98, rank.tier >= 5 ? 8 : 6)
-
-  const chevron = (cy: number, span: number, depth: number): void => {
-    renderer.polyline([x - span, cy - depth, x, cy + depth, x + span, cy - depth], false)
+  const metal = unlocked ? rank.color : '#50708d'
+  const shine = unlocked ? '#ffffd8' : '#869fb1'
+  const shade = unlocked ? '#152240' : '#1c2b43'
+  const pitch = radius / 8.5
+  function dots(cx: number, cy: number, w: number, h: number): void {
+    renderer.rectFill(x + (cx - w / 2) * pitch, y + (cy - h / 2) * pitch, w * pitch, h * pitch)
   }
-
-  const miniStar = (sx: number, sy: number, r: number): void => {
-    renderer.polyline([
-      sx, sy + r,
-      sx + r * 0.35, sy + r * 0.35,
-      sx + r, sy,
-      sx + r * 0.35, sy - r * 0.35,
-      sx, sy - r,
-      sx - r * 0.35, sy - r * 0.35,
-      sx - r, sy,
-      sx - r * 0.35, sy + r * 0.35
-    ], true)
+  function star(cx: number, cy: number, size: number): void {
+    dots(cx, cy, size, 1)
+    dots(cx, cy, 1, size)
+    if (size >= 7) dots(cx, cy, 3, 3)
   }
-
-  const wingPair = (spread: number, lift: number, inset: number): void => {
-    for (const side of [-1, 1] as const) {
-      renderer.polyline([
-        x + side * inset, y - lift * 0.35,
-        x + side * spread, y + lift * 0.55,
-        x + side * spread * 0.78, y - lift * 0.52,
-        x + side * inset, y - lift * 0.75
-      ], false)
+  function stripe(top: number): void {
+    dots(0, top, 3, 2)
+    for (const sign of [-1, 1]) {
+      dots(sign * 2.5, top - 1, 2, 2)
+      dots(sign * 4.5, top - 2, 2, 2)
     }
   }
 
-  renderer.setWidth(Math.max(1.6, radius * 0.115))
-  renderer.setColor(core, unlocked ? 245 : 110)
-
-  if (rank.tier === 0) {
-    // Cadet: single sharp chevron.
-    chevron(y, radius * 0.48, radius * 0.24)
-  } else if (rank.tier === 1) {
-    // Corporal: twin stacked chevrons.
-    chevron(y + radius * 0.16, radius * 0.48, radius * 0.2)
-    chevron(y - radius * 0.18, radius * 0.48, radius * 0.2)
-  } else if (rank.tier === 2) {
-    // Sergeant: triple chevrons + glowing diamond pip.
-    chevron(y + radius * 0.28, radius * 0.46, radius * 0.16)
-    chevron(y, radius * 0.46, radius * 0.16)
-    chevron(y - radius * 0.28, radius * 0.46, radius * 0.16)
-    renderer.setColor(primary, strokeAlpha)
-    miniStar(x, y + radius * 0.54, radius * 0.15)
-  } else if (rank.tier === 3) {
-    // Lieutenant: inner diamond shield + 1 command star.
-    renderer.setColor(primary, strokeAlpha)
-    renderer.polyline([x, y + radius * 0.64, x + radius * 0.52, y, x, y - radius * 0.64, x - radius * 0.52, y], true)
-    renderer.setColor(core, unlocked ? 250 : 110)
-    miniStar(x, y, radius * 0.28)
-  } else if (rank.tier === 4) {
-    // Captain: swept wings + twin stars.
-    renderer.setColor(primary, strokeAlpha)
-    wingPair(radius * 0.76, radius * 0.44, radius * 0.22)
-    renderer.setColor(core, unlocked ? 250 : 110)
-    miniStar(x - radius * 0.24, y + radius * 0.12, radius * 0.2)
-    miniStar(x + radius * 0.24, y + radius * 0.12, radius * 0.2)
-    chevron(y - radius * 0.36, radius * 0.36, radius * 0.14)
-  } else if (rank.tier === 5) {
-    // Colonel: swept wings + triangular 3-star constellation.
-    renderer.setColor(primary, strokeAlpha)
-    wingPair(radius * 0.82, radius * 0.5, radius * 0.2)
-    renderer.setColor(core, unlocked ? 250 : 110)
-    miniStar(x, y + radius * 0.32, radius * 0.2)
-    miniStar(x - radius * 0.3, y - radius * 0.18, radius * 0.17)
-    miniStar(x + radius * 0.3, y - radius * 0.18, radius * 0.17)
-  } else if (rank.tier === 6) {
-    // General: double-tier wings + radiant octa-star core.
-    renderer.setColor(primary, strokeAlpha)
-    wingPair(radius * 0.84, radius * 0.52, radius * 0.2)
-    renderer.ring(x, y, radius * 0.44, 8)
-    renderer.setColor(core, unlocked ? 255 : 110)
-    miniStar(x, y, radius * 0.36)
+  renderer.setColor(metal)
+  dots(0, 1, 13, 13)
+  dots(0, -6.5, 9, 2)
+  dots(0, -8, 5, 1)
+  renderer.setColor(shade)
+  dots(0, 1, 11, 11)
+  dots(0, -5.5, 7, 2)
+  dots(0, -7, 3, 1)
+  renderer.setColor(shine)
+  dots(0, 7, 9, 1)
+  if (rank.tier < 3) {
+    for (let line = 0; line <= rank.tier; line++) stripe(rank.tier * 2 - line * 4 + 1)
+    return
+  }
+  if (rank.tier === 3) {
+    star(0, 1, 7)
+    renderer.setColor(metal)
+    stripe(-3)
+    return
+  }
+  for (const side of [-1, 1]) {
+    renderer.setColor(metal)
+    dots(side * 6, 1, 3, 4)
+    dots(side * 7, 3, 3, 3)
+    renderer.setColor(shine)
+    dots(side * 7, 4, 3, 1)
+  }
+  if (rank.tier <= 5) {
+    star(-2, rank.tier === 4 ? 1 : -1, 3)
+    star(2, rank.tier === 4 ? 1 : -1, 3)
+    if (rank.tier === 5) star(0, 3, 3)
+    renderer.setColor(metal)
+    stripe(-3)
   } else {
-    // Marshal: radiant sun crest + double wings + crown + diamond star.
-    renderer.setColor(primary, strokeAlpha)
-    wingPair(radius * 0.86, radius * 0.54, radius * 0.18)
-    renderer.ring(x, y, radius * 0.68, 8)
-    renderer.polyline([
-      x - radius * 0.36, y + radius * 0.28,
-      x - radius * 0.22, y + radius * 0.58,
-      x, y + radius * 0.38,
-      x + radius * 0.22, y + radius * 0.58,
-      x + radius * 0.36, y + radius * 0.28
-    ], false)
-    renderer.setColor(core, unlocked ? 255 : 115)
-    miniStar(x, y - radius * 0.06, radius * 0.34)
+    star(0, 0, 9)
+    renderer.setColor(metal)
+    for (const i of [-1, 1]) for (const j of [-1, 1]) dots(i * 2, j * 2, 1, 1)
+    if (rank.tier === 7) {
+      dots(0, 6, 9, 2)
+      for (let i = -1; i <= 1; i++) dots(i * 3, 7.5, 2, 2)
+    }
   }
 }

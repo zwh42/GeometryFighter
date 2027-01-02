@@ -202,15 +202,22 @@ test('combat sounds use cached non-silent PCM buffers without oscillators or par
     assert.ok(Math.abs(samples.at(-1)) < 0.001)
     assert.ok(samples.every(sample => Number.isFinite(sample) && Math.abs(sample) < 1))
   }
-  context.currentTime = 0.1
-  synth.shoot(1)
-  synth.explosion(12)
-  assert.equal(context.sources[2].buffer, shot)
-  assert.equal(context.sources[3].buffer, explosion)
+  for (let i = 1; i <= 3; i++) {
+    context.currentTime = i * 0.1
+    synth.shoot(1)
+    synth.explosion(12)
+  }
+  for (const [i, first] of [shot, explosion].entries()) {
+    const takes = [0, 2, 4].map(offset => context.sources[i + offset].buffer)
+    assert.equal(new Set(takes).size, 3)
+    assert.equal(context.sources[i + 6].buffer, first)
+    assert.notDeepEqual(takes[0].getChannelData(0), takes[1].getChannelData(0))
+    assert.notDeepEqual(takes[1].getChannelData(0), takes[2].getChannelData(0))
+  }
   synth.setPaused(true)
   synth.shoot(1)
   synth.explosion(12)
-  assert.equal(context.sources.length, 4)
+  assert.equal(context.sources.length, 8)
   assert.equal(context.connectedNodes(), 0)
 })
 
@@ -386,40 +393,87 @@ class AudioNodeFake {
   disconnect() { this.connected = false }
 }
 
+test('auto-start retains only takeoff through the first gesture and asynchronous WebAudio resume', async () => {
+  const context = new AudioContextFake()
+  const synth = new Synth(() => context, () => 0, { createInnerAudioContext: () => new MusicContext() })
+  context.state = 'suspended'
+  context.resume = async () => { await Promise.resolve(); context.state = 'running' }
+  synth.update(20, true)
+  synth.cue('launch')
+  synth.shoot(1)
+  synth.cue('hit')
+  synth.update(20.4, true)
+  synth.unlock()
+  synth.update(20.5, true)
+  assert.equal(context.sources.length, 0)
+  await settleTransitions()
+  synth.update(20.6, true)
+  synth.unlock()
+  synth.update(21.6, true)
+  assert.equal(context.sources.length, 1)
+  assert.ok(Math.abs(context.sources[0].buffer.duration - 0.803) < 0.001)
+})
+
+test('takeoff expires with the opening hint and never survives a pause or exit', () => {
+  for (const reason of ['late', 'pause', 'exit']) {
+    const context = new AudioContextFake()
+    const synth = new Synth(() => context, () => 0, { createInnerAudioContext: () => new MusicContext() })
+    synth.update(0, true)
+    synth.cue('launch')
+    if (reason === 'pause') {
+      synth.setPaused(true)
+      synth.setPaused(false)
+    }
+    if (reason === 'exit') synth.update(0.1, false)
+    synth.unlock()
+    synth.update(reason === 'late' ? 2.5 : 0.25, true)
+    assert.equal(context.sources.length, 0, reason)
+    synth.cue('launch')
+    assert.equal(context.sources.length, 1, reason)
+  }
+})
+
 test('each sound-bank variant renders audible, repeatable, click-free PCM with headroom', () => {
   const { SOUND_BANK } = require('../assets/scripts/sound-bank.ts')
   for (const [name, sound] of Object.entries(SOUND_BANK)) {
-    for (let step = 0; step < sound.steps; step++) {
-      const pcm = sound.render(step)
-      const id = name + ':' + step
+    for (let i = 0; i < sound.steps * sound.takes; i++) {
+      const step = Math.floor(i / sound.takes), take = i % sound.takes
+      const pcm = sound.render(step, take)
+      const id = name + ':' + step + '#' + take
       assert.equal(pcm[0], 0, id)
       assert.equal(pcm.at(-1), 0, id)
       assert.ok(pcm.length < EFFECT_SAMPLE_RATE, id)
       assert.ok(pcm.every(s => Number.isFinite(s) && Math.abs(s) <= 0.75), id)
       const rms = Math.sqrt(pcm.reduce((sum, s) => sum + s * s, 0) / pcm.length)
       assert.ok(rms * sound.volume > 0.002, id)
-      assert.deepEqual(sound.render(step), pcm, id)
+      assert.deepEqual(sound.render(step, take), pcm, id)
     }
   }
 })
 
-test('consecutive shots vary playback rate on a shared buffer and honor actual tail lengths', () => {
+test('accepted shots rotate three cached reports independently of pitch and honor actual tail lengths', () => {
   const context = new AudioContextFake()
   const makeSource = context.createBufferSource.bind(context)
   context.createBufferSource = () => Object.assign(makeSource(), { playbackRate: { value: 1 } })
   const synth = new Synth(() => context, () => assert.fail('shots must not consume the music RNG'))
   synth.unlock()
-  synth.shoot()
+  for (let n = 0; n < 50; n++) synth.shoot()
   context.currentTime = 0.09
   synth.shoot()
   const [first, second] = context.sources
-  assert.equal(first.buffer, second.buffer)
+  assert.notEqual(first.buffer, second.buffer)
   assert.notEqual(first.playbackRate.value, second.playbackRate.value)
   assert.equal(second.stops[0], context.currentTime + second.buffer.duration / second.playbackRate.value)
   context.createBufferSource = () => Object.assign(makeSource(), { playbackRate: Object.freeze({ value: 1 }) })
   context.currentTime = 0.18
   synth.shoot()
-  assert.equal(context.sources[2].stops[0], 0.18 + first.buffer.duration)
+  assert.equal(context.sources[2].stops[0], 0.18 + context.sources[2].buffer.duration)
+  for (let i = 3; i <= 21; i++) {
+    context.currentTime = i * 0.09
+    synth.shoot()
+    assert.equal(context.sources[i].buffer, context.sources[i % 3].buffer)
+  }
+  assert.equal(new Set(context.sources.map(s => s.buffer)).size, 3)
 })
 
 test('rapid kills recede and leave independent voices for hull, shield and boss feedback', () => {
@@ -502,8 +556,49 @@ test('a dense burst of impacts leaves room for the soundtrack and reuses the sof
   assert.equal(buffer, context.sources[2].buffer)
   const pcm = buffer.getChannelData(0)
   assert.ok(buffer.duration >= 0.14 && buffer.duration <= 0.16)
-  assert.ok(Math.max(...pcm.map(Math.abs)) * a < 0.025)
-  assert.ok(Math.sqrt(pcm.reduce((n, x) => n + x * x, 0) / pcm.length) * a < 0.0065)
+  // An isolated contact breaks through the mix. Once another contact
+  // overlaps, the quieter sustained-fire budget still applies.
+  const peak = Math.max(...pcm.map(Math.abs))
+  const rms = Math.sqrt(pcm.reduce((n, x) => n + x * x, 0) / pcm.length)
+  assert.ok(peak * a > 0.03 && peak * a < 0.035)
+  assert.ok(peak * b < 0.025 && rms * b < 0.0065)
+})
+
+test('positional shots have equal total power across centre and across partial stereo adapters', () => {
+  const context = new AudioContextFake()
+  const synth = new Synth(() => context)
+  synth.unlock()
+  const start = pan => {
+    context.currentTime += 1
+    synth.shoot(1, 'bullet', pan)
+    return context.gains.at(-1).gain.value
+  }
+  const mono = start(0.45)
+  context.createStereoPanner = () => Object.assign(new AudioNodeFake(), { pan: { value: 0 } })
+  const centre = start(0)
+  assert.equal(centre, mono)
+  for (const pos of [-0.63, -0.026, 0.026, 0.63]) {
+    assert.ok(Math.abs(start(pos) ** 2 - 2 * centre ** 2) < 1e-9)
+  }
+  context.createStereoPanner = () => { throw Error('panning unavailable') }
+  assert.equal(start(0.45), mono)
+})
+
+test('counter flybys cross in both directions and never fabricate width for vertical passes', () => {
+  const context = new AudioContextFake()
+  const points = []
+  context.createStereoPanner = () => Object.assign(new AudioNodeFake(), { pan: {
+    setValueAtTime: value => points.push(value),
+    linearRampToValueAtTime: value => points.push(value)
+  } })
+  const synth = new Synth(() => context)
+  synth.unlock()
+  for (const pan of [-0.62, 0.62, Math.cos(Math.PI / 2)]) {
+    context.currentTime += 1
+    synth.cue('counter', 0, pan)
+  }
+  assert.deepEqual(points, [-0.62, 0.62, 0.62, -0.62])
+  assert.equal(context.sources.length, 3)
 })
 
 test('directional effects route through bounded panners and release on natural end or pause', () => {
@@ -560,6 +655,63 @@ test('lock-on ducks incoming gunfire, preserves the strike and releases on time 
   assert.equal(context.state, 'running')
   synth.shoot()
   assert.equal(context.gains.at(-1).gain.value, 0.055)
+})
+
+test('the air combat cuts decode into audible fragments and all are used by the release bank', t => {
+  const { AIR_AUDIO } = require('../assets/scripts/air-audio-data.ts')
+  const { BOSS_AUDIO } = require('../assets/scripts/boss-audio-data.ts')
+  const { SOUND_BANK } = require('../assets/scripts/sound-bank.ts')
+  const { SoundClip, decodeAirPcm } = require('../assets/scripts/combat-audio.ts')
+  const used = new Set()
+  const original = SoundClip.prototype.fragment
+  t.mock.method(SoundClip.prototype, 'fragment', function (name, ...args) {
+    if (name in AIR_AUDIO) used.add(name)
+    return original.call(this, name, ...args)
+  })
+  for (const sound of Object.values(SOUND_BANK)) {
+    for (let step = 0; step < sound.steps; step++) {
+      for (let take = 0; take < sound.takes; take++) sound.render(step, take)
+    }
+  }
+  assert.deepEqual([...used].sort(), Object.keys(AIR_AUDIO).sort())
+  assert.equal(used.size, 15)
+  for (const name of used) {
+    assert.ok(!(name in BOSS_AUDIO), name)
+    const data = decodeAirPcm(AIR_AUDIO[name])
+    assert.equal(data[0], 0)
+    assert.equal(data.at(-1), 0)
+    assert.ok(data.every(v => Number.isFinite(v) && Math.abs(v) < 1), name)
+    const clip = new SoundClip(200)
+    clip.fragment(name, 0, 200, 1, 1)
+    const samples = clip.finish()
+    assert.ok(samples.some(v => Math.abs(v) > 0.1), name)
+  }
+})
+
+test('the listening score exercises the actual mixer through a sustained run and boss defeat', () => {
+  const { airSequence } = require('../scripts/audition-air.js')
+  const { chapters, duration, events } = airSequence()
+  const context = new AudioContextFake()
+  const music = new MusicContext()
+  const synth = new Synth(() => context, () => 0, { createInnerAudioContext: () => music })
+  synth.unlock()
+  const initial = music.volume
+  let peak = 0
+  for (const [ms, method, ...args] of events) {
+    assert.ok(ms / 1000 >= context.currentTime && ms < duration)
+    context.currentTime = music.currentTime = ms / 1000
+    synth.update(music.currentTime, true)
+    synth[method](...args)
+    peak = Math.max(peak, context.connectedVoices())
+    if (ms >= 13600 && ms < 18000) assert.equal(music.volume, initial)
+    if (ms >= 18500 && ms < 19500) assert.ok(music.volume < initial)
+  }
+  assert.equal(chapters.length, 10)
+  assert.equal(context.sources.length, events.length)
+  assert.ok(peak > 1 && peak <= 16)
+  assert.equal(events.filter(e => e[2] === 'enemyVolley').length, 1)
+  assert.equal(events.at(-1)[3], 'victory')
+  assert.ok(context.currentTime + context.sources.at(-1).buffer.duration <= duration / 1000)
 })
 
 test('the release bank audibly mixes all eight bundled ElevenLabs layers without losing their tails', t => {
@@ -696,9 +848,20 @@ test('cannon tiers keep a strong onset and a short tail, with a second crack onl
     return Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length)
   }
   for (let i = 0; i < SOUND_BANK.bullet.steps; i++) {
-    const shot = SOUND_BANK.bullet.render(i)
-    assert.ok(rms(shot, 0, 20) > 0.4)
-    assert.ok(rms(shot, 100, 180) < 0.08)
+    for (let take = 0; take < 3; take++) {
+      const shot = SOUND_BANK.bullet.render(i, take)
+      assert.ok(rms(shot, 0, 20) > 0.4)
+      assert.ok(rms(shot, 100, 180) < 0.025)
+    }
+  }
+  for (let take = 0; take < 3; take++) {
+    const tails = ['smallBlast', 'mediumBlast', 'largeBlast'].map(name => {
+      const blast = SOUND_BANK[name].render(0, take)
+      assert.equal(rms(blast, 0, 12), 0, name + ' must leave the contact transient clear')
+      assert.ok(rms(blast, 19, 44) > 0.2)
+      return rms(blast, 260, 405)
+    })
+    assert.ok(tails[0] < tails[1] && tails[1] < tails[2])
   }
   for (const surface of Object.values(IMPACT)) {
     const hit = SOUND_BANK.hit.render(surface)
@@ -732,4 +895,23 @@ test('rapid pass-through feedback shares the hit budget and leaves music and bos
   assert.equal(context.sources.length, before + 1)
   synth.update(context.currentTime + 0.05, true)
   assert.ok(music.volume < level)
+})
+
+test('critical hit ticks transpose by a fifth of the base rate without extending voices or stacking pellets', () => {
+  const report = (pitch, frozen = false) => {
+    const context = new AudioContextFake()
+    const source = context.createBufferSource.bind(context)
+    context.createBufferSource = () => Object.assign(source(), {
+      playbackRate: frozen ? Object.freeze({ value: 1 }) : { value: 1 }
+    })
+    const synth = new Synth(() => context, () => assert.fail('impact must not consume the music RNG'))
+    synth.unlock()
+    for (let i = 0; i < 80; i++) synth.cue('hit', 1, 0, 'hit', pitch)
+    assert.equal(context.sources.length, 1)
+    const tick = context.sources[0]
+    assert.equal(tick.stops[0], context.currentTime + tick.buffer.duration / tick.playbackRate.value)
+    return tick.playbackRate.value
+  }
+  assert.equal(report(1.2), 1.2 * report(1))
+  assert.equal(report(1.2, true), 1)
 })

@@ -47,10 +47,11 @@ const BEAT_SNAP_SECONDS = 0.12
 // Keeps beat indices positive so a simple % 4 still identifies downbeats.
 const BEAT_INDEX_BASE = 4096
 const MAX_CACHED_BUFFERS = 96
-// Slight variations on repeated transients without duplicating PCM or advancing the music RNG.
+// Seven accents against three recorded takes give a 21-shot cycle. Neither
+// the firing rhythm nor the music/gameplay random streams change.
 const STRIKE_GROUPS = new Set(['shot', 'explosion', 'hit', 'block', 'lightning'])
 const STRIKE_RATES = [1, 0.975, 1.017, 0.992, 1.032, 0.982, 1.009]
-const SHOT_ACCENTS = [1, 0.74, 0.87, 0.69, 0.96, 0.72, 0.8]
+const SHOT_ACCENTS = [1, 0.85, 0.94, 0.82, 0.97, 0.86, 0.91]
 const MAX_VOICES = 20
 const EFFECT_VOICES = 16
 const IMPORTANT_VOLUME = 0.05
@@ -89,11 +90,11 @@ interface Voice {
 }
 
 // Pitch variation is optional on mini-game adapters with read-only playback rates.
-function varyPlayback(source: AudioBufferSourceNode, strike: number): number {
+function varyPlayback(source: AudioBufferSourceNode, strike: number, pitch: number): number {
   try {
     const rate = source.playbackRate
     if (rate && typeof rate.value === 'number') {
-      rate.value = STRIKE_RATES[strike]
+      rate.value = STRIKE_RATES[strike] * pitch
       if (Number.isFinite(rate.value) && rate.value > 0) return rate.value
     }
   } catch { /* Play at the native rate. */ }
@@ -104,7 +105,7 @@ function varyPlayback(source: AudioBufferSourceNode, strike: number): number {
 // original mono route even when a panner factory exists but throws.
 function connectOutput(context: AudioContext, gain: GainNode, pan: number, travel: number, duration: number): StereoPannerNode | null {
   let panner: StereoPannerNode | null = null
-  if ((travel || Math.abs(pan) > 0.025) && context.createStereoPanner) {
+  if ((Math.abs(travel) > 0.025 || Math.abs(pan) > 0.025) && context.createStereoPanner) {
     try {
       panner = context.createStereoPanner()
       const bound = (value: number) => Math.max(-0.72, Math.min(0.72, value))
@@ -159,6 +160,7 @@ export class Synth {
   }
   private lastSynthTime: number | null = null
   private timeline = 0
+  private launchUntil = 0
   private paused = false
   private contextTransitionPending = false
   private readonly voices: Voice[] = []
@@ -267,6 +269,7 @@ export class Synth {
     this.lastSynthTime = null
     if (paused) {
       this.beat = null
+      this.launchUntil = 0
       this.musicDip = this.dipUntil = this.focusUntil = this.lockUntil = 0
       if (this.music) {
         this.music.pause?.()
@@ -314,6 +317,10 @@ export class Synth {
     this.lastSynthTime = time
     this.timeline += step
     time = this.timeline
+    if (this.launchUntil) {
+      if (!active || time >= this.launchUntil) this.launchUntil = 0
+      else if (this.effectContext()) this.cue('launch')
+    }
     if (this.music) {
       // Ease the backing track down for short, consequential cues, then let
       // it recover over 320 ms. Ordinary shots and kills never pump the mix.
@@ -446,15 +453,22 @@ export class Synth {
     this.cue('supernova')
   }
 
-  cue(name: Cue, step = 0, pan = 0, group: Cue | 'shot' | 'explosion' = name): void {
+  cue(name: Cue, step = 0, pan = 0, group: Cue | 'shot' | 'explosion' = name, pitch = 1): void {
+    // Auto-start can precede the first gesture and WebAudio resume. Keep
+    // only the takeoff, and only while the opening control hint is on screen.
+    if (name === 'launch') {
+      this.launchUntil = !this.paused && !this.effectContext() ? this.timeline + 2.5 : 0
+      if (this.launchUntil) return
+    }
     const sound = SOUND_BANK[name]
     const variant = Math.max(0, Math.min(sound.steps - 1, Math.floor(step)))
     const important = group !== 'shot' && group !== 'explosion' && sound.volume >= IMPORTANT_VOLUME
     // A real pass-through should survive a nearby ordinary hit. The two
     // events still share one voice group and cannot stack on the same frame.
     const cooldown = name === 'hit' && variant === IMPACT.pierce ? 0.04 : sound.cooldown
-    this.playEffect(`${name}:${variant}`, () => sound.render(variant), sound.volume, important, group, cooldown, pan,
-      name === 'counter' ? 0.62 : name === 'boost' ? 0.39 : name === 'shear' ? 0.34 : 0)
+    const travel = name === 'counter' ? pan : name === 'boost' ? 0.39 : name === 'shear' ? 0.34 : 0
+    this.playEffect(`${name}:${variant}`, take => sound.render(variant, take), sound.volume, important, group, cooldown,
+      name === 'counter' ? 0 : pan, travel, sound.takes, pitch)
   }
 
   tone(frequency: number, duration: number, volume: number, type: OscillatorType, slide = 1): void {
@@ -464,9 +478,14 @@ export class Synth {
       `${important ? 'important' : 'effect'}:${type}`, important ? IMPORTANT_COOLDOWN_SECONDS : EFFECT_COOLDOWN_SECONDS)
   }
 
-  private playEffect(key: string, render: () => Float32Array, volume: number, important: boolean, group: string, cooldown: number, pan = 0, travel = 0): void {
+  private effectContext(): AudioContext | null {
     const context = this.context
-    if (this.paused || !this.musicUnlocked || !context || (context.state && context.state !== 'running')) return
+    return !this.paused && this.musicUnlocked && context && (!context.state || context.state === 'running') ? context : null
+  }
+
+  private playEffect(key: string, render: (take: number) => Float32Array, volume: number, important: boolean, group: string, cooldown: number, pan = 0, travel = 0, takes = 1, pitch = 1): void {
+    const context = this.effectContext()
+    if (!context) return
     const now = context.currentTime
     const eventTime = Math.max(now, this.timeline)
     const previous = this.lastTones.get(group)
@@ -491,12 +510,15 @@ export class Synth {
     let gain: GainNode | null = null
     let voice: Voice | null = null
     try {
+      const strike = previous ? previous.strike + 1 : 0
+      const take = strike % takes
+      if (take) key += '#' + take
       let buffer = this.buffers.get(key)
       if (buffer) {
         this.buffers.delete(key)
         this.buffers.set(key, buffer)
       } else {
-        const samples = render()
+        const samples = render(take)
         buffer = context.createBuffer(1, samples.length, EFFECT_SAMPLE_RATE)
         buffer.getChannelData(0).set(samples)
         if (this.buffers.size >= MAX_CACHED_BUFFERS) {
@@ -508,10 +530,9 @@ export class Synth {
       source = context.createBufferSource()
       gain = context.createGain()
       source.buffer = buffer
-      const strike = previous ? (previous.strike + 1) % STRIKE_RATES.length : 0
-      const rate = STRIKE_GROUPS.has(group) ? varyPlayback(source, strike) : 1
+      const rate = STRIKE_GROUPS.has(group) ? varyPlayback(source, strike % STRIKE_RATES.length, pitch) : 1
       // Attenuate overlapping tails without changing the backing track.
-      const overlapWeight = group === 'explosion' ? 0.55 : group === 'hit' ? 0.7 : group === 'shot' ? 0.45 : 0
+      const overlapWeight = group === 'explosion' ? 0.55 : group === 'hit' ? 1.12 : group === 'shot' ? 0.45 : 0
       const room = important ? 1 : 1 / Math.sqrt(1 + Math.max(0, this.voices.length - 6) * 0.15)
       // Let gunfire return with the music rather than jumping by 6 dB on
       // the first shot after an alert. A zero deadline means no active dip.
@@ -520,11 +541,13 @@ export class Synth {
       const focus = important ? 1 : 0.49 + 0.51 * Math.min(1, Math.max(0, release / 0.23))
       // Preserve the leading shot. Let successive rounds breathe slightly
       // between accents, especially when the salvo interval drops below 60 ms.
-      const accent = group === 'shot' && overlapping && key.startsWith('bullet:') ? SHOT_ACCENTS[strike] : 1
-      const level = volume * room * focus * accent / Math.sqrt(1 + overlapWeight * overlapping)
+      const accent = group === 'shot' && overlapping && key.startsWith('bullet:') ? SHOT_ACCENTS[strike % SHOT_ACCENTS.length] : 1
       const start = context.currentTime
       const end = start + buffer.duration / rate
       const panner = connectOutput(context, gain, pan, travel, end - start)
+      // Direct mono routes at unity to both speakers. StereoPanner splits
+      // the same power across them, which otherwise drops 3 dB off centre.
+      const level = (panner ? Math.SQRT2 : 1) * volume * room * focus * accent / Math.sqrt(1 + overlapWeight * overlapping)
       voice = { source, gain, panner, end, volume: level, group, important }
       this.voices.push(voice)
       const activeVoice = voice

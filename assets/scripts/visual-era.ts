@@ -1,4 +1,9 @@
 // Presentation only. Never roll from the expedition's RNG or mutate a stage.
+import {
+  CARNIVAL, BELFRY, HIGHLAND, BASALT, HARVEST, WASH, GROVE, DUNES, SILHOUETTE, PRESS,
+  PAINTINGS, paintingFor
+} from './scenery.ts'
+import { drawAcidVanes } from './acid-art.ts'
 import { BOSS_CELEBRATION_DURATION, BOSS_WARNING_LEAD, BOSS_WAVE_INTERVAL, RUSH_SECONDS } from './boss-run.ts'
 import type { BossFight, BossRun } from './boss-run.ts'
 import type { Enemy, GeometryWorld } from './simulation.ts'
@@ -7,11 +12,17 @@ import type { BeatState } from './synth.ts'
 import { parseHexRgb } from './renderer.ts'
 import type { VectorRenderer } from './renderer.ts'
 
-export const MONO = 0, PIXEL = 1, FACET = 2, NEON = 3, STARDUST = 4, COAST = 5, PAPER = 6
-export const ERAS = [MONO, PIXEL, FACET, NEON, STARDUST, COAST, PAPER] as const
+// These IDs are also atlas rows and base-36 digits in the saved opening history. Append only.
+export const MONO = 0, PIXEL = 1, FACET = 2, NEON = 3, STARDUST = 4, COAST = 5, PAPER = 6, ACID = 7
+export const ERAS = [MONO, PIXEL, FACET, NEON, STARDUST, COAST, PAPER, ACID,
+  CARNIVAL, BELFRY, HIGHLAND, BASALT, HARVEST, WASH, GROVE, DUNES, SILHOUETTE, PRESS] as const
 export type Era = typeof ERAS[number]
 export const OPENING_KEY = 'nova-rift-visual-openings-v1'
-const VICTORY = ['★ 单色星空 ★', '★ 彩色点阵 ★', '★ 多边形机库 ★', '★ 霓虹网格 ★', '★ 节拍星尘 ★', '★ 赤翼海港 ★', '★ 纸上空战 ★']
+const OPENING_DIGITS = ERAS.map(id => id.toString(36)).join('')
+const VICTORY = [
+  '单色星空', '彩色点阵', '多边形机库', '霓虹网格', '节拍星尘', '赤翼海港', '纸上空战', '酸蚀电波',
+  ...PAINTINGS.map(p => p.name)
+].map(name => '★ ' + name + ' ★')
 const HOLD = 0.68
 const SWAP_AT = BOSS_CELEBRATION_DURATION - HOLD
 const GUEST_CHANCE = 0.05
@@ -33,7 +44,7 @@ function batchSample(seed: number, sequence: number): number {
 }
 
 // Opening history and the in-flight shuffle are separate. Even players who only
-// reach the first sector get every look in seven starts. Only the former is saved.
+// reach the first sector get every look in a cycle. Only the former is saved.
 export class EraDeck {
   readonly openings: string
   readonly first: Era
@@ -46,13 +57,15 @@ export class EraDeck {
 
   constructor(seed: number, history = '') {
     this.seed = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b)
-    if (typeof history !== 'string' || !/^[0-6]{0,7}$/.test(history) || new Set(history).size !== history.length) history = ''
+    // A complete older cycle can continue with the newly added styles.
+    if (typeof history !== 'string' || history.length > ERAS.length ||
+        new Set(history).size !== history.length || [...history].some(digit => !OPENING_DIGITS.includes(digit))) history = ''
     const used = history.length === ERAS.length ? '' : history
     const last = history.slice(-1)
-    const choices = ERAS.filter(era => !used.includes(String(era)) && String(era) !== last)
+    const choices = ERAS.filter(era => !used.includes(OPENING_DIGITS[era]) && OPENING_DIGITS[era] !== last)
     const first = choices[this.roll(choices.length)]
     this.first = first
-    this.openings = used + first
+    this.openings = used + OPENING_DIGITS[first]
     this.initialSeed = this.seed
     this.shuffle(first)
   }
@@ -130,6 +143,15 @@ export class EraDeck {
 
 export function victoryCaption(run: BossRun, deck: EraDeck): string {
   return run.celebrationTimer > SWAP_AT ? '★ 首领已击破 ★' : VICTORY[deck.at(run.cleared)]
+}
+
+// Negative while gathering the old wings, zero at the exact material swap,
+// positive as the new pair unfurls. The expedition clock also freezes on pause.
+export function transformationPhase(run: BossRun | null): number | null {
+  if (!run?.cleared || !run.celebrationTimer) return null
+  const t = SWAP_AT - run.celebrationTimer
+  if (t <= -0.44 || t >= 0.8) return null
+  return t < 0 ? t / 0.44 : t / 0.8
 }
 
 export function unfold(run: BossRun | null): number {
@@ -295,6 +317,7 @@ const PIXEL_PLATES = stamp(['.33.......33.', '3111.....1113', '.21.......12.',
 export function bossMaterialSlots(era: Era, boss: BossFight): number {
   if (era === FACET) return 8 + 6 * boss.parts.length
   if (era === STARDUST) return BOSS_STARS
+  if (era === ACID || era >= CARNIVAL) return 12
   if (era === NEON) return 0
   return (era === MONO ? MONO_PLATES : PIXEL_PLATES).length / 4
 }
@@ -311,6 +334,19 @@ export function drawBossMaterial(r: VectorRenderer, boss: BossFight, era: Era, t
     for (const p of boss.parts) {
       if (!p.dead) gemstone(r, p.x, p.y, p.radius * 0.78, p.angle, 6, ink, 202)
     }
+  } else if (era >= CARNIVAL) {
+    // Keep the next palette visible on hardware without the flight texture.
+    const scene = paintingFor(era)!
+    const radius = boss.radius * (boss.phase === 'open' ? 0.34 : 0.72)
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6 + time * 0.18
+      const dx = Math.cos(a) * radius, dy = Math.sin(a) * radius
+      r.setColor(i % 2 ? scene.leading : scene.trailing, 185)
+      r.triangle(boss.x + 0.52*dx, boss.y + 0.52*dy, boss.x + dx, boss.y + dy,
+        boss.x + dx*0.76 - dy*0.32, boss.y + dy*0.76 + dx*0.32)
+    }
+  } else if (era === ACID) {
+    drawAcidVanes(r, boss.x, boss.y, boss.radius, boss.phase === 'open')
   } else if (era === STARDUST) {
     // Pin stars to the inside of the chassis, well inside all hazard radii.
     const a = time * 0.52, b = boss.radius * 0.76

@@ -11,9 +11,12 @@ body{margin:0;background:radial-gradient(ellipse at top,#10253e,transparent 80%)
 main{width:min(92vw,580px);padding:34px 0}
 header,nav,.modes{display:flex;gap:10px;align-items:center;justify-content:space-between}
 header{color:#69ebf7;font:italic 18px display,sans-serif;letter-spacing:2px}
-h2{margin:18px 0 0;font-size:20px}
+h2{margin:22px 0 0;font-size:20px}
 #backing{accent-color:#70e9f1}
-label{font-size:14px}
+label{font-size:14px;white-space:nowrap}
+.modes+.modes{margin-top:10px}
+#air{background:#70e9f1;color:#061428;border-color:#70e9f1}
+select{min-width:0}
 #status{margin:10px 0 17px}
 h1{margin:16px 0 0;font-size:clamp(27px,6vw,38px);letter-spacing:1px}
 p,footer{color:#a3bdd6;font-size:14px;margin:8px 0 24px}
@@ -30,18 +33,21 @@ footer{text-align:center;font-size:12px}
 </style>
 <main>
 <header><span>NOVA BREACH</span><span>◈ &nbsp; AUDIO</span></header>
-<h1>首领音效试听</h1>
-<p id="status" aria-live="polite">接近、现身、锁定、出招、狂暴与击破</p>
+<h1>空战音效试听</h1>
+<p id="status" aria-live="polite">起飞、交火、警报与击破 · 23.4 秒</p>
+<div class="modes">
+<button id="air">试听空战</button>
+<label><input type="checkbox" id="backing" checked> 配乐</label>
+</div>
 <div class="modes">
 <select id="boss" aria-label="选择首领"></select>
 <button id="listen">试听首领</button>
-<label><input type="checkbox" id="backing" checked> 配乐</label>
 </div>
-<h2>战斗采样对比</h2>
-<p>两段仅相差 8 条 ElevenLabs 采样，已匹配响度。</p>
+<h2>附加采样对比</h2>
+<p>两段都含新版空战音效，仅切换 8 条 ElevenLabs 录音。已匹配响度。</p>
 <div class="modes">
-<button data-id="0" aria-pressed="false">A　关闭采样</button>
-<button data-id="1" aria-pressed="true">B　开启采样</button>
+<button data-id="0" aria-pressed="false">A　静音附加层</button>
+<button data-id="1" aria-pressed="true">B　完整音效</button>
 </div>
 <audio controls preload="auto"></audio>
 <section>
@@ -55,7 +61,7 @@ footer{text-align:center;font-size:12px}
 <button data-at="16.55"><span><time>16.55</time>机体、装甲、暴露核心与贯穿</span>▷</button>
 </section>
 <nav><a href="http://127.0.0.1:8765/play.html">进入正式版 ↗</a></nav>
-<footer>首领原声由 OpenAI Sound 生成，战斗附加音效来自 <a href="https://elevenlabs.io">elevenlabs.io</a></footer>
+<footer>空战和首领采样由 OpenAI Sound 生成，附加采样来自 <a href="https://elevenlabs.io">elevenlabs.io</a></footer>
 </main>
 <script>
 const player = document.querySelector('audio')
@@ -93,6 +99,5 @@ player.ontimeupdate = () => {
   for (const button of chapters) button.classList.toggle('active', button === current)
 }
 </script>
-</html>
-
 <script src="boss.js"></script>
+</html>

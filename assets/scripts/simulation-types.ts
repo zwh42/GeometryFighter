@@ -5,6 +5,7 @@
 
 import type { BossKind, CoreKind, ShotKind, Vector } from './core-types.ts'
 import type { BossPart } from './boss-run.ts'
+import type { Polarity } from './combat-drive.ts'
 
 export type { ShotKind, Vector } from './core-types.ts'
 
@@ -41,6 +42,17 @@ export interface Player extends Vector {
 }
 
 export interface Bullet extends Vector {
+  originX?: number
+  originY?: number
+  polarity?: Polarity
+  flightAge?: number
+  // Fraction of the frame occupied by this segment, for moving colliders.
+  from?: number
+  until?: number
+  bank?: { duration: number; remaining: number; angle: number; normal: number }
+  exhaust?: number[]
+  skipCore?: boolean
+  terminal?: boolean
   secondary?: boolean
   fork?: boolean
   drone?: boolean
@@ -91,10 +103,14 @@ export interface LightningArc {
 }
 
 export interface SnakeSegment extends Vector {
+  previousX?: number
+  previousY?: number
   angle: number
 }
 
 export interface Enemy extends Vector {
+  previousX?: number
+  previousY?: number
   kind: EnemyKind
   vx: number
   vy: number
@@ -196,13 +212,14 @@ export interface Geom extends Vector {
 }
 
 export type WorldEventKind =
+  | 'pulse' | 'critical' | 'gem' | 'absorb' | 'graze' | 'boss_latch' | 'polarity' | 'pulse_ready'
   | 'shoot' | 'hit' | 'pierce' | 'kill' | 'hull_hit' | 'hull_repair' | 'death' | 'wave'
   | 'blackhole' | 'supply' | 'super' | 'eruption' | 'supernova'
   | 'geom' | 'geom_temper' | 'shield' | 'wall' | 'milestone'
   | 'mine' | 'mutate' | 'deflect' | 'singularity'
   | 'pickup' | 'lightning' | 'split' | 'resonance' | 'build_refit' | 'build_shot' | 'build_fault' | 'build_lost' | 'fault_surge' | 'slip_counter' | 'rally'
   | 'flight_target' | 'gate_pass' | 'flight_reward'
-  | 'core_trigger' | 'boost' | 'boss_lock' | 'boss_strike'
+  | 'core_trigger' | 'boost' | 'enemy_volley' | 'boss_lock' | 'boss_strike'
   | 'boss_part' | 'boss_phase' | 'boss_warning' | 'boss_defeat' | 'boss_firework'
 
 export interface WorldEvent {
@@ -220,9 +237,12 @@ export interface WorldEvent {
   core?: CoreKind
   shotKind?: ShotKind
   shieldBroken?: boolean
+  critical?: boolean
 }
 
 export interface ControlState {
+  focus?: boolean
+  bomb?: boolean
   move: Vector
   aim: Vector
   independentAim?: boolean

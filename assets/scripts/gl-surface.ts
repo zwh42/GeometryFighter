@@ -1,22 +1,25 @@
 // Thin WebGL 1.0 surface for the standalone renderer. Supports two render paths:
 //  - Full HDR Post-Process Pipeline (all real WebGL 1.0 devices / WeChat / browsers):
-//      1. World pass -> full-res Scene FBO (with subtle 2.5D perspective & zoom)
+//      1. World pass -> native pixel grid (with subtle 2.5D perspective & zoom)
 //      2. Phosphor Persistence pass -> half-res ping-pong Trail FBO (CRT neon ribbons!)
 //      3. Two-level Pyramid Gaussian Bloom (1/4 + 1/8 res) fed directly from Trail FBO
 //      4. Final Composite with Gravitational Lensing / Shockwave UV Refraction,
 //         chromatic prism edge, vignette, and ACES filmic tone mapping
-//      5. Crisp screen-space HUD labels & friend overlays on top
+//      5. Nearest-neighbour presentation, then full-resolution text and friend overlays
 //  - Lightweight Fallback (single-texture mocks or FBO-constrained GPUs):
 //      Direct world draw + two-level additive bloom + HUD.
 
 import { ARENA_FRAGMENT_SOURCE } from './arena-depth.ts'
+import { PaintingLayer, PAINTING_FRAGMENT_SOURCE } from './painting-layer.ts'
+import type { Painting, SceneryFrame } from './scenery.ts'
+import { ACID_FRAGMENT_SOURCE } from './acid-art.ts'
 import type { ArenaDepth } from './arena-depth.ts'
 import type { TextLabel } from './text-surface.ts'
 import { INSTANCE_CORNER_INDICES, INSTANCE_CORNER_VERTICES, INSTANCE_STRIDE_BYTES, INSTANCE_WORDS, VERTEX_WORDS, VERTEX_STRIDE_BYTES } from './renderer.ts'
 import type { DrawBatch, VectorRenderer } from './renderer.ts'
 import { TITLE_GLOW } from './design-tokens.ts'
 import type { ImageOverlay } from './social.ts'
-import { FLEET_SIZE, FLEET_STRIDE, fleetPixels, type AircraftLayer } from './aircraft.ts'
+import { FLEET_WIDTH, FLEET_HEIGHT, FLEET_STRIDE, fleetPixels, type AircraftLayer } from './aircraft.ts'
 import { tintOf } from './color.ts'
 import {
   BLOOM_FRAGMENT_SOURCE,
@@ -65,6 +68,9 @@ export interface FrameOptions {
   readonly camera: FrameCamera
   readonly background: readonly [number, number, number]
   readonly depth?: ArenaDepth
+  readonly acid?: { time: number; fade: number }
+  readonly scenery?: SceneryFrame
+  readonly upcoming?: 'neon' | 'stardust' | 'acid'
   readonly bloomIntensity?: number
   readonly bloomWide?: boolean
   readonly bloomChroma?: number
@@ -76,6 +82,7 @@ export interface FrameOptions {
   readonly overlays?: readonly ImageOverlay[]
   readonly aircraft?: AircraftLayer
   readonly ink?: boolean
+  readonly pixelColumns?: number
 }
 
 interface OverlayTexture {
@@ -109,7 +116,7 @@ interface InstanceResources {
   readonly indexBuffer: WebGLBuffer
 }
 
-interface DepthResources {
+interface BackgroundResources {
   readonly program: WebGLProgram
   readonly position: number
   readonly view: WebGLUniformLocation | null
@@ -117,10 +124,16 @@ interface DepthResources {
   readonly pilot: WebGLUniformLocation | null
   readonly base: WebGLUniformLocation | null
   readonly light: WebGLUniformLocation | null
+  readonly acid: WebGLUniformLocation | null
+  readonly beacon: WebGLUniformLocation | null
+  readonly radiance: WebGLUniformLocation | null
+  readonly painting: WebGLUniformLocation | null
 }
 
 interface GlResources {
-  depth?: DepthResources | null
+  depth?: BackgroundResources | null
+  acid?: BackgroundResources | null
+  scenery?: BackgroundResources | null
   readonly worldProgram: WebGLProgram
   readonly worldPosition: number
   readonly worldColor: number
@@ -133,6 +146,9 @@ interface GlResources {
   readonly textProgram: WebGLProgram
   readonly textPosition: number
   readonly textUv: number
+  readonly textLight: number
+  readonly skyPool: WebGLUniformLocation | null
+  readonly skyColor: WebGLUniformLocation | null
   readonly textRect: WebGLUniformLocation | null
   readonly textHalf: WebGLUniformLocation | null
   readonly textSampler: WebGLUniformLocation | null
@@ -192,12 +208,15 @@ interface BloomResources {
   readonly second: BloomTarget
   wideFirst: BloomTarget | null
   wideSecond: BloomTarget | null
-  hdr: HdrPipelineResources | null
+  // undefined defers creation until a wide pass, null records a failed probe.
+  hdr: HdrPipelineResources | null | undefined
   width: number
   height: number
   wideWidth: number
   wideHeight: number
 }
+
+class TargetAllocationError extends Error {}
 
 export class GlSurface {
   private readonly gl: WebGLRenderingContext
@@ -212,7 +231,15 @@ export class GlSurface {
   private uploadedInstanceBytes = 0
   private fleetUnavailable = false
   private fleet: { texture: WebGLTexture; buffer: WebGLBuffer; capacity: number } | null = null
+  private landscapes?: PaintingLayer
+  private readonly skyLight = { x: 0, y: 0, scaleX: 0, scaleY: 0, red: 0, green: 0, blue: 0, power: 0 }
+  private readonly createImage?: () => HTMLImageElement
   private ink = false
+  private pixelTarget?: BloomTarget
+  private pixelTargetFailed = false
+  private pixelActive = false
+  private pixelWidth = 0
+  private pixelHeight = 0
   private instancing: InstancedArraysExtension | null = null
   private contextLost = false
   private disposed = false
@@ -248,10 +275,11 @@ export class GlSurface {
     }
   }
 
-  constructor(canvas: unknown) {
+  constructor(canvas: unknown, createImage?: () => HTMLImageElement) {
+    this.createImage = createImage
     const glCanvas = canvas as GlCanvas | null
     if (!glCanvas || typeof glCanvas.getContext !== 'function') throw new Error('WebGL requires a canvas')
-    const gl = glCanvas.getContext('webgl', { alpha: false, antialias: true, depth: false, stencil: false, preserveDrawingBuffer: false })
+    const gl = glCanvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false })
     if (!gl) throw new Error('WebGL is unavailable on this device')
     this.gl = gl
     this.canvas = glCanvas
@@ -265,6 +293,9 @@ export class GlSurface {
     if (this.disposed || this.contextLost) return
     this.contextLost = true
     this.resources = null
+    this.landscapes = undefined
+    this.pixelTarget = undefined
+    this.pixelTargetFailed = this.pixelActive = false
     this.fleet = null
     this.fleetUnavailable = false
     this.bloom = null
@@ -288,8 +319,14 @@ export class GlSurface {
       this.gl.deleteBuffer(this.fleet.buffer)
       this.fleet = null
     }
+    if (this.pixelTarget) this.deleteBloomTarget(this.pixelTarget)
+    this.pixelTarget = undefined
+    this.landscapes?.select()
+    this.landscapes = undefined
     if (this.resources) {
+      if (this.resources.scenery) this.gl.deleteProgram(this.resources.scenery.program)
       if (this.resources.depth) this.gl.deleteProgram(this.resources.depth.program)
+      if (this.resources.acid) this.gl.deleteProgram(this.resources.acid.program)
       this.gl.deleteProgram(this.resources.worldProgram)
       this.gl.deleteProgram(this.resources.textProgram)
       this.gl.deleteBuffer(this.resources.worldBuffer)
@@ -305,18 +342,56 @@ export class GlSurface {
     this.textures.clear()
   }
 
-  private createBloomTarget(): BloomTarget {
+  // Render world geometry at a stable pitch across DPR and quality changes.
+  // Camera/physics keep subpixel precision. Fonts never enter this target.
+  private preparePixels(columns: number | undefined): void {
+    this.pixelActive = false
+    if (!columns || this.pixelTargetFailed || columns >= this.canvas.width) return
+    const height = Math.max(1, Math.round(columns * this.canvas.height / this.canvas.width))
+    if (this.pixelTarget && this.pixelWidth === columns && this.pixelHeight === height) {
+      this.pixelActive = true
+      return
+    }
+    const gl = this.gl
+    try {
+      gl.activeTexture(gl.TEXTURE0)
+      this.pixelTarget ??= this.createBloomTarget(gl.NEAREST)
+      if (!this.sizeBloomTarget(this.pixelTarget, columns, height)) throw Error('Incomplete pixel target')
+      this.pixelWidth = columns
+      this.pixelHeight = height
+      this.pixelActive = true
+    } catch {
+      if (this.pixelTarget) this.deleteBloomTarget(this.pixelTarget)
+      this.pixelTarget = undefined
+      if (gl.isContextLost()) this.invalidateContext()
+      else this.pixelTargetFailed = true
+    } finally {
+      gl.bindTexture(gl.TEXTURE_2D, null)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    }
+  }
+
+  private get worldWidth(): number { return this.pixelActive ? this.pixelWidth : this.canvas.width }
+  private get worldHeight(): number { return this.pixelActive ? this.pixelHeight : this.canvas.height }
+
+  private bindWorldTarget(): void {
+    const gl = this.gl
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pixelActive ? this.pixelTarget!.framebuffer : null)
+    gl.viewport(0, 0, this.worldWidth, this.worldHeight)
+  }
+
+  private createBloomTarget(filter: number = this.gl.LINEAR): BloomTarget {
     const gl = this.gl
     const texture = gl.createTexture()
-    if (!texture) throw new Error('WebGL bloom texture allocation failed')
+    if (!texture) throw new TargetAllocationError('WebGL bloom texture allocation failed')
     const framebuffer = gl.createFramebuffer()
     if (!framebuffer) {
       gl.deleteTexture(texture)
-      throw new Error('WebGL bloom framebuffer allocation failed')
+      throw new TargetAllocationError('WebGL bloom framebuffer allocation failed')
     }
     gl.bindTexture(gl.TEXTURE_2D, texture)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer)
@@ -329,7 +404,7 @@ export class GlSurface {
     gl.bindTexture(gl.TEXTURE_2D, target.texture)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     const error = gl.getError()
-    if (error !== gl.NO_ERROR) throw new Error(`WebGL bloom texture storage allocation failed: ${error}`)
+    if (error !== gl.NO_ERROR) throw new TargetAllocationError(`WebGL bloom texture storage allocation failed: ${error}`)
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer)
     return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
   }
@@ -350,7 +425,9 @@ export class GlSurface {
     try {
       trailProgram = link(gl, POST_VERTEX_SOURCE, TRAIL_DECAY_FRAGMENT_SOURCE)
       finalProgram = link(gl, POST_VERTEX_SOURCE, HDR_FINAL_FRAGMENT_SOURCE)
-      scene = this.createBloomTarget()
+      // A shockwave moves whole texels of the combat layer. Only the lower
+      // resolution glow and persistence buffers interpolate between samples.
+      scene = this.createBloomTarget(gl.NEAREST)
       trailPrev = this.createBloomTarget()
       trailCurr = this.createBloomTarget()
       if (
@@ -429,7 +506,7 @@ export class GlSurface {
       blurProgram = link(gl, POST_VERTEX_SOURCE, BLUR_FRAGMENT_SOURCE)
       compositeProgram = link(gl, POST_VERTEX_SOURCE, BLOOM_FRAGMENT_SOURCE)
       quadBuffer = gl.createBuffer()
-      if (!quadBuffer) throw new Error('WebGL bloom buffer allocation failed')
+      if (!quadBuffer) throw new TargetAllocationError('WebGL bloom buffer allocation failed')
       first = this.createBloomTarget()
       second = this.createBloomTarget()
       gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer)
@@ -477,10 +554,6 @@ export class GlSurface {
           return null
         }
       }
-      const trailScale = Math.min(0.5, TRAIL_MAX_DIMENSION / Math.max(1, Math.max(this.canvas.width, this.canvas.height)))
-      const trailWidth = Math.max(1, Math.floor(this.canvas.width * trailScale))
-      const trailHeight = Math.max(1, Math.floor(this.canvas.height * trailScale))
-      const hdr = wideFirst && wideSecond ? this.createHdrPipeline(Math.max(1, this.canvas.width), Math.max(1, this.canvas.height), trailWidth, trailHeight) : null
       return {
         blurProgram,
         blurPosition: gl.getAttribLocation(blurProgram, 'aPosition'),
@@ -491,7 +564,7 @@ export class GlSurface {
         compositeSampler: gl.getUniformLocation(compositeProgram, 'uSampler'),
         compositeIntensity: gl.getUniformLocation(compositeProgram, 'uIntensity'),
         compositeChroma: gl.getUniformLocation(compositeProgram, 'uChroma'),
-        quadBuffer, first, second, wideFirst, wideSecond, hdr, width, height, wideWidth, wideHeight
+        quadBuffer, first, second, wideFirst, wideSecond, hdr: undefined, width, height, wideWidth, wideHeight
       }
     } catch (error) {
       if (blurProgram) gl.deleteProgram(blurProgram)
@@ -508,19 +581,19 @@ export class GlSurface {
       throw error
     } finally {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+      gl.viewport(0, 0, this.worldWidth, this.worldHeight)
     }
   }
 
-  private prepareBloom(): BloomResources | null {
+  private prepareBloom(wide: boolean): BloomResources | null {
     if (this.bloomUnavailable) return null
-    const scale = Math.min(0.25, BLOOM_MAX_DIMENSION / Math.max(this.canvas.width, this.canvas.height))
-    const width = Math.max(1, Math.min(BLOOM_MAX_DIMENSION, Math.floor(this.canvas.width * scale + 1e-6)))
-    const height = Math.max(1, Math.min(BLOOM_MAX_DIMENSION, Math.floor(this.canvas.height * scale + 1e-6)))
+    const scale = Math.min(0.25, BLOOM_MAX_DIMENSION / Math.max(this.worldWidth, this.worldHeight))
+    const width = Math.max(1, Math.min(BLOOM_MAX_DIMENSION, Math.floor(this.worldWidth * scale + 1e-6)))
+    const height = Math.max(1, Math.min(BLOOM_MAX_DIMENSION, Math.floor(this.worldHeight * scale + 1e-6)))
     const wideWidth = Math.max(1, Math.floor(width * 0.5))
     const wideHeight = Math.max(1, Math.floor(height * 0.5))
-    const sceneWidth = Math.max(1, this.canvas.width)
-    const sceneHeight = Math.max(1, this.canvas.height)
+    const sceneWidth = Math.max(1, this.worldWidth)
+    const sceneHeight = Math.max(1, this.worldHeight)
     const trailScale = Math.min(0.5, TRAIL_MAX_DIMENSION / Math.max(sceneWidth, sceneHeight))
     const trailWidth = Math.max(1, Math.floor(sceneWidth * trailScale))
     const trailHeight = Math.max(1, Math.floor(sceneHeight * trailScale))
@@ -528,7 +601,12 @@ export class GlSurface {
     if (!this.bloom) this.bloom = this.createBloom(width, height)
     const bloom = this.bloom
     if (!bloom) return null
-    const hdrNeedsResize = bloom.hdr !== null && (bloom.hdr.sceneWidth !== sceneWidth || bloom.hdr.sceneHeight !== sceneHeight)
+    if (wide && bloom.hdr === undefined) {
+      bloom.hdr = bloom.wideFirst && bloom.wideSecond
+        ? this.createHdrPipeline(sceneWidth, sceneHeight, trailWidth, trailHeight) : null
+      this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null)
+    }
+    const hdrNeedsResize = bloom.hdr && (bloom.hdr.sceneWidth !== sceneWidth || bloom.hdr.sceneHeight !== sceneHeight)
     if (bloom.width === width && bloom.height === height && !hdrNeedsResize) return bloom
     try {
       if (!this.sizeBloomTarget(bloom.first, width, height) || !this.sizeBloomTarget(bloom.second, width, height)) {
@@ -576,7 +654,7 @@ export class GlSurface {
       throw error
     } finally {
       this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null)
-      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+      this.gl.viewport(0, 0, this.worldWidth, this.worldHeight)
     }
   }
 
@@ -686,6 +764,9 @@ export class GlSurface {
         textProgram,
         textPosition: gl.getAttribLocation(textProgram, 'aPosition'),
         textUv: gl.getAttribLocation(textProgram, 'aUv'),
+        textLight: gl.getAttribLocation(textProgram, 'aLight'),
+        skyPool: gl.getUniformLocation(textProgram, 'uSkyPool'),
+        skyColor: gl.getUniformLocation(textProgram, 'uSkyColor'),
         textHalf: gl.getUniformLocation(textProgram, 'uHalf'),
         textRect: gl.getUniformLocation(textProgram, 'uRect'),
         textSampler: gl.getUniformLocation(textProgram, 'uSampler'),
@@ -701,11 +782,11 @@ export class GlSurface {
     }
   }
 
-  private createDepthResources(): DepthResources | null {
+  private createBackgroundResources(fragment: string): BackgroundResources | null {
     const gl = this.gl
     let program: WebGLProgram
     try {
-      program = link(gl, POST_VERTEX_SOURCE, ARENA_FRAGMENT_SOURCE)
+      program = link(gl, POST_VERTEX_SOURCE, fragment)
     } catch {
       // Fragment highp is optional on WebGL 1. Keep the vector arena on older GPUs.
       return null
@@ -717,16 +798,44 @@ export class GlSurface {
       shaft: gl.getUniformLocation(program, 'uShaft'),
       pilot: gl.getUniformLocation(program, 'uPilot'),
       base: gl.getUniformLocation(program, 'uBase'),
-      light: gl.getUniformLocation(program, 'uLight')
+      light: gl.getUniformLocation(program, 'uLight'),
+      acid: gl.getUniformLocation(program, 'uAcid'),
+      beacon: gl.getUniformLocation(program, 'uBeacon'),
+      radiance: gl.getUniformLocation(program, 'uRadiance'),
+      painting: gl.getUniformLocation(program, 'uPainting')
     }
+  }
+
+  // Probe before emitting the grid so even the first frame can use the printed
+  // planet if the device cannot compile the optional highp fragment shader.
+  prepareAcid(): boolean {
+    const resources = this.resources
+    if (!resources) return false
+    if (resources.acid === undefined) resources.acid = this.createBackgroundResources(ACID_FRAGMENT_SOURCE)
+    return Boolean(resources.acid)
+  }
+
+  prepareScenery(current?: Painting, next?: Painting): boolean {
+    const resources = this.resources
+    if (!resources || !this.createImage) return false
+    if (!current && !next && !this.landscapes) return false
+    if (resources.scenery === undefined) resources.scenery = this.createBackgroundResources(PAINTING_FRAGMENT_SOURCE)
+    if (!resources.scenery) return false
+    if (!this.landscapes) this.landscapes = new PaintingLayer(this.gl, this.createImage)
+    return this.landscapes.select(current, next)
   }
 
   private drawBackground(resources: GlResources, options: FrameOptions): void {
     const gl = this.gl
-    const { depth, camera, background } = options
-    if (depth && resources.depth === undefined) resources.depth = this.createDepthResources()
-    const pass = resources.depth
-    if (!depth || !pass) {
+    const { depth, acid, scenery, camera, background } = options
+    const sky = this.skyLight
+    sky.power = 0
+    const page = this.landscapes?.current
+    if (depth && resources.depth === undefined) resources.depth = this.createBackgroundResources(ARENA_FRAGMENT_SOURCE)
+    if (acid && resources.acid === undefined) this.prepareAcid()
+    const pass = depth ? resources.depth : acid ? resources.acid :
+      scenery && page?.texture && page.painting === scenery.painting ? resources.scenery : null
+    if (!pass) {
       gl.clearColor(background[0], background[1], background[2], 1)
       gl.clear(gl.COLOR_BUFFER_BIT)
       return
@@ -737,11 +846,45 @@ export class GlSurface {
     gl.bindBuffer(gl.ARRAY_BUFFER, resources.textBuffer)
     gl.enableVertexAttribArray(pass.position)
     gl.vertexAttribPointer(pass.position, 2, gl.FLOAT, false, 16, 0)
-    gl.uniform4f(pass.view, camera.halfWidth, camera.halfHeight, camera.offsetX, camera.offsetY)
-    gl.uniform4f(pass.shaft, depth.halfWidth, depth.halfHeight, depth.eyeX, depth.eyeY)
-    gl.uniform2f(pass.pilot, depth.pilotX, depth.pilotY)
-    gl.uniform4f(pass.base, background[0], background[1], background[2], 2 * camera.halfWidth / Math.max(1, this.canvas.width))
-    gl.uniform4f(pass.light, depth.tint[0], depth.tint[1], depth.tint[2], options.bloomWide ? 1.22 : 1.62)
+    if (scenery && page?.texture) {
+      // Move in whole painting texels. Continuous sub-texel pan makes
+      // individual lines crawl across a nearest-filtered pixel painting.
+      const ratio = camera.halfWidth * page.height / (camera.halfHeight * page.width)
+      const span = 0.95 - 0.03 * (1 - scenery.fade)
+      const width = Math.min(1, ratio) * span, height = Math.min(1, 1 / ratio) * span
+      const dx = 0.015 * Math.sin(scenery.time * 0.21) - scenery.eyeX * 0.00004
+      const dy = -0.012 * Math.cos(scenery.time * 0.17) - scenery.eyeY * 0.000025
+      const edgeX = Math.floor((1 - width) * page.width / 2)
+      const edgeY = Math.floor((1 - height) * page.height / 2)
+      const panX = Math.min(edgeX, Math.max(-edgeX, Math.round(dx * page.width))) / page.width
+      const panY = Math.min(edgeY, Math.max(-edgeY, Math.round(dy * page.height))) / page.height
+      gl.uniform4f(pass.view, width, height, panX, panY)
+      gl.uniform4f(pass.light, scenery.painting.exposure, scenery.fade, 0, 0)
+      const source = scenery.painting.source
+      const u = (source.x + 0.5) / page.width, v = 1 - (source.y + 0.5) / page.height
+      gl.uniform4f(pass.beacon, u, v, page.width / source.radius, page.height / source.radius)
+      const pulse = 0.94 + 0.06 * Math.sin(scenery.time * 1.8)
+      gl.uniform4f(pass.radiance, source.red, source.green, source.blue, source.energy * pulse)
+      // Invert the exact pan and crop for the aircraft vertex shader. A wing
+      // crossing the painted sun or a lantern catches that same moving light.
+      sky.x = 2 * (u - 0.5 - panX) / width
+      sky.y = 2 * (v - 0.5 - panY) / height
+      sky.scaleX = width * page.width / (2 * source.radius)
+      sky.scaleY = height * page.height / (2 * source.radius)
+      sky.red = source.red
+      sky.green = source.green
+      sky.blue = source.blue
+      sky.power = source.energy * pulse * scenery.fade
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, page.texture)
+      gl.uniform1i(pass.painting, 0)
+    } else gl.uniform4f(pass.view, camera.halfWidth, camera.halfHeight, camera.offsetX, camera.offsetY)
+    gl.uniform4f(pass.base, background[0], background[1], background[2], 2 * camera.halfWidth / Math.max(1, this.worldWidth))
+    if (depth) {
+      gl.uniform4f(pass.shaft, depth.halfWidth, depth.halfHeight, depth.eyeX, depth.eyeY)
+      gl.uniform2f(pass.pilot, depth.pilotX, depth.pilotY)
+      gl.uniform4f(pass.light, depth.tint[0], depth.tint[1], depth.tint[2], options.bloomWide ? 1.22 : 1.62)
+    } else if (acid) gl.uniform2f(pass.acid, acid.time, acid.fade)
     gl.drawArrays(gl.TRIANGLES, 0, 6)
     gl.disableVertexAttribArray(pass.position)
     gl.enable(gl.BLEND)
@@ -763,6 +906,8 @@ export class GlSurface {
     this.frameCamera.offsetX = options.camera.offsetX
     this.frameCamera.offsetY = options.camera.offsetY
     this.ink = options.ink === true
+    this.preparePixels(options.pixelColumns)
+    if (this.contextLost) return
 
     if (renderer.isInstanced && !this.instanced) renderer.expand()
     const instanced = renderer.isInstanced && this.instanced
@@ -773,15 +918,35 @@ export class GlSurface {
     for (let i = 0; i < batches.length; i += 1) {
       if (batches[i].blendMode === 'additive') { hasAdditive = true; break }
     }
-    const wantHdr = bloomIntensity > 0 && hasAdditive && options.bloomWide !== false && this.supportsMultiTexture()
-
-    if (wantHdr) {
-      const bloom = this.prepareBloom()
+    let bloom: BloomResources | null = null
+    // Stage the next sector's shaders during its warning. Split the arena,
+    // narrow glow and HDR resources over different frames. Do not draw the
+    // next scene or stamp the current projectiles into its trail texture.
+    const upcoming = options.upcoming
+    const wide = options.bloomWide !== false
+    const glowing = bloomIntensity > 0 && hasAdditive
+    let warmGlow = false
+    if (upcoming === 'acid') this.prepareAcid()
+    else if (upcoming === 'neon' && resources.depth === undefined) {
+      resources.depth = this.createBackgroundResources(ARENA_FRAGMENT_SOURCE)
+    } else if (upcoming === 'neon' || upcoming === 'stardust') {
+      warmGlow = !this.bloom || (wide && this.bloom.hdr === undefined)
+    }
+    // Keep the world drawable under memory pressure. Do not request another
+    // set of render targets when the base pixel buffer could not be allocated.
+    if ((glowing || warmGlow) && !(options.pixelColumns && this.pixelTargetFailed)) {
+      try {
+        const prepared = this.prepareBloom(wide && (glowing || !!this.bloom))
+        if (glowing) bloom = prepared
+      } catch (error) {
+        if (!options.pixelColumns || !(error instanceof TargetAllocationError)) throw error
+        this.bloomUnavailable = true
+      }
       if (this.contextLost || gl.isContextLost()) {
         this.invalidateContext()
         return
       }
-      if (bloom?.hdr && bloom.wideFirst && bloom.wideSecond) {
+      if (options.bloomWide !== false && bloom?.hdr && bloom.wideFirst && bloom.wideSecond) {
         this.drawHdrFrame(renderer, resources, bloom, bloom.hdr, options, bloomIntensity, instanced)
         this.drawText(labels, options.camera, resources, options.overlays ?? [])
         return
@@ -792,21 +957,17 @@ export class GlSurface {
     // projectiles when the neon arena (or a higher quality tier) returns.
     if (this.bloom?.hdr) this.bloom.hdr.trailCleared = false
     // Direct / fallback path.
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    this.bindWorldTarget()
     this.drawBackground(resources, options)
     this.drawScene(renderer, resources, options, instanced)
 
-    let bloomDrawn = false
-    if (bloomIntensity > 0 && hasAdditive) {
-      this.drawBloom(renderer, resources, bloomIntensity, options.bloomWide !== false, options.bloomChroma ?? 0, instanced)
-      bloomDrawn = true
+    if (bloom) {
+      this.drawBloom(renderer, resources, bloom, bloomIntensity, options.bloomWide !== false, options.bloomChroma ?? 0, instanced)
       if (this.contextLost || gl.isContextLost()) {
         this.invalidateContext()
         return
       }
-    }
-    if (!bloomDrawn) this.unbindWorldGeometry(resources, instanced)
+    } else this.unbindWorldGeometry(resources, instanced)
     this.drawText(labels, options.camera, resources, options.overlays ?? [])
   }
 
@@ -829,7 +990,7 @@ export class GlSurface {
       hdr.trailCleared = true
     }
 
-    // 1. Render sharp full-res world into Scene FBO (single buffer upload!).
+    // 1. Render the world at the current scene resolution with one upload.
     gl.bindFramebuffer(gl.FRAMEBUFFER, hdr.scene.framebuffer)
     gl.viewport(0, 0, hdr.sceneWidth, hdr.sceneHeight)
     this.drawBackground(resources, options)
@@ -895,8 +1056,7 @@ export class GlSurface {
     gl.disableVertexAttribArray(bloom.blurPosition)
 
     // 4. Final HDR composite with Gravitational Lensing / Shockwave Refraction + ACES!
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    this.bindWorldTarget()
     gl.useProgram(hdr.finalProgram)
     gl.enableVertexAttribArray(hdr.finalPosition)
     gl.vertexAttribPointer(hdr.finalPosition, 2, gl.FLOAT, false, 8, 0)
@@ -947,8 +1107,14 @@ export class GlSurface {
     if (aircraft?.vertices && aircraft.before === 0) this.drawAircraft(aircraft, resources, camera)
     if (instanced) this.bindInstanceGeometry(renderer, resources, camera, true)
     else this.bindWorldGeometry(renderer, resources, camera, true)
+    let ink = this.ink
     for (let i = 0; i < batches.length; i++) {
       const batch = batches[i]
+      const applyInk = this.ink && batch.blendMode !== 'overlay'
+      if (ink !== applyInk) {
+        gl.uniform1f(instanced ? resources.instance!.ink : resources.worldInk, applyInk ? 1 : 0)
+        ink = applyInk
+      }
       gl.blendFunc(gl.SRC_ALPHA, !this.ink && batch.blendMode === 'additive' ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA)
       this.drawWorldBatch(batch, instanced)
       if (aircraft?.vertices && aircraft.before === i + 1) {
@@ -958,6 +1124,7 @@ export class GlSurface {
           // The geometry is already resident. Never upload it twice for a layer.
           if (instanced) this.bindInstanceGeometry(renderer, resources, camera, false)
           else this.bindWorldGeometry(renderer, resources, camera, false)
+          ink = this.ink
         }
       }
     }
@@ -978,14 +1145,14 @@ export class GlSurface {
       return false
     }
     gl.bindTexture(gl.TEXTURE_2D, texture)
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0)
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0)
     try {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, FLEET_SIZE, FLEET_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, fleetPixels())
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, FLEET_WIDTH, FLEET_HEIGHT, 0, gl.RGBA, gl.UNSIGNED_BYTE, fleetPixels())
       gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
       gl.bufferData(gl.ARRAY_BUFFER, capacity, gl.DYNAMIC_DRAW)
       if (gl.getError() !== gl.NO_ERROR) throw Error('Aircraft texture storage unavailable')
@@ -1019,15 +1186,24 @@ export class GlSurface {
     gl.uniform2f(r.textHalf, camera.halfWidth, camera.halfHeight)
     gl.uniform4f(r.textRect, -camera.offsetX, -camera.offsetY, 1, 1)
     gl.uniform4f(r.textTint, 1, 1, 1, 1)
+    const sky = this.skyLight
+    if (sky.power > 0) {
+      gl.uniform4f(r.skyPool, sky.x, sky.y, sky.scaleX, sky.scaleY)
+      gl.uniform4f(r.skyColor, sky.red, sky.green, sky.blue, sky.power)
+    }
     gl.uniform1i(r.textSampler, 0)
     gl.enableVertexAttribArray(r.textPosition)
     gl.enableVertexAttribArray(r.textUv)
+    gl.enableVertexAttribArray(r.textLight)
     gl.vertexAttribPointer(r.textPosition, 2, gl.FLOAT, false, FLEET_STRIDE * 4, 0)
     gl.vertexAttribPointer(r.textUv, 4, gl.FLOAT, false, FLEET_STRIDE * 4, 8)
+    gl.vertexAttribPointer(r.textLight, 3, gl.FLOAT, false, FLEET_STRIDE * 4, 24)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     gl.drawArrays(gl.TRIANGLES, 0, layer.vertices)
     gl.disableVertexAttribArray(r.textPosition)
     gl.disableVertexAttribArray(r.textUv)
+    gl.disableVertexAttribArray(r.textLight)
+    if (sky.power > 0) gl.uniform4f(r.skyColor, 0, 0, 0, 0)
   }
 
   private bindWorldGeometry(renderer: VectorRenderer, resources: GlResources, camera: FrameCamera, upload: boolean): void {
@@ -1127,9 +1303,7 @@ export class GlSurface {
     extension.drawElementsInstancedANGLE(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, batch.count)
   }
 
-  private drawBloom(renderer: VectorRenderer, resources: GlResources, intensity: number, wide: boolean, chroma: number, instanced: boolean): void {
-    const bloom = this.prepareBloom()
-    if (!bloom) return
+  private drawBloom(renderer: VectorRenderer, resources: GlResources, bloom: BloomResources, intensity: number, wide: boolean, chroma: number, instanced: boolean): void {
     const gl = this.gl
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, null)
@@ -1174,8 +1348,7 @@ export class GlSurface {
     }
 
     gl.disableVertexAttribArray(bloom.blurPosition)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    this.bindWorldTarget()
     gl.useProgram(bloom.compositeProgram)
     gl.enableVertexAttribArray(bloom.compositePosition)
     gl.vertexAttribPointer(bloom.compositePosition, 2, gl.FLOAT, false, 8, 0)
@@ -1245,6 +1418,18 @@ export class GlSurface {
     gl.enableVertexAttribArray(resources.textUv)
     gl.vertexAttribPointer(resources.textPosition, 2, gl.FLOAT, false, 16, 0)
     gl.vertexAttribPointer(resources.textUv, 2, gl.FLOAT, false, 16, 8)
+    if (this.pixelActive) {
+      // Same orientation and quad as a label, already in framebuffer space.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+      gl.disable(gl.BLEND)
+      gl.bindTexture(gl.TEXTURE_2D, this.pixelTarget!.texture)
+      gl.uniform4f(resources.textRect, 0, 0, camera.halfWidth, camera.halfHeight)
+      gl.uniform4f(resources.textTint, 1, 1, 1, 1)
+      gl.drawArrays(gl.TRIANGLES, 0, 6)
+      gl.bindTexture(gl.TEXTURE_2D, null)
+      gl.enable(gl.BLEND)
+    }
     if (labels !== this.lastLabelsRef || labels.length !== this.lastLabelsCount) {
       for (const [label, entry] of this.textures) {
         if (labels.includes(label)) continue
@@ -1286,8 +1471,7 @@ export class GlSurface {
       }
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
       const alpha = label.opacity
-      if (this.ink) gl.uniform4f(resources.textTint, alpha * 0.15, alpha * 0.19, alpha * 0.27, alpha)
-      else gl.uniform4f(resources.textTint, alpha, alpha, alpha, alpha)
+      gl.uniform4f(resources.textTint, alpha, alpha, alpha, alpha)
       gl.uniform4f(resources.textRect, label.x, label.y, label.config.width * 0.5, label.config.height * 0.5)
       gl.drawArrays(gl.TRIANGLES, 0, 6)
     }

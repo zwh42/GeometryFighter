@@ -1,11 +1,12 @@
-import { CORES, CORE_FROM_BOSS } from './flight-core.ts'
-import { coreEmblem } from './evolution-art.ts'
-import { AirframeBuild, BUILD_TEAL, FLIGHT_MODS, FRAME_NAMES } from './airframe.ts'
+import { flightSignals } from './combat-signals.ts'
+import { FOCUS_SPEED } from './combat-drive.ts'
+import { CORES } from './flight-core.ts'
+import { AirframeBuild, FLIGHT_MODS, FRAME_NAMES } from './airframe.ts'
 import { AircraftLayer } from './aircraft.ts'
-import { drawAirframe } from './airframe-art.ts'
 import {
-  COAST, FACET, MONO, NEON, PAPER, PIXEL, STARDUST, EraDeck, OPENING_KEY, type Era, unfold, visualEra, visualSector
+  ACID, COAST, NEON, PAPER, PIXEL, STARDUST, EraDeck, OPENING_KEY, type Era, unfold, visualEra, visualSector
 } from './visual-era.ts'
+import { PAINTINGS, paintingFor, type Painting, type SceneryFrame } from './scenery.ts'
 import { ArenaDepth } from './arena-depth.ts'
 import { GAME_NAME } from './branding.ts'
 import { BossFight } from './boss-run.ts'
@@ -89,13 +90,20 @@ import {
   ROUTE_HEIGHT,
   ROUTE_WIDTH,
   SYSTEM_REFIT_CARDS,
+  flightTextFloor,
+  placeFlightMessage,
+  pulseButtonX,
+  pulseButtonY,
   renderControlsLayer,
+  renderFlightStrip,
+  renderPauseLayer,
   renderHangarLayer,
   renderHighScoreFlashLayer,
   renderHullGaugeLayer,
   renderHullWarningLayer,
   renderModeCardsLayer,
   renderRefitCardsLayer,
+  renderRouteCardsLayer,
   renderSalvageGaugeLayer,
   renderWeaponGaugeLayer,
   syncHudInterface,
@@ -117,6 +125,8 @@ const AMBIENT_COLORS: readonly string[] = [COLORS.cyan, COLORS.magenta, COLORS.o
 export interface FrameSink {
   readonly available?: boolean
   prepareAircraft?(capacity: number): boolean
+  prepareAcid?(): boolean
+  prepareScenery?(current?: Painting, next?: Painting): boolean
   drawFrame(renderer: VectorRenderer, labels: readonly TextLabel[], options: FrameOptions): void
 }
 
@@ -129,7 +139,7 @@ interface Star extends Vector {
 type DemoMode = 'gates' | 'chase' | 'charge' | 'swap' | 'evolution' | 'cores' | 'play' | 'boss' | 'warning' | 'missile' | 'showcase'
 
 interface LabelSpec {
-  readonly name: 'score' | 'status' | 'title' | 'prompt' | 'message' | GameMode | 'ranking' | 'rankBook' | 'challenge' | 'weapon' | 'leftUpgrade' | 'rightUpgrade' | 'leftRoute' | 'rightRoute' | 'reroll' | 'coreName' | 'coreDetail' | 'coreStatus' | 'objective' | 'refitTitle' | 'refitHint' | 'buildStatus' | 'hull' | 'hullWarning' | 'repairHint' | 'salvage' | typeof REFIT_TITLES[number] | typeof REFIT_DETAILS[number] | typeof REFIT_NOTES[number]
+  readonly name: 'pulse' | 'drillHint' | 'score' | 'status' | 'title' | 'prompt' | 'message' | GameMode | 'ranking' | 'rankBook' | 'challenge' | 'weapon' | 'leftUpgrade' | 'rightUpgrade' | 'leftRoute' | 'rightRoute' | 'reroll' | 'coreName' | 'coreDetail' | 'coreStatus' | 'objective' | 'refitTitle' | 'refitHint' | 'buildStatus' | 'hull' | 'hullWarning' | 'repairHint' | 'salvage' | typeof REFIT_TITLES[number] | typeof REFIT_DETAILS[number] | typeof REFIT_NOTES[number]
   readonly width: number
   readonly height: number
   readonly fontSize: number
@@ -146,27 +156,29 @@ const LABEL_SPECS: readonly LabelSpec[] = [
   { name: 'title', width: 680, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.display, lineHeight: TYPOGRAPHY.displayLineHeight, align: 'center', monospace: false, display: true, wordmark: true },
   { name: 'prompt', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.prompt, lineHeight: TYPOGRAPHY.prompt + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: false },
   { name: 'message', width: LAYOUT.labelWidth, height: LAYOUT.labelHeight, fontSize: TYPOGRAPHY.message, lineHeight: TYPOGRAPHY.message + TYPOGRAPHY.lineHeightExtra, align: 'center', monospace: true },
-  ...(['leftUpgrade', 'rightUpgrade'] as const).map(name => ({ name, width: 485, height: 98, fontSize: 22, lineHeight: 32, align: 'left' as const, monospace: false })),
-  ...(['leftRoute', 'rightRoute'] as const).map(name => ({ name, width: 485, height: 40, fontSize: 27, lineHeight: 38, align: 'left' as const, monospace: false })),
-  { name: 'reroll', width: 438, height: 40, fontSize: 22, lineHeight: 36, align: 'center', monospace: false },
+  ...(['leftUpgrade', 'rightUpgrade'] as const).map(name => ({ name, width: 454, height: 98, fontSize: 24, lineHeight: 32, align: 'left' as const, monospace: false })),
+  ...(['leftRoute', 'rightRoute'] as const).map(name => ({ name, width: 454, height: 40, fontSize: 30, lineHeight: 38, align: 'left' as const, monospace: false })),
+  { name: 'reroll', width: 438, height: 40, fontSize: 26, lineHeight: 36, align: 'center', monospace: false },
   { name: 'coreName', width: 450, height: 40, fontSize: 26, lineHeight: 34, align: 'left', monospace: false },
-  { name: 'coreDetail', width: 450, height: 36, fontSize: 22, lineHeight: 31, align: 'left', monospace: false },
+  { name: 'coreDetail', width: 450, height: 36, fontSize: 24, lineHeight: 31, align: 'left', monospace: false },
   { name: 'objective', width: 632, height: 72, fontSize: 24, lineHeight: 32, align: 'center', monospace: false },
   { name: 'coreStatus', width: 194, height: 36, fontSize: 20, lineHeight: 28, align: 'right', monospace: false },
   { name: DEFAULT_MODE, width: MODE_CARD_WIDTH, height: 44, fontSize: 33, lineHeight: 44, align: 'center', monospace: false },
-  { name: 'ranking', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 20, lineHeight: 30, align: 'center', monospace: false },
-  { name: 'rankBook', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 20, lineHeight: 30, align: 'center', monospace: true },
+  { name: 'ranking', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 24, lineHeight: 30, align: 'center', monospace: false },
+  { name: 'rankBook', width: RANKING_BUTTON_WIDTH, height: 32, fontSize: 24, lineHeight: 30, align: 'center', monospace: true },
   { name: 'weapon', width: 220, height: 36, fontSize: 19, lineHeight: 26, align: 'left', monospace: true },
-  { name: 'refitTitle', width: 652, height: 62, fontSize: 36, lineHeight: 50, align: 'center', monospace: false, display: true },
-  { name: 'refitHint', width: 650, height: 42, fontSize: 22, lineHeight: 34, align: 'center', monospace: false },
-  ...REFIT_TITLES.map(name => ({ name, width: 393, height: 46, fontSize: 30, lineHeight: 40, align: 'left' as const, monospace: false })),
-  ...REFIT_DETAILS.map(name => ({ name, width: 393, height: 38, fontSize: 22, lineHeight: 32, align: 'left' as const, monospace: false })),
-  ...REFIT_NOTES.map(name => ({ name, width: 393, height: 30, fontSize: 20, lineHeight: 26, align: 'left' as const, monospace: false })),
+  { name: 'refitTitle', width: 462, height: 62, fontSize: 40, lineHeight: 50, align: 'center', monospace: false, display: true },
+  { name: 'refitHint', width: 608, height: 42, fontSize: 24, lineHeight: 34, align: 'center', monospace: false },
+  ...REFIT_TITLES.map(name => ({ name, width: 384, height: 46, fontSize: 32, lineHeight: 40, align: 'left' as const, monospace: false })),
+  ...REFIT_DETAILS.map(name => ({ name, width: 384, height: 38, fontSize: 24, lineHeight: 32, align: 'left' as const, monospace: false })),
+  ...REFIT_NOTES.map(name => ({ name, width: 384, height: 30, fontSize: 22, lineHeight: 26, align: 'left' as const, monospace: false })),
   { name: 'buildStatus', width: 460, height: 36, fontSize: 20, lineHeight: 28, align: 'left', monospace: true },
   { name: 'hull', width: 300, height: 36, fontSize: 28, lineHeight: 32, align: 'left', monospace: true },
   { name: 'hullWarning', width: 308, height: 42, fontSize: 29, lineHeight: 42, align: 'center', monospace: false },
   { name: 'repairHint', width: 308, height: 36, fontSize: 25, lineHeight: 36, align: 'center', monospace: false },
   { name: 'salvage', width: 280, height: 36, fontSize: 26, lineHeight: 32, align: 'right', monospace: true },
+  { name: 'pulse', width: 114, height: 36, fontSize: 26, lineHeight: 30, align: 'center', monospace: true },
+  { name: 'drillHint', width: 432, height: 38, fontSize: 26, lineHeight: 36, align: 'center', monospace: false },
   { name: 'challenge', width: 480, height: 32, fontSize: 20, lineHeight: 32, align: 'center', monospace: true }
 ]
 
@@ -195,6 +207,7 @@ export class GameApp {
 
   private readonly touchControls = new TouchControls()
   private readonly leftStick = this.touchControls.left
+  private readonly touchMove = { x: 0, y: 0 }
   private readonly keys = new Set<string>()
   private readonly effects = new FireworkEffects()
   private readonly exhaust = new ExhaustEmitter()
@@ -204,6 +217,8 @@ export class GameApp {
   private readonly themeGridRgb = hexToRgb(this.backgroundTheme.grid)
   private readonly themeEdgeRgb = hexToRgb(this.backgroundTheme.edge)
   private readonly arenaDepth = new ArenaDepth(this.themeEdgeRgb)
+  private readonly acid = { time: 0, fade: 0 }
+  private readonly scenery: SceneryFrame = { painting: PAINTINGS[0], time: 0, fade: 0, eyeX: 0, eyeY: 0 }
   private readonly themeGridPacked = parseHexRgb(this.backgroundTheme.grid)
   private readonly themeStarsPacked = parseHexRgb(this.backgroundTheme.stars)
   private readonly gridWells: number[] = []
@@ -257,6 +272,7 @@ export class GameApp {
   private frameCost = 16.7
   private frameWork = 0
   private messageTimer = 0
+  private victoryBelow = false
   private time = 0
   private titleFireworkTimer = 0.5
   private scoreToBeat: number | null = null
@@ -269,6 +285,7 @@ export class GameApp {
   private savedHighScore = 0
   private highScoreWriteFailed = false
   private hudClock = 0
+  private hudVictory = ''
   private hudWorldState = ''
   private hudPanelVisible = false
   private hudDrafting = false
@@ -290,11 +307,15 @@ export class GameApp {
   private readonly keyboardMove: Vector = { x: 0, y: 0 }
   private readonly distortionLenses: DistortionLens[] = Array.from({ length: 4 }, () => ({ uvX: 0.5, uvY: 0.5, radiusUv: 0.1, strength: 0 }))
   private readonly frameOptions = {
+    pixelColumns: DESIGN_WIDTH / 2,
     aircraft: undefined as AircraftLayer | undefined,
     ink: false,
     camera: { halfWidth: 360, halfHeight: 640, offsetX: 0, offsetY: 0 },
     background: this.backgroundTheme.background,
     depth: undefined as ArenaDepth | undefined,
+    acid: undefined as typeof this.acid | undefined,
+    scenery: undefined as SceneryFrame | undefined,
+    upcoming: undefined as FrameOptions['upcoming'],
     bloomIntensity: 0,
     bloomWide: true,
     bloomChroma: 0,
@@ -528,7 +549,7 @@ export class GameApp {
           const action = this.revivePanel?.touchEnd(id, release && !this.portraitBlocked ? this.touchToWorld(release) : undefined)
           if (action) void this.handleRevive(action)
         }
-        this.onTouchEnd(id)
+        this.onTouchEnd(id, !!release)
       }
     })
     this.platform.onKey({
@@ -574,6 +595,7 @@ export class GameApp {
     this.syncSticks()
     this.controls.start = false
     this.controls.pause = false
+    this.controls.bomb = this.controls.focus = false
     if (this.world.state === 'playing') this.world.state = 'paused'
     this.synth.setPaused(true)
     this.persistHighScore(0, true)
@@ -731,6 +753,17 @@ export class GameApp {
       this.hudClock = 0
       return
     }
+    const drive = this.world.drive
+    // Backgrounding cancels the steering finger. A deliberate tap can
+    // resume and save a critical ship in one action, even with no stick.
+    if (this.world.state === 'paused' && drive.critical) this.world.state = 'playing'
+    if (this.world.state === 'playing' && this.world.player.alive && !this.world.awaitingPilot &&
+        !this.world.expedition?.celebrationTimer && drive.ready &&
+        (drive.critical || (Math.abs(worldPoint.x - pulseButtonX(this.world.width, this.safeRight)) <= 68 &&
+          Math.abs(worldPoint.y - pulseButtonY(this.world.height, this.safeAreaBottomWorld)) <= 54))) {
+      this.controls.bomb = true
+      // A thumb can go straight from the pulse key back into steering.
+    }
     if (this.world.awaitingPilot && this.fingers.size > 1) return
     if (this.world.state === 'paused') this.world.state = 'playing'
     this.controls.start = true
@@ -745,7 +778,13 @@ export class GameApp {
     this.syncSticks()
   }
 
-  private onTouchEnd(id: number): void {
+  private onTouchEnd(id: number, released = true): void {
+    if (this.leftStick.active && id === this.leftStick.id && this.world.drive.critical) {
+      // A system cancellation leaves little time to act. Show the new tap
+      // instruction on the next frame, even between normal HUD refreshes.
+      this.hudClock = 0
+      if (released && this.world.state === 'playing' && this.visible && !this.privacyPrompt?.visible) this.controls.bomb = true
+    }
     this.fingers.delete(id)
     this.touchControls.end(id)
     this.syncSticks()
@@ -753,7 +792,13 @@ export class GameApp {
 
   private syncSticks(): void {
     const vectors = this.touchControls.vectors()
-    this.controls.move = vectors.move
+    // Normalize the inner range so the common focus multiplier preserves
+    // continuous analog speed on both sides of the precision threshold.
+    const inner = vectors.engaged && length(vectors.move.x, vectors.move.y) <= FOCUS_SPEED
+    this.touchMove.x = inner ? vectors.move.x / FOCUS_SPEED : vectors.move.x
+    this.touchMove.y = inner ? vectors.move.y / FOCUS_SPEED : vectors.move.y
+    this.controls.move = this.touchMove
+    this.controls.focus = inner
     this.controls.engaged = vectors.engaged
   }
 
@@ -802,6 +847,13 @@ export class GameApp {
       if (canPickRefit) this.pickRefit(Number(key) - 1)
       else this.world.chooseUpgrade(Number(key) - 1)
       this.hudClock = 0
+      return
+    }
+    if (!held && (key === ' ' || key === 'x') && !run?.choosing && !run?.celebrationTimer &&
+        (this.world.state === 'playing' || (this.world.state === 'paused' && this.world.drive.critical)) &&
+        this.world.player.alive && !this.world.awaitingPilot) {
+      if (this.world.state === 'paused') this.world.state = 'playing'
+      this.controls.bomb = true
       return
     }
     if (key === 'enter') {
@@ -863,6 +915,8 @@ export class GameApp {
     this.dustBeat = null
     this.gridLattice.setDormant(true)
     const opening = this.eras.at(0)
+    // Start the local decode before the first animation frame, including retries.
+    this.sink.prepareScenery?.(paintingFor(opening))
     if (opening <= PIXEL || opening === NEON) this.gridLattice.setDormant(false)
     this.hullWarningAt = -Infinity
     this.leaderboard.beginRun(mode)
@@ -1045,6 +1099,7 @@ export class GameApp {
     if (action === 'menu') {
       this.leaderboardPanel.hide()
       this.world.state = 'title'
+      this.effects.clear()
       this.persistHighScore(0, true)
       this.hudClock = 0
       return
@@ -1071,11 +1126,15 @@ export class GameApp {
     const moveX = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'))
     const moveY = Number(keys.has('w') || keys.has('arrowup')) - Number(keys.has('s') || keys.has('arrowdown'))
     if (moveX || moveY) {
+      this.controls.focus = keys.has('shift')
       const size = length(moveX, moveY)
       this.keyboardMove.x = moveX / size
       this.keyboardMove.y = moveY / size
       this.controls.move = this.keyboardMove
-    } else if (!this.leftStick.active) {
+    } else if (this.leftStick.active) {
+      if (this.controls.move === this.keyboardMove) this.syncSticks()
+    } else {
+      this.controls.focus = keys.has('shift')
       this.keyboardMove.x = this.keyboardMove.y = 0
       this.controls.move = this.keyboardMove
     }
@@ -1125,7 +1184,9 @@ export class GameApp {
       if (this.visible && this.contextReady && this.sink.available !== false) {
         this.privacyPrompt.draw(this.renderer)
         const camera = { halfWidth: this.world.width / 2, halfHeight: this.world.height / 2, offsetX: 0, offsetY: 0 }
-        this.sink.drawFrame(this.renderer, this.privacyPrompt.labels, { camera, background: this.backgroundTheme.background })
+        this.sink.drawFrame(this.renderer, this.privacyPrompt.labels, {
+          camera, background: this.backgroundTheme.background, pixelColumns: DESIGN_WIDTH / 2
+        })
         this.privacyPrompt.didDraw()
       }
       return
@@ -1145,7 +1206,7 @@ export class GameApp {
     this.frameCost += (frameMs - this.frameCost) * 0.08
     this.frameDt = Math.min(dt, 0.034)
     this.evaluateQuality(dt)
-    if (!this.world.inDeathPause) this.time += dt
+    if (!this.world.inDeathPause && !this.world.drive.critical) this.time += dt
     this.leaderboardInputDelay = Math.max(0, this.leaderboardInputDelay - dt)
     if (this.reviveState !== 'inactive') {
       this.render()
@@ -1193,7 +1254,10 @@ export class GameApp {
     this.syncAudioPause()
     this.synth.update(this.time, this.world.state === 'playing')
     const before = this.world.elapsed
+    const wasReady = this.world.drive.ready, wasCritical = this.world.drive.critical
     this.world.update(dt, this.controls, this.synth.beatSnapshot(), activeDt)
+    this.controls.bomb = false
+    if (wasReady !== this.world.drive.ready || wasCritical !== this.world.drive.critical) this.hudClock = 0
     if (this.runTracked && !this.demoMode && this.world.player.alive) {
       this.reviveEligibility.advance(this.world.elapsed - before, this.world.expedition?.cleared ?? 0)
     }
@@ -1215,7 +1279,7 @@ export class GameApp {
     this.updateHighScoreFlash(dt)
     this.processWorldEvents(this.world.consumeEvents())
     if (this.world.state === 'gameover' && !this.leaderboardPanel.visible && this.runTracked && !this.demoMode) this.finishOrOfferRevive()
-    if (!(this.world.build && this.world.expedition?.choosing)) this.updateVisualState(this.frameDt)
+    if (!this.world.drive.critical && !(this.world.build && this.world.expedition?.choosing)) this.updateVisualState(this.frameDt)
     this.updateFeedback(dt)
     this.updateInterface(dt)
     this.render()
@@ -1272,6 +1336,8 @@ export class GameApp {
 
   private showMessage(text: string, color: string, duration: number): void {
     const label = this.labelOf('message')
+    // Choose once, so the victory text never chases a moving pilot.
+    if (this.world.expedition?.celebrationTimer) this.victoryBelow = this.world.player.y > 0
     label.setText(text)
     label.setColor(color)
     label.visible = true
@@ -1321,7 +1387,9 @@ export class GameApp {
       this.gravitySources.push(entry)
     }
 
-    this.effects.update(this.world.state === 'paused' ? 0 : dt, this.world.width * 0.5, this.world.height * 0.5, this.gravitySources)
+    const step = state === 'paused' ? 0 : dt
+    const scale = state === 'playing' && player.alive ? this.world.drive.scale : 1
+    this.effects.update(step * scale, this.world.width * 0.5, this.world.height * 0.5, this.gravitySources, step)
 
     if (this.world.player.alive && this.world.state === 'playing') {
       if (!this.wasPlayerAlive) {
@@ -1353,91 +1421,79 @@ export class GameApp {
     this.compactArt = this.qualityTier === 0 || this.world.bullets.length > 72 || this.world.enemies.length > 32
     renderer.begin()
     const inHangar = Boolean(this.world.build && this.world.expedition?.choosing && this.world.state === 'playing')
-    const modeled = expedition && (this.sink.prepareAircraft?.(this.fleet.data.byteLength) ?? true)
+    const titleScreen = this.world.state === 'title' && !this.leaderboardPanel.visible
+    const modeled = (expedition || titleScreen) && (this.sink.prepareAircraft?.(this.fleet.data.byteLength) ?? true)
     this.frameOptions.aircraft = modeled ? this.fleet : undefined
     this.frameOptions.ink = Boolean(modeled && !inHangar && this.era === PAPER && (this.world.state === 'playing' || this.world.state === 'paused') &&
       !this.leaderboardPanel.visible && !deathPaused && this.reviveState === 'inactive')
-    // The HUD keeps pulsing while damaged. Only a new hit can flash the screen.
     const { hull, elapsed } = this.world
+    const active = paintingFor(this.era)
+    // Decode the incoming view during its warning and boss fight. Keep both
+    // available through the fireworks, including a pause or a late restore.
+    const preview = expedition && (expedition.celebrationTimer ? visualSector(expedition) < expedition.cleared :
+      expedition.warningTriggered || expedition.boss)
+    const next = preview ? paintingFor(this.bossEra) : undefined
+    this.frameOptions.upcoming = preview && this.world.state === 'playing' && !inHangar && this.qualityTier > 0
+      ? this.bossEra === NEON ? 'neon' : this.bossEra === STARDUST ? 'stardust' : this.bossEra === ACID ? 'acid' : undefined
+      : undefined
+    this.frameOptions.scenery = undefined
+    if (this.sink.prepareScenery?.(active, next) && active && !inHangar) {
+      const scene = this.scenery
+      scene.painting = active
+      scene.fade = unfold(expedition)
+      scene.time = elapsed
+      scene.eyeX = this.arenaDepth.eyeX
+      scene.eyeY = this.arenaDepth.eyeY
+      this.frameOptions.scenery = scene
+    }
+    this.frameOptions.acid = undefined
+    if (!inHangar && this.era === ACID && this.qualityTier > 0 && this.sink.prepareAcid?.() !== false) {
+      this.acid.time = elapsed
+      this.acid.fade = unfold(expedition)
+      this.frameOptions.acid = this.acid
+    }
+    // The HUD keeps pulsing while damaged. Only a new hit can flash the screen.
     const danger = hull > 0 && hull <= 2 && this.world.player.alive && this.world.state === 'playing' &&
       !this.world.expedition?.choosing && !this.leaderboardPanel.visible
     this.hullPulse = danger ? 0.5 + 0.5 * Math.cos(elapsed * Math.PI * (hull === 1 ? 3.2 : 2)) : 0
+    const hud = this as unknown as HudRenderContext
+    const floor = flightTextFloor(hud)
+    placeFlightMessage(hud, floor, this.victoryBelow)
     if (!inHangar) {
-      if (modeled && this.era >= COAST) {
+      const chart = this.era === COAST || this.era === PAPER
+      if (modeled && chart) {
         this.fleet.begin(0, this.era, this.eras.guest, this.compactArt)
         this.fleet.chart(this.world.width, this.world.height, elapsed, unfold(expedition), this.frameOptions.ink)
       }
       this.renderGrid(renderer)
-      if (modeled && this.era < COAST) this.fleet.begin(renderer.layerBreak(), this.era, this.eras.guest, this.compactArt)
+      if (modeled && !chart) {
+        this.fleet.begin(renderer.layerBreak(), this.era, this.eras.guest, this.compactArt)
+        if (expedition) this.fleet.horizon(this.world.width, this.world.height, elapsed, unfold(expedition))
+      }
       this.renderEntities(renderer)
-      this.renderEffects(renderer)
+      this.renderEffects(renderer, this.world.drive.critical ? -Infinity : floor)
     }
-    const titleGlow = this.world.state === 'title' && !this.leaderboardPanel.visible ? titleGlowPulse(this.time) : 0
+    const titleGlow = titleScreen ? titleGlowPulse(this.time) : 0
     this.labelOf('title').glow = titleGlow
     if (titleGlow > 0) this.renderTitleHalo(renderer, titleGlow)
-    renderer.setBlendMode('alpha')
+    renderer.setBlendMode(this.frameOptions.ink ? 'overlay' : 'alpha')
+    renderFlightStrip(hud, renderer)
     this.renderWeaponGauge(renderer)
     this.renderHullGauge(renderer)
     this.renderSalvageGauge(renderer)
+    if (!inHangar) flightSignals(renderer, this.world, this.effects.marks, this.unitsPerCssPixel)
     this.renderControls(renderer)
     this.renderModeCards(renderer)
     this.renderHighScoreFlash(renderer)
-    if (inHangar) this.renderHangar(renderer)
-    if (inHangar && !this.world.expedition?.drafting) {
-      this.renderRefitCards(renderer)
-    } else if (this.world.expedition?.choosing && this.world.state === 'playing') {
-      const run = this.world.expedition
-      const ship = this.world.build
-      if (modeled) this.fleet.begin(renderer.layerBreak(), this.era, null, true)
-      if (ship?.frame && this.world.height >= 1080) {
-        const y = 413 + Math.sin(this.time * 1.8) * 5
-        renderer.setWidth(2)
-        renderer.setColor(ship.core ? CORES[ship.core].color : BUILD_TEAL, 105)
-        renderer.ring(0, y, 74, 64)
-        for (const sign of [-1, 1]) {
-          renderer.segment(sign * 86, y, sign * 174, y)
-          renderer.disc(sign * 180, y, 3, 8)
-        }
-        const angle = Math.PI / 2 + Math.sin(this.time) * 0.13
-        if (modeled) this.fleet.preview(0, y, angle, ship.frame, 2.35)
-        drawAirframe(renderer, 0, y, angle, 2.35,
-          ship.frame, ship.fire, ship.armor, ship.plates, undefined, ship.mod, undefined, !!modeled)
-      }
-      for (const [index, card] of ROUTE_CARDS.entries()) {
-        const left = -ROUTE_WIDTH / 2, bottom = card.y - ROUTE_HEIGHT / 2
-        renderer.setColor(index ? '#241f20' : '#0e2a32', 255)
-        renderer.rectFill(left, bottom, ROUTE_WIDTH, ROUTE_HEIGHT)
-        renderer.setWidth(1.5)
-        renderer.setColor(card.color, 155)
-        renderer.rectStroke(left, bottom, ROUTE_WIDTH, ROUTE_HEIGHT)
-        renderer.rectFill(left, bottom + 16, 4, ROUTE_HEIGHT - 32)
-        const next = CORE_FROM_BOSS[run.routeBoss(index === 1)]
-        renderer.setColor(CORES[next].color, 90)
-        renderer.ring(-249, card.y, 40, 32)
-        coreEmblem(renderer, next, -249, card.y, 28, this.time)
-      }
-      if (run.rerolls) {
-        renderer.setColor(COLORS.hud, 150)
-        renderer.rectStroke(-224, REROLL_Y - 30, 448, 60)
-      }
-      const core = this.world.offeredCore
-      if (core) {
-        const { width, height, y } = CORE_CARD
-        const accent = CORES[core].color
-        renderer.setColor('#0b2231', 255)
-        renderer.rectFill(-width / 2, y - height / 2, width, height)
-        renderer.setColor(accent, 218)
-        renderer.rectStroke(-width / 2, y - height / 2, width, height)
-        renderer.rectFill(-width / 2, y - height / 2 + 16, 4, height - 32)
-        renderer.setColor(accent, 90)
-        renderer.ring(-249, y, 40, 32)
-        coreEmblem(renderer, core, -249, y, 28, this.time)
-      }
+    if (inHangar) {
+      this.renderHangar(renderer)
+      if (expedition?.drafting) renderRouteCardsLayer(this as unknown as HudRenderContext, renderer)
+      else this.renderRefitCards(renderer)
     }
     if (!inHangar && this.flashIntensity > 0.01) {
       const width = this.world.width
       const height = this.world.height
-      renderer.setColor(COLORS.white, Math.floor(this.flashIntensity * 86))
+      renderer.setColor(COLORS.white, Math.floor(this.flashIntensity * (modeled ? 54 : 86)))
       renderer.rectFill(-width * 0.5, -height * 0.5, width, height)
     }
     this.renderHullWarning(renderer, danger)
@@ -1446,21 +1502,17 @@ export class GameApp {
       renderer.setColor(COLORS.background, 174)
       renderer.rectFill(-width * 0.5, -height * 0.5, width, height)
     }
-    const message = this.labelOf('message')
-    // Short combat notices sit under the HUD while a boss occupies centre stage.
-    message.y = deathPaused ? 0 : LAYOUT.messageY
-    if (message.visible && !deathPaused && expedition?.boss) {
-      message.y = this.labelOf('hull').y - 124 - (this.labelOf('weapon').visible ? 48 : 0) -
-        (this.labelOf('objective').visible ? 79 : 0) - (this.labelOf('challenge').visible ? 44 : 0)
-    }
+    renderPauseLayer(hud, renderer)
     this.leaderboardPanel.render(renderer)
     const revive = this.reviveState !== 'inactive' ? this.revivePanel : undefined
     revive?.draw(renderer, this.world.width, this.world.height)
     const labels = revive?.labels ?? this.labels
     for (const label of labels) {
-      if (label.visible && label.dirty) this.platform.rasterizeLabel(label)
+      if (!label.visible) continue
+      label.paper = this.frameOptions.ink
+      if (label.dirty) this.platform.rasterizeLabel(label)
     }
-    const shake = revive || this.leaderboardPanel.visible || deathPaused || inHangar ? 0 : this.shakeIntensity
+    const shake = revive || this.leaderboardPanel.visible || deathPaused || this.world.drive.critical || inHangar ? 0 : this.shakeIntensity
     const jitterX = shake > 0 ? (Math.random() - 0.5) * shake : 0
     const jitterY = shake > 0 ? (Math.random() - 0.5) * shake : 0
     const zoom = this.world.state === 'playing' && !deathPaused && !inHangar ? this.cameraZoom : 1
@@ -1493,17 +1545,18 @@ export class GameApp {
       this.frameOptions.bloomIntensity = Math.min(this.frameOptions.bloomIntensity, 0.68)
       this.frameOptions.trailStrength = Math.min(this.frameOptions.trailStrength, 0.28)
     }
-    if (!inHangar && this.world.build && (this.era === NEON || this.era === STARDUST)) {
+    const luminous = this.era === NEON || this.era === STARDUST
+    if (!inHangar && this.world.build && luminous) {
       // Cap persistence in crowded fights. Stars belong to the unlit background.
       const busy = this.compactArt || this.world.incomingShots.length > 8
       this.frameOptions.bloomIntensity = Math.min(this.frameOptions.bloomIntensity, busy ? 0.32 : 0.52)
-      this.frameOptions.bloomChroma = Math.min(this.frameOptions.bloomChroma, busy ? 0.002 : 0.005)
+      this.frameOptions.bloomChroma = Math.min(this.frameOptions.bloomChroma, busy ? 0.0015 : 0.0025)
       // Neon and stardust can now be adjacent without a direct frame between them.
       this.frameOptions.trailDecay = previousEra !== this.era || elapsed <= this.frameDt ? 0 : busy ? 0.38 : 0.57
       this.frameOptions.trailStrength = Math.min(this.frameOptions.trailStrength, busy ? 0.12 : 0.22)
     }
-    // Hard-edged sprites and flat shading go straight to the back buffer.
-    if (inHangar || this.era <= FACET || this.era >= COAST) {
+    // Bypass bloom and motion history on stationary interface artwork.
+    if (inHangar || titleScreen || this.leaderboardPanel.visible || this.reviveState !== 'inactive' || !luminous) {
       this.frameOptions.bloomIntensity = this.frameOptions.trailStrength = this.frameOptions.trailDecay = 0
     }
 
@@ -1519,7 +1572,9 @@ export class GameApp {
         lens.uvX = (wave.x + jitterX) / (halfW * 2) + 0.5
         lens.uvY = (wave.y + jitterY) / (halfH * 2) + 0.5
         lens.radiusUv = wave.radius / (halfH * 2)
-        lens.strength = (wave.life / wave.maxLife) * Math.min(0.032, wave.strength * 0.00048)
+        // Overlapping rings must not fold the blast centre over the fighter.
+        // Limit each wave to two art pixels, even on a very tall viewport.
+        lens.strength = (wave.life / wave.maxLife) * Math.min(4, wave.strength * 0.055) / (halfH * 2)
         activeLenses.push(lens)
       }
       for (const well of this.gravitySources) {
@@ -1563,8 +1618,8 @@ export class GameApp {
     computeWarpTarget(this as unknown as GridRenderContext, x, y, output)
   }
 
-  private renderEffects(renderer: VectorRenderer): void {
-    renderCombatEffects(this as unknown as CombatRenderContext, renderer)
+  private renderEffects(renderer: VectorRenderer, ceiling: number): void {
+    renderCombatEffects(this as unknown as CombatRenderContext, renderer, ceiling)
   }
 
   private renderEntities(renderer: VectorRenderer): void {

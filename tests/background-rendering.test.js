@@ -160,7 +160,7 @@ test('the shaft tracks flight behind a fixed combat camera, freezes on pause and
     metrics: () => metrics
   }, { drawFrame: (renderer, labels, options) => { frame = options } })
   app.world.reset(7)
-  app.eras = new EraDeck(213) // mono → coast → neon in this fixture
+  app.eras = new EraDeck(3332) // mono → coast → neon in this fixture
   app.render()
   assert.equal(frame.depth, undefined, 'the opening dot field skips the depth shader')
   app.world.expedition.cleared = 2

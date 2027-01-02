@@ -12,22 +12,22 @@ export function drawGameWordmark(target: unknown, font: string, x: number, y: nu
   ink.font = font
   ink.textAlign = 'center'
   ink.textBaseline = 'middle'
-  ink.lineJoin = 'round'
-
-  const rim = ink.createLinearGradient(x - width / 2, y, x + width / 2, y)
-  rim.addColorStop(0, '#42efff')
-  rim.addColorStop(0.5, '#a6abff')
-  rim.addColorStop(1, '#ff48ed')
-  for (const [lineWidth, color] of [[18, 'rgba(122,118,255,0.16)'], [9, 'rgba(122,118,255,0.32)'], [4, rim]] as const) {
-    ink.lineWidth = lineWidth
+  // Stepped enamel bands. Avoid a blurred shadow that would round off
+  // the square terminals of the 12-dot display face.
+  ink.lineJoin = 'miter'
+  for (const [offset, weight, color] of [[10, 13, '#090d22'], [7, 8, '#3866ab'], [0, 7, '#111739']] as const) {
     ink.strokeStyle = color
-    ink.strokeText(GAME_NAME, x, y, width)
+    ink.lineWidth = weight
+    ink.strokeText(GAME_NAME, x, y + offset, width)
   }
-
   const fill = ink.createLinearGradient(x, y - width / 9, x, y + width / 9)
-  fill.addColorStop(0, '#f4fdff')
-  fill.addColorStop(0.45, '#c2eaff')
-  fill.addColorStop(1, '#ad85fa')
+  fill.addColorStop(0, '#ffffff')
+  fill.addColorStop(0.42, '#ffffff')
+  fill.addColorStop(0.42, '#c4faff')
+  fill.addColorStop(0.60, '#c4faff')
+  fill.addColorStop(0.60, '#55bdff')
+  fill.addColorStop(0.85, '#55bdff')
+  fill.addColorStop(0.85, '#78eaff')
   ink.fillStyle = fill
   ink.fillText(GAME_NAME, x, y, width)
   ink.restore()

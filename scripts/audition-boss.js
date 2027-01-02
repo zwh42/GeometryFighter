@@ -5,6 +5,8 @@
 const { BOSS_NAMES, BossFight } = require('../assets/scripts/boss-run.ts')
 const { Synth } = require('../assets/scripts/synth.ts')
 const { webMusic } = require('../assets/scripts/web-music.ts')
+const { airSequence } = require('./audition-air.js')
+const air = document.querySelector('#air')
 const choice = document.querySelector('#boss')
 const start = document.querySelector('#listen')
 const backing = document.querySelector('#backing')
@@ -24,18 +26,18 @@ const synth = new Synth(undefined, undefined, {
 })
 backing.onchange = () => { if (music) music.muted = !backing.checked }
 let frame = 0
+let playing = null
+const intro = status.textContent
 function stop() {
   cancelAnimationFrame(frame)
   frame = 0
+  playing = null
   synth.setPaused(true)
   start.textContent = '试听首领'
-  status.textContent = '接近、现身、锁定、出招、狂暴与击破'
+  air.textContent = '试听空战'
+  status.textContent = intro
 }
-function listen() {
-  comparison.pause()
-  synth.setPaused(false)
-  synth.unlock()
-  const kind = choice.value
+function bossSequence(kind) {
   const boss = new BossFight(kind, '#fff', 0)
   const target = { x: 0, y: -170, vx: 0, vy: 0 }
   boss.layout(720, 1400, 1)
@@ -55,23 +57,38 @@ function listen() {
     [phase, '狂暴', 'phase'], [phase + 1, '加速锁定', 'lockOn', fast, true],
     [phase + 1 + fast, '狂暴攻击', 'strike', strike, true], [end, '击破', 'victory']
   ]
-  let last = performance.now(), elapsed = 0
-  start.textContent = '停止试听'
+  return {
+    chapters: steps.map(([t, label]) => [1000 * t, BOSS_NAMES[kind] + ' · ' + label]),
+    events: steps.map(([t, , cue, duration, angry]) => [1000 * t, 'boss', kind, cue, duration, angry]),
+    duration: 1000 * (end + 1.5)
+  }
+}
+function listen(button) {
+  if (playing === button) return stop()
+  if (playing) stop()
+  comparison.pause()
+  playing = button
+  synth.setPaused(false)
+  synth.unlock()
+  const { chapters, events, duration } = button === air ? airSequence() : bossSequence(choice.value)
+  let last = performance.now(), elapsed = 0, next = 0, chapter = 0
+  button.textContent = '停止试听'
   function tick(now) {
-    elapsed += Math.min(0.06, Math.max(0, now - last) / 1000)
+    elapsed += Math.min(60, Math.max(0, now - last))
     last = now
-    synth.update(elapsed, false)
-    if (steps.length && elapsed >= steps[0][0]) {
-      const [, label, cue, duration, angry] = steps.shift()
-      synth.boss(kind, cue, duration, angry)
-      status.textContent = BOSS_NAMES[kind] + ' · ' + label
+    synth.update(elapsed / 1000, true)
+    while (next < events.length && elapsed >= events[next][0]) {
+      const [, method, ...args] = events[next++]
+      synth[method](...args)
     }
-    if (elapsed > end + 1.5) stop()
+    while (chapter < chapters.length && elapsed >= chapters[chapter][0]) status.textContent = chapters[chapter++][1]
+    if (elapsed >= duration) stop()
     else frame = requestAnimationFrame(tick)
   }
   frame = requestAnimationFrame(tick)
 }
-start.onclick = () => frame ? stop() : listen()
-choice.onchange = () => { if (frame) { stop(); listen() } }
+air.onclick = () => listen(air)
+start.onclick = () => listen(start)
+choice.onchange = () => { if (playing === start) { stop(); listen(start) } }
 comparison.addEventListener('play', stop)
 document.addEventListener('visibilitychange', () => { if (document.hidden && frame) stop() })

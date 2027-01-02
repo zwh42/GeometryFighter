@@ -1,6 +1,9 @@
 import type { BossKind, CoreKind, FrameKind, Vector } from './core-types.ts'
 import { FIELD_RADIUS, DILATION_RADIUS } from './flight-core.ts'
 import { COLORS } from './design-tokens.ts'
+import { CORE_PX, crossesCore, polarityColor } from './combat-drive.ts'
+import type { Polarity } from './combat-drive.ts'
+import { expandingCircleTouches, segmentCircleEntry } from './simulation-math.ts'
 export type { BossKind } from './core-types.ts'
 
 export const BOSS_NAMES = {
@@ -114,6 +117,8 @@ export type BossPartKind = 'pylon' | 'satellite' | 'forge' | 'thruster' | 'mirro
   | 'shell' | 'daughter' | 'drone'
 
 export interface BossPart {
+  previousX?: number
+  previousY?: number
   readonly id: number
   readonly kind: BossPartKind
   x: number
@@ -136,6 +141,10 @@ export interface BossBullet {
   previousX?: number
   previousY?: number
   skimmed?: boolean
+  grazed?: boolean
+  polarity?: Polarity
+  expires?: boolean
+  until?: number
   vx: number
   vy: number
   radius: number
@@ -149,6 +158,9 @@ export interface BossBullet {
 export const CHRONO_RADIUS = 118
 export const MAX_BOSS_BULLETS = 32
 export const BOSS_BULLET_HIT_SCALE = 0.68
+export const AIM_TRACK = 0.65
+export const AIM_LOCK = 0.15
+export const BEAM_RISE = 0.06
 export const BOSS_WAVE_INTERVAL = 30
 export const BOSS_WARNING_LEAD = 3
 export const BOSS_CELEBRATION_DURATION = 2.2
@@ -167,13 +179,39 @@ function shuffled<T>(values: readonly T[], random: () => number): T[] {
 }
 
 export type HazardShape = 'band' | 'hex' | 'arc' | 'lane'
-export type Hazard = { ax: number; ay: number; bx: number; by: number; radius: number; shape?: HazardShape; source?: BossPart }
+export type Hazard = {
+  ax: number; ay: number; bx: number; by: number; radius: number
+  shape?: HazardShape; source?: BossPart
+  previousBX?: number; previousBY?: number
+}
 
 export function hazardTouches(h: Hazard, point: Vector, radius: number): boolean {
   const dx = h.bx - h.ax
   const dy = h.by - h.ay
   const t = Math.max(0, Math.min(1, ((point.x - h.ax) * dx + (point.y - h.ay) * dy) / (dx * dx + dy * dy || 1)))
   return Math.hypot(point.x - h.ax - dx * t, point.y - h.ay - dy * t) <= radius + h.radius
+}
+
+// Project the complete ship movement into the beam's local frame. The
+// previous direction matters for rotating prisms, particularly near the tip.
+// Clip to the strip between the two caps and check both circular ends.
+export function crossesHazard(h: Hazard, p: Vector, x: number, y: number, radius: number, startRadius = radius): boolean {
+  const dx = h.bx - h.ax, dy = h.by - h.ay
+  const size = Math.hypot(dx, dy)
+  if (size < 1e-6) return expandingCircleTouches(x - h.ax, y - h.ay, p.x - x, p.y - y, startRadius, radius - startRadius)
+  const ux = dx / size, uy = dy / size
+  const oldX = ((h.previousBX ?? h.bx) - h.ax) / size, oldY = ((h.previousBY ?? h.by) - h.ay) / size
+  const a = (x - h.ax) * oldX + (y - h.ay) * oldY, b = (y - h.ay) * oldX - (x - h.ax) * oldY
+  const da = (p.x - h.ax) * ux + (p.y - h.ay) * uy - a, db = (p.y - h.ay) * ux - (p.x - h.ax) * uy - b
+  const change = radius - startRadius
+  if (expandingCircleTouches(a, b, da, db, startRadius, change) ||
+      expandingCircleTouches(a - size, b, da, db, startRadius, change)) return true
+  if (da === 0 && (a < 0 || a > size)) return false
+  const first = da ? Math.max(0, (da > 0 ? -a : size - a) / da) : 0
+  const last = da ? Math.min(1, (da > 0 ? size - a : -a) / da) : 1
+  if (first > last) return false
+  const from = b + db * first, to = b + db * last
+  return from * to <= 0 || Math.abs(from) <= startRadius + change * first || Math.abs(to) <= startRadius + change * last
 }
 
 export class BossFight {
@@ -195,8 +233,14 @@ export class BossFight {
   armorBroken = false
   private dashChain = 0
   private strikeBurstFired = false
-  private previousX = 0
-  private previousY = 0
+  private lastBeamScale = 0
+  private readonly fadingHazards: Hazard[] = []
+  private readonly strikeEnd = { x: 0, y: 0 }
+  private strikeFraction = 0
+  private spiralBase = 0
+  private spiralWave = 0
+  previousX = 0
+  previousY = 0
   private unitsPerPixel = 1
   private sweepBaseAngle = 0
   private sweepReach = 600
@@ -205,6 +249,7 @@ export class BossFight {
   hazards: Hazard[] = []
   parts: BossPart[] = []
   bullets: BossBullet[] = []
+  readonly cancelled: BossBullet[] = []
   readonly kind: BossKind
   readonly color: string
 
@@ -331,7 +376,38 @@ export class BossFight {
     }
   }
 
-  private readonly lanceHitHazard: { ax: number; ay: number; bx: number; by: number; radius: number } = { ax: 0, ay: 0, bx: 0, by: 0, radius: 0 }
+  get trackingBeam(): boolean { return this.kind === 'twin' || this.kind === 'rail' }
+  get latched(): boolean { return this.phase === 'warning' && this.timer <= AIM_LOCK + 1e-9 }
+
+  get polarity(): Polarity | undefined {
+    if (this.phase !== 'strike' && this.phase !== 'warning') return
+    if (this.kind !== 'spiral' && this.kind !== 'prism' && this.kind !== 'vortex' && this.kind !== 'twin') return
+    return this.turn % 2 === 1 ? 'amber' : 'azure'
+  }
+
+  get beamScale(): number {
+    return this.phase !== 'strike' ? 1 : Math.min(1, Math.max(0.06, (this.phaseDuration - this.timer) / BEAM_RISE))
+  }
+
+  beamRadius(h: Hazard): number {
+    return h.shape === 'band' && this.kind !== 'lance' ? h.radius * this.beamScale : h.radius
+  }
+
+  // Rail has parallel emitters. The twins converge independently. Lock the
+  // complete world-space rays, so swaying pods cannot move the line after lock.
+  private track(player: Vector, width: number, height: number): void {
+    const reach = Math.hypot(width, height) * (this.kind === 'twin' ? 0.92 : 1)
+    for (const h of this.hazards) {
+      if (h.shape !== 'band') continue
+      const emitter = h.source ?? this
+      const origin = this.kind === 'rail' ? this : emitter
+      const angle = Math.atan2(player.y - origin.y, player.x - origin.x)
+      h.ax = emitter.x
+      h.ay = emitter.y
+      h.bx = emitter.x + Math.cos(angle) * reach
+      h.by = emitter.y + Math.sin(angle) * reach
+    }
+  }
 
   layout(width: number, height: number, scale: number): void {
     this.unitsPerPixel = scale
@@ -345,25 +421,36 @@ export class BossFight {
     }
     this.interrupt()
     this.syncParts()
+    this.previousX = this.x
+    this.previousY = this.y
+    for (const part of this.parts) part.previousX = part.previousY = undefined
   }
 
   interrupt(): void {
+    this.strikeFraction = this.fadingHazards.length = 0
     this.hazards.length = 0
     this.bullets.length = 0
     this.dashChain = 0
     this.strikeBurstFired = false
+    this.spiralWave = 0
     this.phase = 'arrival'
     this.timer = this.phaseDuration = 1.2
   }
 
   staggerOpen(duration = 2.4): void {
+    this.strikeFraction = this.fadingHazards.length = 0
     this.hazards.length = 0
-    this.bullets.length = 0
+    this.cancelBullets()
     this.dashChain = 0
     this.strikeBurstFired = false
     this.phase = 'open'
     this.timer = this.phaseDuration = duration
     this.armorBroken = true
+  }
+
+  private cancelBullets(): void {
+    for (const b of this.bullets) if (!b.dead) this.cancelled.push(b)
+    this.bullets.length = 0
   }
 
   damageCore(amount: number): number {
@@ -385,13 +472,16 @@ export class BossFight {
     if (part.health > 0) return { destroyed: false, armorBreak: false }
     part.dead = true
     // Destroying a marked attacker cancels just its own pending or active strike.
-    if (part.kind === 'drone' || part.kind === 'daughter' || this.kind === 'siege' || this.kind === 'rail') {
+    if (part.kind === 'drone' || part.kind === 'daughter' || this.kind === 'siege' || this.trackingBeam) {
       for (let i = this.hazards.length - 1; i >= 0; i--) {
         if (this.hazards[i].source === part) this.hazards.splice(i, 1)
       }
     }
     const armorBreak = this.livingParts === 0
-    if (armorBreak && this.phase !== 'open') this.staggerOpen(2.4)
+    if (armorBreak) {
+      if (this.phase !== 'open') this.staggerOpen(2.4)
+      else this.cancelBullets()
+    }
     return { destroyed: true, armorBreak }
   }
 
@@ -399,6 +489,7 @@ export class BossFight {
     if (!this.enragedTriggered && this.health > 0 && this.enraged) {
       this.enragedTriggered = true
       this.phaseTwoJustTriggered = true
+      this.cancelBullets()
       if (this.kind === 'fission') {
         // Split once, preserving shell damage and all existing projectile references.
         this.interrupt()
@@ -498,6 +589,7 @@ export class BossFight {
   private spawnBullet(x: number, y: number, angle: number, speed: number, shape: BossBulletShape, color: string, life = 2.6): void {
     if (this.bullets.length >= MAX_BOSS_BULLETS) return
     speed *= 1 + Math.min(0.55, Math.max(0, this.stage - 2) * 0.045)
+    const polarity = shape === 'dart' ? undefined : this.polarity
     this.bullets.push({
       x, y,
       vx: Math.cos(angle) * speed,
@@ -505,8 +597,9 @@ export class BossFight {
       radius: 5.8 * this.unitsPerPixel,
       angle,
       life,
-      shape,
-      color,
+      shape: polarity ? polarity === 'azure' ? 'orb' : 'diamond' : shape,
+      color: polarity ? polarityColor(polarity) : color,
+      polarity,
       dead: false
     })
   }
@@ -585,14 +678,9 @@ export class BossFight {
         this.spawnBullet(this.x + Math.cos(a) * this.radius, this.y + Math.sin(a) * this.radius, a, enraged ? 180 : 155, 'diamond', COLORS.cyan, 2.0)
       }
     } else if (this.kind === 'vortex') {
-      // Vortex: Touhou-inspired swirling multi-arm spiral petals.
-      const arms = (enraged ? 8 : 6) + this.livingParts
-      const spinBase = this.age * 1.4 + this.turn * 0.55
-      const speed = (enraged ? 172 : 148) * (0.82 + this.livingParts * 0.09)
-      for (let i = 0; i < arms; i += 1) {
-        const a = spinBase + i * Math.PI * 2 / arms
-        this.spawnBullet(this.x + Math.cos(a) * this.radius * 0.85, this.y + Math.sin(a) * this.radius * 0.85, a, speed, 'orb', i % 2 === 0 ? this.color : COLORS.violet, 2.4)
-      }
+      this.spiralBase = this.age * 1.4 + this.turn * 0.55
+      this.spiralWave = 0
+      this.fireSpiral()
     } else if (this.kind === 'twin') {
       // Twin: asymmetric synergy — Alpha fires aimed darts, Beta fires spread orbs!
       for (const part of this.parts) {
@@ -636,6 +724,21 @@ export class BossFight {
     }
   }
 
+  private fireSpiral(): void {
+    const wave = this.spiralWave++
+    const direction = this.turn % 2 ? 1 : -1
+    const offset = this.spiralBase + direction * (wave < 4 ? wave * 14 : -14) * Math.PI / 180
+    const speed = (this.enraged ? 172 : 148) * (0.82 + this.livingParts * 0.09)
+    // At six arms the chord equals the radius. Leave a channel 2.5 hull
+    // cores wide between neighboring bullet silhouettes even on narrow phones.
+    const radius = Math.max(this.radius, (5.8 * 2 + 5 * CORE_PX) * this.unitsPerPixel)
+    for (let i = 0; i < 6; i++) {
+      const a = offset + i * Math.PI / 3
+      this.spawnBullet(this.x + Math.cos(a) * radius, this.y + Math.sin(a) * radius, a,
+        wave < 4 ? speed : speed * 0.8, wave < 4 ? 'orb' : 'dart', COLORS.red, 2.4)
+    }
+  }
+
   // A pair reads as one obstacle. The second bloom slides into the first gaps.
   private firePetals(second: boolean): void {
     const count = 4 + Math.ceil(this.livingParts / 2) + Number(this.enraged)
@@ -658,6 +761,8 @@ export class BossFight {
     const h = this.hazards
     for (let i = 0; i < spokes && i < h.length; i += 1) {
       const a = currentBase + i * Math.PI * 2 / spokes
+      h[i].previousBX = progress ? h[i].bx : undefined
+      h[i].previousBY = progress ? h[i].by : undefined
       h[i].ax = this.x
       h[i].ay = this.y
       h[i].bx = this.x + Math.cos(a) * this.sweepReach
@@ -668,8 +773,12 @@ export class BossFight {
 
   update(dt: number, player: Vector & { vx: number; vy: number }, width: number, height: number, chrono = 0, field?: Vector | null, dilation = false): void {
     this.age += dt
+    this.strikeFraction = this.fadingHazards.length = 0
+    this.lastBeamScale = this.beamScale
     this.hitFlash = Math.max(0, this.hitFlash - dt)
     for (const part of this.parts) {
+      part.previousX = part.x
+      part.previousY = part.y
       if (part.hitFlash > 0) part.hitFlash = Math.max(0, part.hitFlash - dt)
     }
 
@@ -678,7 +787,7 @@ export class BossFight {
     const halfH = height * 0.5 + 24
     let aliveBullets = 0
     for (const b of this.bullets) {
-      if (b.dead) continue
+      if (b.dead || b.expires) continue
       if (this.kind === 'scythe' || this.kind === 'clock' || this.kind === 'tide') {
         const turnRate = this.kind === 'clock' ? 0.75 : this.kind === 'tide' ? Math.sin(b.life * 5) : -0.48
         const speed = Math.hypot(b.vx, b.vy)
@@ -692,14 +801,13 @@ export class BossFight {
       let slow = distanceSq < CHRONO_RADIUS ** 2 ? chrono * 0.2 : 0
       if (dilation && distanceSq < DILATION_RADIUS ** 2) slow += 0.5
       if (field && (field.x - b.x) ** 2 + (field.y - b.y) ** 2 < FIELD_RADIUS ** 2) slow += 0.35
-      const travel = dt * (1 - Math.min(0.75, slow))
+      b.until = dt > 0 ? Math.min(1, b.life / dt) : 1
+      const travel = Math.min(dt, b.life) * (1 - Math.min(0.75, slow))
       b.x += b.vx * travel
       b.y += b.vy * travel
       b.life -= dt
-      if (b.life <= 0 || Math.abs(b.x) > halfW || Math.abs(b.y) > halfH) {
-        b.dead = true
-        continue
-      }
+      // Keep the last partial segment through hit resolution.
+      b.expires = b.life <= 0 || Math.abs(b.x) > halfW || Math.abs(b.y) > halfH
       this.bullets[aliveBullets++] = b
     }
     this.bullets.length = aliveBullets
@@ -723,6 +831,9 @@ export class BossFight {
         this.strikeBurstFired = true
         this.fireStrikeVolley(player)
       }
+    } else if (this.kind === 'vortex' && this.phase === 'strike' && this.spiralWave) {
+      const elapsed = this.phaseDuration - this.timer + dt
+      while (this.spiralWave < 5 && elapsed + 1e-9 >= this.spiralWave * 0.08) this.fireSpiral()
     } else if (this.kind === 'spiral' && this.phase === 'strike' && !this.strikeBurstFired) {
       if (this.timer - dt <= this.phaseDuration * 0.46) {
         this.firePetals(true)
@@ -732,8 +843,10 @@ export class BossFight {
       const progress = Math.max(0, Math.min(1, 1 - (this.timer - dt) / Math.max(0.05, this.phaseDuration)))
       this.updateBeamSweep(progress)
     }
+    const shouldTrack = this.phase === 'warning' && this.trackingBeam && !this.latched && this.timer - dt <= AIM_TRACK + AIM_LOCK
     this.timer -= dt
     this.syncParts()
+    if (shouldTrack) this.track(player, width, height)
     if (this.timer > 0) return
     if (this.phase === 'warning') {
       this.phase = 'strike'
@@ -744,6 +857,10 @@ export class BossFight {
         this.fireStrikeVolley(player)
       }
     } else if (this.phase === 'strike') {
+      // Retain only the live fraction of the last step. The next warning
+      // must never inherit a collision from an already finished attack.
+      this.strikeFraction = dt > 0 ? Math.max(0, 1 + this.timer / dt) : 0
+      if (this.strikeFraction) for (const h of this.hazards) this.fadingHazards.push(h)
       this.hazards.length = 0
       if (this.kind === 'lance' && this.dashChain > 0) {
         this.dashChain -= 1
@@ -767,28 +884,32 @@ export class BossFight {
     this.syncParts()
   }
 
-  hitDamage(point: Vector, radius: number): 0 | 1 | 2 {
-    if (this.phase === 'strike') {
+  hitDamage(point: Vector, radius: number, startX = point.x, startY = point.y): 0 | 1 | 2 {
+    if (this.phase === 'strike' || this.strikeFraction > 0) {
+      const closing = this.strikeFraction > 0
+      const newborn = !closing && this.timer === this.phaseDuration
+      const to = closing ? this.strikeEnd : point
+      if (closing) {
+        to.x = startX + (point.x - startX) * this.strikeFraction
+        to.y = startY + (point.y - startY) * this.strikeFraction
+      }
+      const x = newborn ? point.x : startX, y = newborn ? point.y : startY
       if (this.kind === 'lance') {
-        const h = this.lanceHitHazard
-        h.ax = this.previousX
-        h.ay = this.previousY
-        h.bx = this.x
-        h.by = this.y
-        h.radius = this.radius
-        if (hazardTouches(h, point, radius)) {
-          return 2
-        }
+        if (segmentCircleEntry(x - this.previousX, y - this.previousY, to.x - x - (this.x - this.previousX),
+          to.y - y - (this.y - this.previousY), 0, 0, this.radius + radius) <= 1) return 2
       } else {
-        for (const h of this.hazards) if (hazardTouches(h, point, radius)) return 2
+        for (const h of closing ? this.fadingHazards : this.hazards) {
+          if (h.source?.dead) continue
+          const end = this.beamRadius(h)
+          const start = newborn || h.shape !== 'band' ? end : h.radius * this.lastBeamScale
+          if (crossesHazard(h, to, x, y, radius + end, radius + start)) return 2
+        }
       }
     }
     for (const b of this.bullets) {
       if (b.dead) continue
-      const dx = point.x - b.x
-      const dy = point.y - b.y
       const hitR = radius + b.radius * BOSS_BULLET_HIT_SCALE
-      if (dx * dx + dy * dy <= hitR * hitR) {
+      if (crossesCore(b, point, startX, startY, hitR)) {
         b.dead = true
         return 1
       }
@@ -973,7 +1094,7 @@ export class BossFight {
           ax: part.x, ay: part.y,
           bx: part.x + Math.cos(aim) * reach,
           by: part.y + Math.sin(aim) * reach,
-          radius: bandRadius, shape: 'band'
+          radius: bandRadius, shape: 'band', source: part
         })
         emitted += 1
       }

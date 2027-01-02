@@ -10,12 +10,17 @@ import {
   COMBAT_ART_SCALE,
   LAYOUT,
   MODE_COPY,
+  PAPER_TEXT,
   STROKES,
   TOUCH,
   WEAPON_PICKUP_ART,
   WEAPON_PICKUP_LABELS
 } from './design-tokens.ts'
-import { previewFrame } from './evolution-art.ts'
+import { AMBER, ION } from './pixel-light.ts'
+import { FOCUS_SPEED, polarityColor } from './combat-drive.ts'
+import { BAY, FROST, INK, RAIL, STEEL, bevelMark, panel, selector, steppedBox } from './pixel-ui.ts'
+import { drawAirframe } from './airframe-art.ts'
+import { coreEmblem, previewFrame } from './evolution-art.ts'
 import { CORES, CORE_FROM_BOSS } from './flight-core.ts'
 import { REWARD_SECONDS, SORTIES } from './flight-events.ts'
 import type { FrameOptions } from './gl-surface.ts'
@@ -29,7 +34,7 @@ import type { GameMode } from './simulation-types.ts'
 import type { SocialLink } from './social.ts'
 import type { TextLabel } from './text-surface.ts'
 import type { StickState, TouchControls } from './touch-controls.ts'
-import { victoryCaption, type Era, type EraDeck } from './visual-era.ts'
+import { drawPixelPilot, MONO, victoryCaption, type Era, type EraDeck } from './visual-era.ts'
 
 export const MODE_CARD_WIDTH = 420
 export const MODE_CARD_HEIGHT = 104
@@ -139,6 +144,7 @@ export interface HudRenderContext {
   readonly challengePassed: boolean
   hullWarningY: number | null
   hudClock: number
+  hudVictory: string
   hudWorldState: string
   hudPanelVisible: boolean
   hudDrafting: boolean
@@ -151,6 +157,74 @@ export interface HudRenderContext {
   refitCards(build: AirframeBuild): readonly { readonly y: number; readonly width: number; readonly height: number }[]
 }
 
+const FLIGHT_LABELS = ['score', 'status', 'hull', 'salvage', 'buildStatus', 'coreStatus', 'objective', 'challenge', 'weapon'] as const
+
+// A pilot crossing the top of the arena should see the ship and any nearby
+// rounds first. Fade individual labels using geometry only, without changing
+// their content or uploading new textures. Keep score popups below them.
+export function flightTextFloor(ctx: HudRenderContext): number {
+  const w = ctx.world
+  const live = w.state === 'playing' && w.player.alive && !w.expedition?.choosing
+  let floor = Infinity
+  for (const key of FLIGHT_LABELS) {
+    const label = ctx.labelOf(key)
+    label.opacity = 1
+    if (!live || !label.visible) continue
+    const half = label.config.height * 0.5
+    floor = Math.min(floor, label.y - half - 8)
+    const dx = Math.abs(label.x - w.player.x) - label.config.width * 0.5
+    const dy = Math.abs(label.y - w.player.y) - half
+    const minimum = key === 'hull' ? 0.55 : 0.19
+    const clear = clamp((Math.max(dx, dy) - 16) / 60, 0, 1)
+    label.opacity = minimum + (1 - minimum) * clear
+    if (w.drive.critical && key !== 'hull') label.opacity *= 0.33
+  }
+  return floor
+}
+
+// TextLabel positions the texture by its center but draws its first line
+// from the top. Reserve that full offset under the actual lowest HUD row.
+export function placeFlightMessage(ctx: HudRenderContext, floor: number, victoryBelow: boolean): void {
+  const label = ctx.labelOf('message')
+  const w = ctx.world
+  label.opacity = 1
+  label.y = w.inDeathPause ? 0 : LAYOUT.messageY
+  if (w.state === 'paused') label.y = w.height * 0.22
+  else if (w.state === 'playing' && w.player.alive) {
+    if (w.drive.critical) label.opacity = 0
+    if (!label.visible || !Number.isFinite(floor)) return
+    const victory = w.expedition?.celebrationTimer
+    const below = floor - label.config.height / 2
+    label.y = victory && victoryBelow ? -w.height * 0.24 :
+      victory || w.expedition?.boss ? below : Math.min(below, LAYOUT.messageY)
+    if (!victory && !w.drive.critical) {
+      const top = label.y + label.config.height / 2
+      const height = label.config.lineHeight * (label.string.includes('\n') ? 2 : 1)
+      const dx = Math.abs(w.player.x) - Math.min(320, label.string.length * label.config.fontSize / 2)
+      const dy = Math.abs(w.player.y - top + height / 2) - height / 2
+      label.opacity = 0.18 + 0.82 * clamp((Math.max(dx, dy) - 16) / 60, 0, 1)
+    }
+  }
+}
+
+// Soft backing stays translucent and stops at the gauges. Enemies entering
+// through the top of the playfield must never pass behind an opaque panel.
+export function renderFlightStrip(ctx: HudRenderContext, r: VectorRenderer): void {
+  const score = ctx.labelOf('score')
+  if (!score.visible || ctx.frameOptions.ink || ctx.leaderboardPanel.visible) return
+  const hull = ctx.labelOf('hull')
+  const x = score.x - score.config.width / 2 - 12
+  const right = ctx.labelOf('status')
+  const width = right.x + right.config.width / 2 + 12 - x
+  const top = score.y + score.config.height / 2
+  const bottom = hull.visible ? hull.y - 30 : top - 80
+  const fade = hull.visible && ctx.world.player.y > bottom - 48 ? 0.34 : 1
+  r.setColor(INK, (hull.visible ? 119 : 160) * fade)
+  steppedBox(r, x, bottom, width, top - bottom)
+  r.setColor(RAIL, 128 * fade)
+  r.rectFill(x + 8, bottom, width - 16, 2)
+}
+
 export function renderWeaponGaugeLayer(ctx: HudRenderContext, renderer: VectorRenderer): void {
   const weapon = ctx.world.activeWeapon
   const label = ctx.labelOf('weapon')
@@ -158,18 +232,20 @@ export function renderWeaponGaugeLayer(ctx: HudRenderContext, renderer: VectorRe
   const scale = ctx.unitsPerCssPixel
   const color = WEAPON_PICKUP_ART[weapon]
   const ratio = clamp(ctx.world.weaponTimer / Math.max(0.1, ctx.world.weaponMaxTimer), 0, 1)
+  const fade = label.opacity
   const x = label.x - label.config.width * 0.5
   const y = label.y - 22
   const barW = 128 * scale
   const barH = 6 * scale
-  renderer.setColor('#050e17', 225)
+  renderer.setColor('#050e17', 225 * fade)
   renderer.rectFill(x - 4 * scale, y - 4 * scale, barW + 8 * scale, barH + 8 * scale)
-  renderer.setColor(color, 110)
-  renderer.setWidth(1.1 * scale)
-  renderer.rectStroke(x - 4 * scale, y - 4 * scale, barW + 8 * scale, barH + 8 * scale)
-  renderer.setColor(color, 240)
+  renderer.setColor(color, 97 * fade)
+  renderer.rectFill(x, y, barW, barH)
+  renderer.setColor(color, 240 * fade)
   renderer.rectFill(x, y, barW * ratio, barH)
-  renderer.setColor(COLORS.white, 220)
+  renderer.setColor(INK, 210 * fade)
+  for (let i = 1; i < 8; i++) renderer.rectFill(x + i * barW / 8, y, 2, barH)
+  renderer.setColor(COLORS.white, 220 * fade)
   renderer.rectFill(x + Math.max(0, barW * ratio - 3 * scale), y, Math.min(3 * scale, barW * ratio), barH)
 }
 
@@ -223,17 +299,26 @@ export function renderHullGaugeLayer(ctx: HudRenderContext, renderer: VectorRend
   const { hull, maxHull, repairFragments } = ctx.world
   const gap = 4
   const width = (166 + gap) / maxHull - gap
+  const fade = label.opacity
   const x = label.x - label.config.width * 0.5
   const y = label.y - 21
-  const filledColor = hull <= 2 ? COLORS.red : COLORS.green
+  const filledColor = ctx.frameOptions.ink ? (hull <= 2 ? '#c8201b' : '#007345') : (hull <= 2 ? COLORS.red : COLORS.green)
+  if (!ctx.frameOptions.ink) {
+    renderer.setColor(INK, 216 * fade)
+    renderer.rectFill(x - 3, y - 3, 172, 14)
+  }
   for (let segment = 0; segment < maxHull; segment++) {
     const left = x + segment * (width + gap)
     const pulse = segment < hull ? ctx.hullPulse : 0
-    renderer.setColor(segment < hull ? filledColor : '#253441', 245)
+    renderer.setColor(segment < hull ? filledColor : '#253441', 245 * fade)
     renderer.rectFill(left, y - pulse * 5, width, 8 + pulse * 5)
+    if (segment < hull && !ctx.frameOptions.ink) {
+      renderer.setColor(COLORS.white, 118 * fade)
+      renderer.rectFill(left, y + 5, width, 3)
+    }
     if (segment === hull && repairFragments > 0 && hull > 0) {
       const waiting = repairFragments === HULL_REPAIR_COST
-      renderer.setColor(waiting ? BUILD_GOLD : COLORS.green, 146)
+      renderer.setColor(waiting ? BUILD_GOLD : COLORS.green, 146 * fade)
       renderer.rectFill(left, y, width * repairFragments / HULL_REPAIR_COST, waiting ? 4 : 8)
     }
   }
@@ -257,17 +342,68 @@ export function renderSalvageGaugeLayer(ctx: HudRenderContext, renderer: VectorR
   const build = ctx.world.build
   if (!label.visible || !build || (!build.fault && !ctx.world.hasRefitAhead)) return
   const width = 146
+  const fade = label.opacity
   const x = label.x + label.config.width * 0.5 - width
   const y = label.y - 20
-  renderer.setColor('#554635', 235)
-  renderer.rectFill(x, y, width, 4)
-  if (build.fault) {
-    renderer.setColor(COLORS.green, 245)
-    renderer.rectFill(x, y, width * build.fault.collected / FIELD_REPAIR_COST, 4)
-  } else if (build.salvage > 0) {
-    renderer.setColor(BUILD_GOLD, ctx.world.hullDamaged ? 110 : 245)
-    renderer.rectFill(x, y, width * Math.min(1, build.salvage / build.refitCost), 4)
+  const progress = build.fault ? build.fault.collected / FIELD_REPAIR_COST
+    : build.refitCost ? Math.min(1, build.salvage / build.refitCost) : 1
+  renderer.setColor('#554635', 235 * fade)
+  renderer.rectFill(x, y, width, 8)
+  renderer.setColor(build.fault ? COLORS.green : BUILD_GOLD, (!build.fault && ctx.world.hullDamaged ? 110 : 245) * fade)
+  if (progress > 0) renderer.rectFill(x, y, width * progress, 8)
+  renderer.setColor(INK, 213 * fade)
+  for (let i = 1; i < 4; i++) renderer.rectFill(x + i * width / 4, y, 4, 8)
+}
+
+export const pulseButtonX = (width: number, right: number): number => width * 0.5 - right - 84
+export const pulseButtonY = (height: number, bottom: number): number => height * 0.5 - bottom + 76
+
+function renderPulseControl(ctx: HudRenderContext, r: VectorRenderer): void {
+  const { world } = ctx, drive = world.drive
+  if (world.awaitingPilot || world.expedition?.celebrationTimer) return
+  const x = pulseButtonX(world.width, ctx.safeRight), y = pulseButtonY(world.height, ctx.safeAreaBottomWorld)
+  const accent = drive.critical ? COLORS.red : drive.ready ? BUILD_GOLD : polarityColor(drive.polarity)
+  // Stamped charge key with a cut-corner cap and ten independently lit cells.
+  const overlap = Math.abs(world.player.x - x) < 100 && Math.abs(world.player.y - y) < 96 && !drive.critical
+  const fade = overlap ? 0.33 : 1
+  if (ctx.frameOptions.ink) {
+    // Paper text stays graphite even when bullets pass behind the control.
+    r.setColor(PAPER_TEXT.stock, 234 * fade)
+    r.rectFill(x - 60, y - 44, 120, 90)
+    r.setColor(INK, 205 * fade)
+    r.setWidth(4)
+    r.rectStroke(x - 60, y - 44, 120, 90)
+    r.setColor(accent, 180 * fade)
+    r.rectFill(x - 55, y - 40, 110, 4)
+  } else {
+    r.setColor(INK, 216 * fade)
+    steppedBox(r, x - 62, y - 48, 124, 96, 16)
+    r.setColor(accent, (drive.ready ? 228 + Math.sin(ctx.time * 7) * 25 : 150) * fade)
+    steppedBox(r, x - 60, y - 44, 120, 90, 14)
+    r.setColor(drive.critical ? '#631c38' : BAY, 245 * fade)
+    steppedBox(r, x - 56, y - 40, 112, 82, 10)
   }
+  for (let i = 0; i < 10; i++) {
+    const cell = x - 48 + 10 * i
+    const filled = drive.charge - i * 10
+    if (filled < 10) {
+      r.setColor(RAIL, (ctx.frameOptions.ink ? 50 : 155) * fade)
+      r.rectFill(cell, y - 29, 8, 10)
+    }
+    if (filled > 0) {
+      r.setColor(accent, 252 * fade)
+      r.rectFill(cell, y - 29, Math.min(8, Math.max(2, Math.round(filled * 0.4) * 2)), 10)
+    }
+  }
+  r.setColor(accent, 252 * fade)
+  for (let side = -1; side <= 1; side += 2) {
+    r.rectFill(x + side * 13, y + 24, side * 24, 4)
+    r.rectFill(x + side * 40, y + 24, side * 4, 4)
+    r.rectFill(x + side * 4, y + 22, side * 5, 8)
+  }
+  r.rectFill(x - 4, y + (drive.polarity === 'amber' ? 16 : 19), 8, drive.polarity === 'amber' ? 20 : 14)
+  r.setColor(COLORS.white, 255 * fade)
+  r.rectFill(x - 3, y + 23, 6, 6)
 }
 
 export function renderControlsLayer(ctx: HudRenderContext, renderer: VectorRenderer): void {
@@ -276,7 +412,10 @@ export function renderControlsLayer(ctx: HudRenderContext, renderer: VectorRende
   const scale = ctx.touchControls.unitsPerPixel
   const defaultY = -ctx.world.height * 0.5 + TOUCH.defaultBottom * scale
   const heading = ctx.world.hasFireHeading ? ctx.world.fireHeading : null
-  drawStick(renderer, ctx.leftStick, 0, defaultY, COLORS.cyan, heading, scale)
+  const color = ctx.frameOptions.ink ? (ctx.world.drive.polarity === 'amber' ? '#a14c07' : '#00558b') :
+    polarityColor(ctx.world.drive.polarity)
+  drawStick(renderer, ctx.leftStick, 0, defaultY, color, heading, scale)
+  renderPulseControl(ctx, renderer)
 }
 
 function drawStick(renderer: VectorRenderer, stick: StickState, defaultX: number, defaultY: number, hex: string, heading: number | null, scale: number): void {
@@ -294,93 +433,208 @@ function drawStick(renderer: VectorRenderer, stick: StickState, defaultX: number
     renderer.setColor(hex, 128)
     renderer.segment(baseX, baseY, baseX + Math.cos(heading) * TOUCH.headingRay * scale, baseY + Math.sin(heading) * TOUCH.headingRay * scale)
   }
-  renderer.setWidth(STROKES.controlRing * scale)
-  renderer.setColor(hex, stick.active ? 155 : 58)
-  renderer.ring(baseX, baseY, TOUCH.ringRadius * scale)
-  renderer.setColor(hex, stick.active ? 28 : 12)
-  renderer.disc(baseX, baseY, TOUCH.ringRadius * scale, 20)
-  renderer.setColor(hex, stick.active ? 82 : 25)
-  renderer.disc(knobX, knobY, TOUCH.knobRadius * scale, 14)
-  renderer.setColor(hex, stick.active ? 155 : 58)
-  renderer.ring(knobX, knobY, TOUCH.knobRadius * scale, 14)
+  // Open corners keep incoming shots visible through the stick.
+  const radius = TOUCH.ringRadius * scale
+  const pixel = radius / 14
+  renderer.setColor(hex, stick.active ? 148 : 66)
+  for (let side = -1; side <= 1; side += 2) {
+    renderer.rectFill(baseX - 5 * pixel, baseY + side * radius, 10 * pixel, -side * pixel)
+    renderer.rectFill(baseX + side * radius, baseY - 5 * pixel, -side * pixel, 10 * pixel)
+    for (let sign = -1; sign <= 1; sign += 2) {
+      renderer.rectFill(baseX + sign * 5 * pixel, baseY + side * 13 * pixel, sign * 3 * pixel, -side * pixel)
+      renderer.rectFill(baseX + sign * 13 * pixel, baseY + side * 5 * pixel, -sign * pixel, side * 3 * pixel)
+      renderer.rectFill(baseX + sign * 9 * pixel, baseY + side * 9 * pixel, sign * pixel * 2, side * pixel * 2)
+    }
+  }
+  const knob = TOUCH.knobRadius * scale
+  if (stick.active) {
+    const inner = (TOUCH.deadZone + TOUCH.responseSpan * FOCUS_SPEED) * scale
+    renderer.setColor(hex, 115)
+    for (let d = -1; d <= 1; d += 2) {
+      renderer.rectFill(baseX - 2 * pixel, baseY + d * inner, 4 * pixel, d * pixel)
+      renderer.rectFill(baseX + d * inner, baseY - 2 * pixel, d * pixel, 4 * pixel)
+    }
+  }
+  renderer.setColor(hex, stick.active ? 86 : 28)
+  steppedBox(renderer, knobX - knob, knobY - knob, knob * 2, knob * 2, pixel * 2)
+  renderer.setColor(hex, stick.active ? 182 : 82)
+  renderer.rectFill(knobX - pixel, knobY - pixel, pixel * 2, pixel * 2)
 }
 
 export function renderHangarLayer(ctx: HudRenderContext, r: VectorRenderer): void {
-  r.setColor('#081721', 255)
-  r.rectFill(-ctx.world.width / 2, -ctx.world.height / 2, ctx.world.width, ctx.world.height)
-  r.setWidth(1)
-  r.setColor('#294653', 98)
-  const halfH = ctx.world.height / 2
-  for (let offset = -288; offset <= 288; offset += 96) r.segment(offset, -halfH, offset, halfH)
-  for (let y = Math.floor(-halfH / 96) * 96; y < halfH; y += 96) r.segment(-360, y, 360, y)
+  const { width, height } = ctx.world
+  const b = ctx.world.build!, draft = ctx.world.expedition!.drafting
+  const header = ctx.labelOf('refitTitle').y
+  const lower = draft ? REROLL_Y - 42 : ctx.labelOf('refitHint').y - 40
+  r.setColor(BAY)
+  r.rectFill(-width / 2, -height / 2, width, height)
+  // Side supports extend on unusually tall phones. They never cross a label.
+  for (let side = -1; side <= 1; side += 2) {
+    const edge = side * width / 2
+    r.setColor(INK)
+    r.rectFill(edge, -height / 2, -side * 30, height)
+    r.setColor(STEEL)
+    r.rectFill(edge - side * 8, -height / 2, -side * 12, height)
+    r.setColor(RAIL)
+    r.rectFill(edge - side * 14, -height / 2, -side * 4, height)
+    for (let y = -height / 2; y < height / 2; y += 136) {
+      r.setColor(INK)
+      r.rectFill(edge, y, -side * 28, 36)
+      r.setColor('#4ca4c5')
+      r.rectFill(edge - side * 10, y + 6, -side * 8, 24)
+    }
+  }
+  if (!draft) {
+    // Three possible refits, mounted on either side of the frame name.
+    for (let step = 0; step < 3; step++) {
+      r.setColor(step < b.refits ? BUILD_TEAL : step === b.refits ? BUILD_GOLD : STEEL)
+      r.rectFill((step - 1) * 50 - 20, header + 34, 40, 8)
+    }
+    r.setColor(STEEL)
+    r.rectFill(-290, lower + 72, 580, 4)
+  }
+  r.setColor(RAIL)
+  for (let side = -1; side <= 1; side += 2) {
+    const x = side * 291
+    r.rectFill(x, header + 3, -side * 56, 4)
+    r.rectFill(x, header - 7, -side * 40, 4)
+  }
+}
+
+function dockArt(ctx: HudRenderContext, r: VectorRenderer): void {
+  const b = ctx.world.build!, draft = ctx.world.expedition!.drafting
+  const fleet = ctx.frameOptions.aircraft
+  const floor = Math.round((ctx.labelOf('refitTitle').y + 48) / 4) * 4
+  const ceiling = ctx.world.height / 2 - Math.max(ctx.safeTop, ctx.menuBottomWorld)
+  const room = ceiling - floor
+  const shelf = draft ? REROLL_Y - 42 : ctx.labelOf('refitHint').y - 40
+  const time = ctx.time
+  if (fleet) {
+    fleet.begin(r.layerBreak(), ctx.era, null, true)
+    fleet.sprite('dock', 0, floor, 4)
+    fleet.sprite('deck', 0, shelf, 4)
+    // The two lifting arms and the cold floor strip illuminate the actual
+    // loadout on the stand. The lower console lights stay below the hit areas.
+    const pulse = 0.92 + 0.08 * Math.sin(time * 2.2)
+    fleet.lamp(-182, floor + 190, 125, AMBER, 0.46 * pulse, 0.9)
+    fleet.lamp(182, floor + 206, 125, AMBER, 0.46 * pulse, 0.9)
+    fleet.lamp(0, floor + 86, 91, ION, 0.35 * pulse, 1.2, 2.25, 0)
+    fleet.lamp(-280, shelf - 84, 87, ION, 0.26 * pulse, 0, 1.45, 0)
+    fleet.lamp(280, shelf - 98, 87, AMBER, 0.26 * pulse, 0, 1.45, 0)
+    // A short service walk, with a separate idle cycle for the gripper.
+    if (shelf + ctx.world.height / 2 > 184) {
+      const walk = Math.round(18 * Math.sin(time * 0.75)) * 4
+      fleet.sprite('tender', walk, shelf - 184, 4, time)
+    }
+  }
+  if (room < 156) return
+  const span = Math.min(184, room - 92)
+  const y = floor + Math.min(188, 86 + span / 2) + 2 * Math.round(2 * Math.sin(time * 2.2))
+  const scale = span / 58
+  if (fleet) fleet.preview(0, y, Math.PI / 2, b.frame ?? 'starter', scale)
+  else if (!b.frame) drawPixelPilot(r, 0, y, Math.PI / 2, scale, ctx.era === MONO, false)
+  if (b.frame) {
+    drawAirframe(r, 0, y, Math.PI / 2, scale, b.frame, b.fire, b.armor, b.plates, undefined, b.mod, ctx.era, !!fleet)
+  }
 }
 
 export function renderRefitCardsLayer(ctx: HudRenderContext, r: VectorRenderer): void {
   const b = ctx.world.build!
-  const trackY = ctx.labelOf('refitTitle').y + 42
-  for (let step = 0; step < 3; step++) {
-    r.setColor(step < b.refits ? BUILD_TEAL : step === b.refits ? BUILD_GOLD : '#324954', 245)
-    r.rectFill((step - 1) * 56 - 23, trackY, 46, 4)
-  }
   const cards = ctx.refitCards(b)
   for (const [i, card] of cards.entries()) {
-    const accent = refitColor(b, i)
-    const left = -card.width / 2, bottom = card.y - card.height / 2
-    r.setColor(accent === BUILD_GOLD ? '#202a2e' : '#132d32', 255)
-    r.rectFill(left, bottom, card.width, card.height)
-    r.setWidth(1.6)
-    r.setColor(accent, 142)
-    r.rectStroke(left, bottom, card.width, card.height)
-    r.setColor(accent, 245)
-    r.rectFill(left, bottom + 17, 4, card.height - 34)
-    r.setColor(accent, 52)
-    r.setWidth(1)
-    r.segment(left + 162, bottom + 23, left + 162, bottom + card.height - 23)
+    selector(r, -card.width / 2, card.y, card.width, card.height, refitColor(b, i), 160)
   }
+  dockArt(ctx, r)
   const fleet = ctx.frameOptions.aircraft
-  if (fleet) fleet.begin(r.layerBreak(), ctx.era, null, true)
   for (const [i, card] of cards.entries()) {
-    previewFrame(r, b, i, -card.width / 2 + 84, card.y, card.height, ctx.time, fleet)
+    const left = -card.width / 2
+    previewFrame(r, b, i, left + (b.frame ? 72 : 82), card.y, card.height, ctx.time, fleet)
+    if (b.frame && fleet) {
+      const badge = i === 0 ? 'fire' : i === 1 ? 'armor' : b.offeredMod(i)!
+      fleet.sprite(badge, left + 122, card.y - card.height / 2 + 32, 3)
+    }
   }
 }
 
-export function renderModeCardsLayer(ctx: HudRenderContext, renderer: VectorRenderer): void {
+export function renderRouteCardsLayer(ctx: HudRenderContext, r: VectorRenderer): void {
+  const run = ctx.world.expedition!
+  const core = ctx.world.offeredCore
+  for (const card of ROUTE_CARDS) {
+    selector(r, -ROUTE_WIDTH / 2, card.y, ROUTE_WIDTH, ROUTE_HEIGHT, card.color, 112)
+  }
+  if (core) {
+    const { width, y, height } = CORE_CARD
+    selector(r, -width / 2, y, width, height, CORES[core].color, 112)
+  }
+  if (run.rerolls) panel(r, -224, REROLL_Y - 30, 448, 60, '#6ddaad', '#123e42')
+  dockArt(ctx, r)
+  const fleet = ctx.frameOptions.aircraft
+  for (let i = 0; i < (core ? 3 : 2); i++) {
+    const next = i === 2 ? core! : CORE_FROM_BOSS[run.routeBoss(i === 1)]
+    const y = i === 2 ? CORE_CARD.y : ROUTE_CARDS[i].y
+    if (fleet) fleet.sprite(next, -251, y, i === 2 ? 5 : 6)
+    else coreEmblem(r, next, -251, y, 28, ctx.time)
+  }
+}
+
+export function renderModeCardsLayer(ctx: HudRenderContext, r: VectorRenderer): void {
   if (ctx.leaderboardPanel.visible || ctx.world.state !== 'title') return
+  const base = LAYOUT.titleY + 70
+  const room = ctx.labelOf('score').y - 54 - base
+  const pitch = Math.min(5, Math.floor(room / 92))
+  const fleet = ctx.frameOptions.aircraft
+  if (pitch > 0) {
+    if (fleet) {
+      fleet.lamp(0, base + 51 * pitch, 65 * pitch, 0xff562c, 0.25)
+      fleet.sprite('sortie', 0, base, pitch)
+      fleet.lamp(-27 * pitch, base + 40 * pitch, 19 * pitch, ION, 0.42)
+      fleet.lamp(59 * pitch, base + 73 * pitch, 14 * pitch, ION, 0.34 + 0.12 * Math.cos(ctx.time * 3.6))
+    } else drawPixelPilot(r, 0, base + 46 * pitch, Math.PI / 2, pitch * 1.45, false, false)
+  }
+  const bank = -ctx.world.height / 2
+  const dockY = ctx.rankingButton.y - RANKING_BUTTON_HEIGHT / 2
+  if (dockY - bank >= 280) fleet?.sprite('city', 0, bank, 4, 0, 0.74)
   for (const card of ctx.modeCardRects()) {
     const accent = MODE_COPY[card.mode].color
-    renderer.setColor('#020c18', 236)
-    renderer.rectFill(card.x - card.width * 0.5, card.y - card.height * 0.5, card.width, card.height)
-    renderer.setColor(accent, 90)
-    renderer.setWidth(1.2)
-    renderer.rectStroke(card.x - card.width * 0.5, card.y - card.height * 0.5, card.width, card.height)
-    renderer.setColor(accent, 225)
-    renderer.setWidth(2.6)
-    renderer.segment(card.x - card.width * 0.5, card.y + card.height * 0.5, card.x + card.width * 0.5, card.y + card.height * 0.5)
+    panel(r, card.x - card.width / 2, card.y - card.height / 2, card.width, card.height, accent, '#0d3747')
+    r.setColor(accent)
+    bevelMark(r, card.x - 136, card.y, 6)
+    bevelMark(r, card.x + 136, card.y, 6, -1)
   }
   const ranking = ctx.rankingButton
-  renderer.setColor('#020c18', 236)
-  renderer.rectFill(ranking.x - RANKING_BUTTON_WIDTH * 0.5, ranking.y - RANKING_BUTTON_HEIGHT * 0.5, RANKING_BUTTON_WIDTH, RANKING_BUTTON_HEIGHT)
-  renderer.setColor(COLORS.hud, 165)
-  renderer.setWidth(1.5)
-  renderer.rectStroke(ranking.x - RANKING_BUTTON_WIDTH * 0.5, ranking.y - RANKING_BUTTON_HEIGHT * 0.5, RANKING_BUTTON_WIDTH, RANKING_BUTTON_HEIGHT)
-
-  const rankBook = ctx.rankBookButton
+  panel(r, ranking.x - RANKING_BUTTON_WIDTH / 2, ranking.y - RANKING_BUTTON_HEIGHT / 2,
+    RANKING_BUTTON_WIDTH, RANKING_BUTTON_HEIGHT, RAIL)
+  const book = ctx.rankBookButton
+  panel(r, book.x - RANKING_BUTTON_WIDTH / 2, book.y - RANKING_BUTTON_HEIGHT / 2,
+    RANKING_BUTTON_WIDTH, RANKING_BUTTON_HEIGHT, RAIL)
   const highest = ctx.rankCollection.highestRank
-  const bookAccent = highest ? highest.color : COLORS.gold
-  renderer.setColor('#020c18', 236)
-  renderer.rectFill(rankBook.x - RANKING_BUTTON_WIDTH * 0.5, rankBook.y - RANKING_BUTTON_HEIGHT * 0.5, RANKING_BUTTON_WIDTH, RANKING_BUTTON_HEIGHT)
-  renderer.setColor(bookAccent, 185)
-  renderer.setWidth(1.5)
-  renderer.rectStroke(rankBook.x - RANKING_BUTTON_WIDTH * 0.5, rankBook.y - RANKING_BUTTON_HEIGHT * 0.5, RANKING_BUTTON_WIDTH, RANKING_BUTTON_HEIGHT)
-  if (highest) {
-    drawRankBadge(renderer, highest.id, rankBook.x - RANKING_BUTTON_WIDTH * 0.5 + 22, rankBook.y, 13, true)
+  if (highest) drawRankBadge(r, highest.id, book.x - RANKING_BUTTON_WIDTH / 2 + 22, book.y, 13, true)
+}
+
+export function renderPauseLayer(ctx: HudRenderContext, r: VectorRenderer): void {
+  if (ctx.world.state !== 'paused' || ctx.leaderboardPanel.visible) return
+  const prompt = ctx.labelOf('prompt')
+  const center = prompt.y + (prompt.config.height - prompt.config.lineHeight) / 2
+  if (!ctx.frameOptions.ink) {
+    const { width, height } = ctx.world
+    r.setColor(INK, 154)
+    r.rectFill(-width / 2, -height / 2, width, height)
+    panel(r, -210, center - 80, 420, 188, RAIL, BAY)
+  } else {
+    r.setColor(PAPER_TEXT.stock, 248)
+    steppedBox(r, -210, center - 80, 420, 188, 16)
+    r.setColor(INK)
+    r.rectFill(-188, center - 72, 376, 4)
+    r.rectFill(-188, center + 98, 376, 4)
   }
+  r.setColor(ctx.frameOptions.ink ? INK : FROST)
+  for (const sign of [-1, 1]) r.rectFill(sign * 6, center + 40, sign * 14, 36)
 }
 
 export function renderHighScoreFlashLayer(ctx: HudRenderContext, renderer: VectorRenderer): void {
   const score = ctx.labelOf('score')
   if (ctx.highScoreFlash <= 0 || !score.visible || ctx.leaderboardPanel.visible || ctx.world.state === 'title') return
-  const alpha = ctx.highScoreFlash / HIGH_SCORE_FLASH_SECONDS
+  const alpha = score.opacity * ctx.highScoreFlash / HIGH_SCORE_FLASH_SECONDS
   const x = score.x - score.config.width * 0.5 - 6
   const y = score.y - score.config.height * 0.5 - 4
   const width = score.config.width + 12
@@ -398,8 +652,12 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
   const panelVisible = ctx.leaderboardPanel.visible
   const choosingNow = Boolean(world.expedition?.choosing)
   const awaitingNow = world.awaitingPilot
+  // The style name must change on the same frame as the fleet, even between HUD ticks.
+  const run = world.expedition
+  const victory = run?.celebrationTimer ? victoryCaption(run, ctx.eras) : ''
   if (
     ctx.hudClock > 0 &&
+    victory === ctx.hudVictory &&
     world.state === ctx.hudWorldState &&
     panelVisible === ctx.hudPanelVisible &&
     choosingNow === ctx.hudChoosing &&
@@ -409,6 +667,7 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
     world.height === ctx.hudWorldHeight
   ) return
   ctx.hudClock = HUD_REFRESH_INTERVAL
+  ctx.hudVictory = victory
   ctx.hudWorldState = world.state
   ctx.hudPanelVisible = panelVisible
   ctx.hudDrafting = Boolean(world.expedition?.drafting)
@@ -429,6 +688,37 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
     obstructionTop: ctx.menuBottomWorld
   })
   const fighting = world.state === 'playing' || world.state === 'paused'
+  const pulse = ctx.labelOf('pulse'), drill = ctx.labelOf('drillHint')
+  const drive = world.drive
+  pulse.visible = world.state === 'playing' && !panelVisible && !choosingNow && !awaitingNow &&
+    world.player.alive && !run?.celebrationTimer
+  drill.visible = false
+  if (pulse.visible) {
+    const touch = ctx.platform.touchFirst
+    pulse.x = pulseButtonX(world.width, ctx.safeRight)
+    pulse.y = pulseButtonY(world.height, ctx.safeAreaBottomWorld)
+    pulse.setColor(drive.ready ? COLORS.white : polarityColor(drive.polarity))
+    const rescue = touch ? (ctx.leftStick.active ? '松手' : '轻点') : '空格'
+    pulse.setText(drive.critical ? rescue : drive.ready ? (touch ? '清弹' : '清弹 X') : drive.charge + '%')
+    pulse.opacity = Math.abs(world.player.x - pulse.x) < 100 && Math.abs(world.player.y - pulse.y) < 96 && !drive.critical ? 0.4 : 1
+    const first = !run?.cleared && !run?.boss
+    let hint = ''
+    if (drive.critical) hint = touch ? (ctx.leftStick.active ? '松手或轻点脱险' : '轻点脱险') : '按空格脱险'
+    else if (drive.ready && world.hull <= 2 && !drive.saved) hint = touch ? '致命一击时松手或轻点脱险' : '致命一击时按空格脱险'
+    else if (first && world.elapsed < 4) hint = touch ? '轻推聚焦换色 · 推远加速' : '按住 Shift 聚焦换色'
+    else if (first && world.elapsed < 8) hint = touch ? '擦弹蓄能 · 点右下清弹' : '擦弹蓄能 · 空格清弹'
+    else if (run?.boss?.polarity && run.boss.turn === 1) hint = '同色吸收 · 异色双倍伤害'
+    else if (run?.cleared === 1 && !run.boss && run.approach > (run.rush ? RUSH_SECONDS : BOSS_WAVE_INTERVAL) - 5) {
+      hint = touch ? '躲开红弹 · 轻推吸收蓝弹' : '躲开红弹 · 按住 Shift 吸收蓝弹'
+    }
+    drill.x = -70
+    drill.y = pulse.y - 39
+    drill.visible = !!hint && (drive.critical || world.player.y > drill.y + 84)
+    if (drill.visible) {
+      drill.setText(hint)
+      drill.setColor(drive.critical ? COLORS.white : drive.ready ? BUILD_GOLD : '#c5e7f1')
+    }
+  }
   const metersY = hud.y - LAYOUT.scoreHeight * 0.5 - 14 * ctx.unitsPerCssPixel
   const hull = ctx.labelOf('hull')
   hull.visible = fighting && !panelVisible && !choosingNow
@@ -441,7 +731,9 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
         ? (world.rallyTimer > 0 ? ` · 避伤 ${Math.ceil(world.repairDelay)}秒 · 近战夺回` : ` · 避伤 ${Math.ceil(world.repairDelay)}秒`)
       : ` · 修复 ${world.repairFragments}/${HULL_REPAIR_COST}`
     const condition = world.hull === 1 ? '危急' : world.hull === 2 ? '低血量' : '血量'
-    hull.setText(`${condition} ${world.hull}/${world.maxHull}${repair}`)
+    hull.setText(drive.critical && pulse.visible
+      ? `${world.hull}/${world.maxHull} · ${pulse.string}脱险`
+      : `${condition} ${world.hull}/${world.maxHull}${repair}`)
   }
   const weaponLabel = ctx.labelOf('weapon')
   const activeWeapon = world.activeWeapon
@@ -505,7 +797,6 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
   const status = ctx.labelOf('status')
   status.x = hud.rightX - status.config.width * 0.5
   status.y = hud.y
-  const run = world.expedition
   if (run && world.state !== 'title') {
     const boss = run.boss
     const bossState = boss
@@ -518,13 +809,11 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
             : ''
       : ''
     const countdown = Math.ceil(Math.max(0, run.approach))
-    const phase = run.celebrationTimer > 0
-      ? victoryCaption(run, ctx.eras)
-      : boss
-        ? world.bossName(boss.kind) + bossState
-        : run.approach <= BOSS_WARNING_LEAD
-          ? `首领接近 · ${countdown} 秒`
-          : `清剿敌群 · 首领 ${countdown} 秒后到达`
+    const phase = victory || (boss
+      ? world.bossName(boss.kind) + bossState
+      : run.approach <= BOSS_WARNING_LEAD
+        ? `首领接近 · ${countdown} 秒`
+        : `清剿敌群 · 首领 ${countdown} 秒后到达`)
     const waveNumber = Math.min(world.wave, run.stages.length)
     const wave = `${run.rush ? '强袭' : '波次'} ${waveNumber}`
     const next = '首领已击破 · 选择升级'
@@ -572,11 +861,15 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
   }
 
   if (showTitle) {
+    prompt.y -= 38
     title.setText(GAME_NAME)
     title.setColor('#b6f6ff')
     prompt.setText(ctx.platform.touchFirst ? '点击出击 · 拖动下半屏移动' : '回车出击 · 拖动、方向键或 WASD 移动')
   } else if (world.state === 'paused') {
-    prompt.setText(ctx.platform.touchFirst ? '已暂停 · 点击继续' : '已暂停 · 点击或按 P 继续')
+    const touch = ctx.platform.touchFirst
+    const resume = touch ? '已暂停 · 点击继续' : '已暂停 · 点击或按 P 继续'
+    const hints = touch ? '轻推换色 · 满能点右下清弹' : 'Shift 聚焦换色 · 空格清弹'
+    prompt.setText(drive.critical ? '已暂停 · 极限脱险\n' + (touch ? '轻点继续并清弹' : '按空格继续并清弹') : resume + '\n' + hints)
   }
   const choosing = Boolean(run?.choosing && world.state === 'playing')
   const refitCards = choosing && build ? ctx.refitCards(build) : []
@@ -591,8 +884,8 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
     t.setText(ctx.platform.touchFirst ? name : `${i + 1}   ${name}`)
     t.setColor(refitColor(build, i))
     caption.setText(detail)
-    caption.setColor('#dee9e8')
-    t.x = caption.x = 76
+    caption.setColor('#f1faff')
+    t.x = caption.x = 62
     t.y = card.y + (i >= 2 ? (compact ? 34 : 38) : 20)
     caption.y = card.y - (i >= 2 ? 3 : 22)
   }
@@ -602,8 +895,8 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
     note.visible = Boolean(card)
     if (!card || !build) continue
     note.setText(build.modNote(i + 2, true))
-    note.setColor('#bfcecc')
-    note.x = 76
+    note.setColor('#a7c9e1')
+    note.x = 62
     note.y = card.y - (compact ? 36 : 40)
   }
   for (const [i, name] of (['leftUpgrade', 'rightUpgrade'] as const).entries()) {
@@ -628,7 +921,7 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
       label.setText(risk + '\n' + upgrade + (fit ? '〔适配〕' : '') + ' · ' + detail + '\n' +
         (synergy || BOSS_TACTICS[next] + ' · ' + CORES[CORE_FROM_BOSS[next]].name))
       label.setColor('#d9e8ea')
-      route.x = label.x = 51
+      route.x = label.x = 40
       route.y = spec.y + 49
       label.y = spec.y - 19
     }
@@ -645,7 +938,7 @@ export function syncHudInterface(ctx: HudRenderContext, dt: number): void {
   coreName.visible = coreDetail.visible = Boolean(choosing && offer)
   if (choosing && offer) {
     const core = CORES[offer]
-    coreName.x = coreDetail.x = 48
+    coreName.x = coreDetail.x = 38
     coreName.y = CORE_CARD.y + 21
     coreDetail.y = CORE_CARD.y - 21
     coreName.setColor(core.color)

@@ -25,7 +25,7 @@ function boot(): void {
     platform = new WebPlatform(win, doc, canvas)
     armWebPreview(platform as WebPlatform, win, doc)
   }
-  const surface = new GlSurface(platform.glCanvas)
+  const surface = new GlSurface(platform.glCanvas, platform.createImage)
   const app = new GameApp(platform, surface)
   // `?renderer=direct` forces the CPU vertex path in the browser preview so
   // both backends can be compared on the same build.

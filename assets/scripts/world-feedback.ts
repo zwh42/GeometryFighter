@@ -51,6 +51,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
   let defeated: BossKind | undefined
   const stereoScale = 1.28 / Math.max(1, ctx.world.width)
   let impact = -1
+  let critical = false
   let impactPan = 0
   let blastPan = 0
   let largestKill = 0
@@ -67,8 +68,48 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       const surface = event.kind === 'pierce' ? IMPACT.pierce : IMPACT[event.surface ?? 'hull']
       if (surface > impact) { impact = surface; impactPan = pan }
       if (event.kind === 'pierce') continue
+      critical ||= !!event.critical
+      ctx.effects.marks.strike(event.x, event.y, !!event.critical)
     }
-    if (event.kind === 'flight_target' || event.kind === 'gate_pass' || event.kind === 'flight_reward') {
+    if (event.kind === 'boss_latch') {
+      if (boss?.latched) ctx.synth.cue('latchBeam', 0, pan)
+    } else if (event.kind === 'pulse_ready') {
+      ctx.synth.cue('ready')
+      ctx.hudClock = 0
+      ctx.effects.spawnShockwave({ x: event.x, y: event.y, radius: 14, speed: 230,
+        life: 0.24, strength: 6, color: event.color, bandWidth: 5 })
+    } else if (event.kind === 'critical') {
+      ctx.hudClock = 0
+      ctx.synth.cue('lastChance')
+      ctx.borderPulse = 1
+    } else if (event.kind === 'pulse') {
+      const rescue = event.amount === 2
+      ctx.hudClock = 0
+      ctx.synth.cue('pulse', rescue ? 1 : 0, pan)
+      ctx.platform.vibrateSuperWeapon?.()
+      ctx.effects.spawnFlare(event.x, event.y, 92, event.color, 0.18, 1.21)
+      ctx.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.white,
+        count: ctx.qualityTier ? 42 : 20, minSpeed: 320, maxSpeed: 820, duration: 0.32, width: 3.2 })
+      const rgb = hexToRgb(event.color)
+      ctx.gridLattice.applyExplosion(ctx.gridLayout, GRID_SPACING, event.x, event.y, 440, 720, rgb.r, rgb.g, rgb.b, 0.78)
+      ctx.addShake(rescue ? 8 : 4)
+      if (rescue) ctx.showMessage(event.text, event.color, 0.82)
+    } else if (event.kind === 'gem') {
+      ctx.synth.cue('crystal', ctx.world.drive.chimeStep - 1, pan)
+      ctx.effects.spawnFlare(event.x, event.y, 18, event.color, 0.085, 0.52)
+      ctx.effects.spawnPopup(event.x, event.y + 32, '+' + event.amount, event.color, 0.88, 0.38)
+    } else if (event.kind === 'graze' || event.kind === 'absorb' || event.kind === 'polarity') {
+      ctx.hudClock = 0
+      const flip = event.kind === 'polarity'
+      const skim = event.kind === 'graze'
+      if (skim) ctx.synth.cue('graze', event.amount - 1, -Math.cos(event.angle ?? 0) * 0.66)
+      else ctx.synth.cue(flip ? 'flip' : 'absorb', flip ? event.amount : 0, pan)
+      if (!flip) ctx.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.white,
+        count: skim ? 7 : 11, minSpeed: 110, maxSpeed: 370, duration: 0.16, width: 2.5,
+        angle: skim ? event.angle : undefined, spread: skim ? 0.46 : undefined })
+      ctx.effects.spawnFlare(event.x, event.y, flip ? 15 : 29, event.color, 0.1, 0.64)
+      if (skim && event.amount === 2) ctx.cameraZoom = Math.max(1.026, ctx.cameraZoom)
+    } else if (event.kind === 'flight_target' || event.kind === 'gate_pass' || event.kind === 'flight_reward') {
       ctx.hudClock = 0
       const done = event.kind === 'flight_reward'
       ctx.synth.cue(done ? 'powerUp' : event.kind === 'gate_pass' ? 'pickup' : 'wave', 0, pan)
@@ -92,6 +133,9 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       ctx.synth.cue(event.core, 0, pan)
     } else if (event.kind === 'boost') {
       ctx.synth.cue('boost', 0, pan * 0.5)
+    } else if (event.kind === 'enemy_volley') {
+      // A boss warning can clear an outgoing fan on this very frame.
+      if (ctx.world.swarmShots.length) ctx.synth.cue('enemyVolley', 0, pan)
     } else if (event.kind === 'boss_lock') {
       if (boss?.phase === 'warning') ctx.synth.boss(boss.kind, 'lockOn', boss.phaseDuration, boss.enraged)
     } else if (event.kind === 'boss_strike') {
@@ -105,6 +149,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
         x: mx, y: my, color: COLORS.yellow, secondaryColor: COLORS.orange,
         count: 4, minSpeed: 90, maxSpeed: 230, duration: 0.09, width: 2.8, angle, spread: 1.1, bounce: false
       })
+      ctx.effects.bursts.muzzle(mx, my, angle)
       ctx.effects.spawnFlare(mx, my, 14, COLORS.yellow, 0.05, 0.45)
       ctx.synth.shoot(event.amount, event.shotKind, pan * 0.45)
     } else if (event.kind === 'wall') {
@@ -116,12 +161,14 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       ctx.gridLattice.kick(ctx.gridLayout, GRID_SPACING, event.x, event.y, 70, 95, rgb.r, rgb.g, rgb.b, 0.35)
     } else if (event.kind === 'hit') {
       const blocked = event.amount === 0
+      ctx.effects.bursts.contact(event.x, event.y, event.angle)
       ctx.effects.spawnFirework({
         x: event.x, y: event.y, color: blocked ? event.color : COLORS.white, secondaryColor: event.color,
-        count: blocked ? 6 : 10, minSpeed: 120, maxSpeed: blocked ? 260 : 380, duration: 0.22, width: 3.2,
+        count: blocked ? 6 : event.critical ? 16 : 10, minSpeed: 120, maxSpeed: blocked ? 260 : 380, duration: 0.22,
+        width: event.critical ? 5.12 : 3.2,
         angle: event.angle === undefined ? undefined : event.angle + Math.PI, spread: 1.4
       })
-      ctx.effects.spawnFlare(event.x, event.y, blocked ? 14 : 20, event.color, 0.08, 0.65)
+      ctx.effects.spawnFlare(event.x, event.y, blocked ? 14 : event.critical ? 32 : 20, event.color, 0.08, 0.65)
       if (blocked) ctx.synth.cue('block', 0, pan)
     } else if (event.kind === 'kill') {
       if (event.enemyKind === 'snake' && event.amount === 0) {
@@ -132,7 +179,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       const count = Math.floor((event.weight > 0 ? event.weight : 42) * 1.25)
       const rgb = hexToRgb(event.color)
       const radius = event.enemyKind ? ENEMY_ART_RADIUS[event.enemyKind] * COMBAT_ART_SCALE : 20
-      // Authentic Geometry Wars 2 liquid-light dual-hue firework fountain!
+      ctx.effects.bursts.explode(event.x, event.y, Math.max(72, Math.min(138, radius * 3.9)))
       ctx.effects.spawnFirework({
         x: event.x, y: event.y, color: event.color,
         count, minSpeed: 120, maxSpeed: 640 + count * 3.2, duration: 0.95 + Math.min(0.7, count * 0.005),
@@ -140,7 +187,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       })
       ctx.effects.spawnFirework({
         x: event.x, y: event.y, color: COLORS.white, secondaryColor: event.color,
-        count: Math.max(10, Math.floor(count * 0.28)), minSpeed: 280, maxSpeed: 840, duration: 0.42, width: 3.0
+        count: Math.max(10, Math.floor(count * 0.28)), minSpeed: 280, maxSpeed: 840, duration: 0.42, width: event.critical ? 4.8 : 3.0
       })
       ctx.effects.spawnShatter(event.x, event.y, radius, event.color, count >= 70 ? 8 : 5, 240 + count * 1.8)
       ctx.effects.spawnFlare(event.x, event.y, Math.min(74, 30 + count * 0.42), event.color, 0.14, 1.15)
@@ -156,6 +203,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       ctx.chromaIntensity = Math.max(ctx.chromaIntensity, count >= 80 ? 0.012 : 0.004)
       if (count > largestKill) { largestKill = count; blastPan = pan }
     } else if (event.kind === 'supernova') {
+      ctx.effects.bursts.explode(event.x, event.y, 216, true)
       const rgb = hexToRgb(COLORS.orange)
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.orange, secondaryColor: COLORS.magenta, count: 190, minSpeed: 160, maxSpeed: 1080, duration: 1.55, width: 4.4 })
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.white, secondaryColor: COLORS.cyan, count: 80, minSpeed: 280, maxSpeed: 940, duration: 0.95, width: 3.4 })
@@ -263,6 +311,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       }
       if (event.amount <= 1) ctx.synth.cue('lightning', 0, pan)
     } else if (event.kind === 'split') {
+      ctx.effects.bursts.explode(event.x, event.y, 56)
       const sparkCount = ctx.qualityTier === 2 ? 18 : ctx.qualityTier === 1 ? 10 : 6
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.gold, count: sparkCount, minSpeed: 160, maxSpeed: 480, duration: 0.34, width: 3.2 })
       ctx.effects.spawnFlare(event.x, event.y, 32, COLORS.gold, 0.09, 1.0)
@@ -273,6 +322,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       }
       ctx.synth.cue('split', 0, pan)
     } else if (event.kind === 'boss_part') {
+      ctx.effects.bursts.explode(event.x, event.y, 132)
       const rgb = hexToRgb(event.color)
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.gold, count: 32, minSpeed: 160, maxSpeed: 480, duration: 0.45, width: 3.0 })
       ctx.effects.spawnShatter(event.x, event.y, 26, COLORS.gold, 8, 340)
@@ -306,10 +356,12 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
         })
         ctx.effects.spawnPopup(event.x, event.y + 16, `擦弹 ×${event.amount}`, BUILD_GOLD, 1.0, 0.75)
       }
-      ctx.synth.cue('counter')
+      // Enter from the side the projectile crossed from, relative to the pilot.
+      ctx.synth.cue('counter', 0, event.angle === undefined ? 0 : -Math.cos(event.angle) * 0.62)
     } else if (event.kind === 'boss_defeat') {
+      ctx.effects.bursts.explode(event.x, event.y, 256, true)
       const rgb = hexToRgb(event.color)
-      // Grand centerpiece chrysanthemum firework bloom on Boss defeat!
+      // The aerial salute continues after the last piece of hull burns out.
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: event.color, secondaryColor: COLORS.gold, count: 165, minSpeed: 180, maxSpeed: 980, duration: 1.55, width: 4.6 })
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.white, secondaryColor: COLORS.cyan, count: 95, minSpeed: 240, maxSpeed: 840, duration: 1.15, width: 3.6 })
       ctx.effects.spawnShatter(event.x, event.y, 38, event.color, 12, 380)
@@ -427,6 +479,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       })
       ctx.synth.cue('repair')
     } else if (event.kind === 'death') {
+      ctx.effects.bursts.explode(event.x, event.y, 188, true)
       ctx.hudClock = 0
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.white, secondaryColor: COLORS.cyan, count: 180, minSpeed: 140, maxSpeed: 880, duration: 1.45, width: 4.8 })
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: COLORS.red, secondaryColor: COLORS.orange, count: 140, minSpeed: 120, maxSpeed: 720, duration: 1.25, width: 4.4 })
@@ -442,14 +495,15 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       ctx.synth.cancelLock()
       ctx.synth.cue('death')
     } else if (event.kind === 'wave') {
-      if (ctx.world.build && !ctx.world.build.frame && !ctx.world.expedition?.boss && event.amount === 1) {
+      const launch = ctx.world.build && !ctx.world.build.frame && !ctx.world.expedition?.boss && event.amount === 1
+      if (launch) {
         const steer = ctx.platform.touchFirst ? '自动开火 · 拖动下半屏移动' : '自动开火 · 拖动或按方向键移动'
         ctx.showMessage(steer, event.color, 2.5)
       } else {
         ctx.showMessage(event.text, event.color, 1.1)
       }
       if (event.bossKind) ctx.synth.boss(event.bossKind, 'arrival')
-      else ctx.synth.cue('wave')
+      else ctx.synth.cue(launch ? 'launch' : 'wave')
     } else if (event.kind === 'deflect') {
       ctx.effects.spawnFirework({
         x: event.x, y: event.y, color: REPULSAR_SHIELD_ART.color, secondaryColor: COLORS.white,
@@ -474,6 +528,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
       ctx.gridLattice.applyExplosion(ctx.gridLayout, GRID_SPACING, event.x, event.y, 170, 320, rgb.r, rgb.g, rgb.b, 0.65)
       ctx.synth.cue('mutate')
     } else if (event.kind === 'mine') {
+      ctx.effects.bursts.explode(event.x, event.y, 110)
       const rgb = hexToRgb(SUPER_EVENT_ART.mines)
       const count = Math.max(96, Math.floor(event.weight * 1.15))
       ctx.effects.spawnFirework({ x: event.x, y: event.y, color: SUPER_EVENT_ART.mines, secondaryColor: COLORS.white, count, minSpeed: 160, maxSpeed: 920, duration: 1.15, width: 4.2 })
@@ -522,7 +577,7 @@ export function dispatchWorldEvents(ctx: FeedbackContext, events: readonly World
   if (bossCue === 'victory' && defeated) ctx.synth.boss(defeated, 'victory')
   else if (bossCue === 'phase' && boss) ctx.synth.boss(boss.kind, 'phase')
   else if (bossCue) ctx.synth.cue(bossCue)
-  if (impact >= 0) ctx.synth.cue('hit', impact, impactPan)
+  if (impact >= 0) ctx.synth.cue('hit', impact, impactPan, 'hit', critical ? 1.2 : 1)
   if (blast) ctx.synth.cue(blast)
   else if (largestKill && !bossCue) ctx.synth.explosion(largestKill, blastPan)
   if (streak) ctx.synth.geomPickup(streak)

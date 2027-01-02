@@ -1,0 +1,91 @@
+{
+  "wechat": {
+    "name": "微信小游戏",
+    "local": "wechat-{wechatVersion}",
+    "entry": "game.js",
+    "limits": {"mainBytes": 4194304, "uncompressedBytes": 31457280},
+    "source": "https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html",
+    "next": "在微信开发者工具核对 AppID、版本、主包及分包回执。真机复测开放数据域、分享卡和好友成绩。"
+  },
+  "taptap": {
+    "name": "TapTap 国内 H5",
+    "local": "taptap/nova-rift-{version}.zip",
+    "entry": "html5/index.html",
+    "source": "https://developer.taptap.cn/minigameapidoc/dev/engine/h5-adaptation/",
+    "next": "核实国内应用与 H5 包位，运行开发者平台静态检查和扫码自测。确认包体额度、备案、复活广告及隐私说明。"
+  },
+  "xhs": {
+    "name": "小红书小工具",
+    "local": "xhs/nova-rift-xhs-{xhsVersion}.zip",
+    "entry": "index.html",
+    "limits": {"zipBytes": 10000000},
+    "source": "https://creator.xiaohongshu.com/new/red-app",
+    "next": "核对 XHS_RELEASE 的版本和赞赏开关，确认无权限申请，测试本地存档、赞赏失败恢复与安全区。"
+  },
+  "bilibili": {
+    "name": "B 站 Toy",
+    "distribution": "01-B站Toy/nova-breach-bilibili.zip",
+    "entry": "index.html",
+    "limits": {"entryBytes": 1048576},
+    "materials": ["cover-1200x900.jpg", "icon-512.png"],
+    "source": "https://github.com/bilibili/toy/blob/main/skills/toy/SKILL.md",
+    "next": "查重、核对短名和分类，运行 toy_doctor，检查封面、预览、公开范围及是否同步动态。"
+  },
+  "netease": {
+    "name": "网易神游",
+    "distribution": "02-网易神游/nova-breach-zh-html5.zip",
+    "receiptKey": "zh",
+    "entry": "index.html",
+    "materials": ["方形备选.png", "横版备选.png"],
+    "source": "https://game.virtualoverapp.com/home",
+    "next": "核实账号作品列表、ZIP 和图像限制，按上传页选择封面，预览声音、存档与重开。"
+  },
+  "itch": {
+    "name": "itch.io",
+    "local": "itch/{name}-html5.zip",
+    "distribution": "03-itch.io/nova-breach-itch-zh-en.zip",
+    "entry": "index.html",
+    "limits": {"fileCount": 1000, "pathLength": 240, "uncompressedBytes": 500000000, "largestFile": 200000000},
+    "materials": ["cover-1260x1000.jpg"],
+    "source": "https://itch.io/docs/creators/html5",
+    "next": "确认主邮箱、已有草稿和语言版本，运行 butler auditzip，检查 HTML 浏览器运行、全屏、移动端与 AI 披露。"
+  },
+  "douyin": {
+    "name": "抖音小站",
+    "manual": true,
+    "folder": "04-抖音小站",
+    "materials": ["方形备选.png", "竖版备选-900x1200.jpg"],
+    "source": "https://creator.douyin.com/doubridge",
+    "next": "待账号授权、资格确认及互动内容转换。使用抖音小站CLI校验专用产物，实测推荐流与详情页，再由创作者确认投稿。"
+  },
+  "play": {
+    "name": "TapTap Play",
+    "distribution": "05-TapTap-Play/nova-breach-play.zip",
+    "entry": "index.html",
+    "limits": {"fileCount": 500, "pathLength": 160, "uncompressedBytes": 33554432, "largestFile": 8388608, "stagedBytes": 3145728, "coverBytes": 307200},
+    "materials": ["cover-600x800.webp"],
+    "source": "https://play.taptap.com/create/reference.md#what-a-game-is",
+    "next": "按标准账号额度检查。解压后用官方 check、quality 实测首屏和接手。本人确认条款，社区发布、推荐及预告片分开核对。"
+  },
+  "crazygames": {
+    "name": "CrazyGames",
+    "distribution": "06-CrazyGames/nova-breach-crazygames.zip",
+    "entry": "index.html",
+    "limits": {"fileCount": 1500, "uncompressedBytes": 50000000},
+    "advisory": {"uncompressedBytes": 20000000},
+    "materials": ["cover-1920x1080.jpg", "cover-800x1200.jpg", "cover-800x800.jpg", "preview-1080x1620.mp4", "preview-1920x1080.mp4"],
+    "source": "https://docs.crazygames.com/requirements/technical/",
+    "next": "本批采用无 SDK 的 Basic Launch。核对移动首页 20 MB 目标、三张封面和两条预览，后台实测恢复声音与触控。"
+  },
+  "youtube": {
+    "name": "YouTube Playables",
+    "distribution": "07-YouTube-Playables/nova-breach-youtube.zip",
+    "entry": "index.html",
+    "limits": {"uncompressedBytes": 262144000, "largestFile": 31457280},
+    "exclusive": ["uncompressedBytes", "largestFile"],
+    "advisory": {"largestFile": 524288},
+    "materials": ["landscape-1920x1080.jpg", "portrait-1000x1400.jpg", "square-1080x1080.jpg"],
+    "source": "https://developers.google.com/youtube/gaming/playables/certification/requirements_stability",
+    "next": "先确认受邀频道，核对缩略图。用官方套件测到 gameReady 的初始下载、存档、成绩、音量与暂停恢复，单独完成认证。"
+  }
+}

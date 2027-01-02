@@ -177,3 +177,56 @@ test('all seven resonances require their part and a successful maneuver, with bo
     assert.equal(w.bullets.length, MAX_BULLETS)
   }
 })
+
+test('the delivery, focus and pulse follow the same expedition across legacy starts, frame rates and retries', () => {
+  const input = { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, engaged: true, pause: false, start: false }
+  for (const hz of [30, 60, 120]) {
+    for (const key of ['expedition', 'forge', 'classic']) {
+      const w = new GeometryWorld()
+      w.resize(720, 1558, 1.85)
+      w.reset(412, key, true)
+      assert.equal(w.mode, 'expedition')
+      const r = w.expedition
+      for (let i = 0; i < hz * 4; i++) w.update(1 / hz, input)
+      assert.equal(w.weaponPickups.length, 0)
+      const fly = { ...input, move: { x: 0, y: 1 }, focus: true }
+      w.update(1 / hz, fly)
+      assert.deepEqual(w.weaponPickups.map(p => p.kind), ['homing'])
+      for (let i = 0; i < hz; i++) w.update(1 / hz, fly)
+      assert.equal(w.activeWeapon, 'homing')
+      assert.ok(w.bullets.some(b => b.kind === 'missile'))
+      assert.equal(w.drive.polarity, 'azure')
+      w.drive.add(100)
+      w.update(1 / hz, { ...fly, bomb: true })
+      assert.equal(w.drive.pulses, 1)
+      assert.equal(w.expedition, r)
+      w.endTemporaryWeapon()
+      w.update(1 / hz, fly)
+      assert.equal(w.weaponPickups.length, 0)
+      w.reset(412, key)
+      assert.deepEqual([w.mode, w.activeWeapon, w.guns.podCount, w.drive.polarity, w.drive.pulses, w.drive.charge],
+        ['expedition', null, 0, 'amber', 0, 0])
+      assert.equal(w.expedition.cleared, 0)
+      assert.equal(w.score, 0)
+    }
+  }
+})
+
+test('celebrations, refits and pause cannot spend a hidden pulse', () => {
+  const w = ship()
+  const r = w.expedition
+  const input = { move: { x: 1, y: 0 }, aim: { x: 0, y: 0 }, engaged: true, bomb: true }
+  w.drive.add(100)
+  r.celebrationTimer = 1
+  w.update(1 / 60, input)
+  r.celebrationTimer = 0
+  r.choosing = true
+  w.update(1 / 60, input)
+  r.choosing = false
+  w.state = 'paused'
+  w.update(1 / 60, input)
+  assert.equal(w.drive.charge, 100)
+  assert.equal(w.drive.pulses, 0)
+  assert.deepEqual(GAME_MODES, ['expedition'])
+  assert.deepEqual(RANKING_KEYS, GAME_MODES)
+})

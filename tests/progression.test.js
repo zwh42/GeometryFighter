@@ -255,6 +255,8 @@ test('swarm fans scale with combat time, respect distance and stop at the warnin
     run.cleared = cleared
     w.update(0, idle)
     assert.equal(w.swarmShots.length, count, String(seconds))
+    const salvos = w.consumeEvents().filter(e => e.kind === 'enemy_volley')
+    assert.deepEqual(salvos.map(s => [s.x, s.y, s.amount]), count ? [[source.x, source.y, count]] : [])
   }
   w.swarmClock = 0
   run.waveElapsed = w.elapsed = 100

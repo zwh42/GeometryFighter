@@ -110,6 +110,27 @@ test('Chinese battle popups draw full-height glyphs alongside the original numer
   assert.equal(height(score), 14)
 })
 
+test('every current pickup and combat caption uses the pixel face and stays inside the playfield', () => {
+  const { WEAPON_PICKUP_LABELS } = require('../assets/scripts/design-tokens.ts')
+  const { POPUP_GLYPHS } = require('../assets/scripts/popup-data.ts')
+  const labels = [...Object.values(WEAPON_PICKUP_LABELS), '借势破盾', '击破部件', '擦弹', '淬炼', '地雷', '奇点', '超新星爆发！']
+  const fx = new FireworkEffects()
+  const shapes = new Set()
+  for (const c of new Set(labels.join(''))) {
+    assert.match(POPUP_GLYPHS[c], /^[01]{12}( [01]{12}){11}$/, c)
+    assert.ok(!shapes.has(POPUP_GLYPHS[c]), c)
+    shapes.add(POPUP_GLYPHS[c])
+  }
+  for (const x of [-357, 357]) {
+    fx.clear()
+    fx.spawnPopup(x, 0, '借势破盾', '#42efff')
+    const bars = []
+    fx.render({ setRgb() {}, rectFill: (left, y, width) => bars.push([left, left + width]) }, 0, 2, true, 400, 360)
+    assert.ok(bars.length > 40)
+    assert.ok(bars.every(([left, right]) => left >= -348 && right <= 348))
+  }
+})
+
 test('only boss expedition is available', () => {
   assert.deepStrictEqual(GAME_MODES, ['expedition'])
 })

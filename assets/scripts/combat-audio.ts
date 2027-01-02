@@ -1,3 +1,4 @@
+import { AIR_AUDIO } from './air-audio-data.ts'
 import { BOSS_AUDIO } from './boss-audio-data.ts'
 import { SPACE_AUDIO } from './space-audio-data.ts'
 import { COMBAT_SAMPLE_RATE, EXPLOSION_PCM16_BASE64, SHOT_PCM16_BASE64 } from './combat-audio-data.ts'
@@ -33,6 +34,34 @@ function decodePcm16(encoded: string): Float32Array {
     }
   }
   return samples
+}
+
+// Inverse of scripts/prepare-air-audio.js. Each block holds signed deltas
+// of one width, packed low bits first. Decode once, on demand.
+export function decodeAirPcm(encoded: string): Float32Array {
+  let cursor = 0
+  const digit = () => BASE64_LUT[encoded.charCodeAt(cursor++)]
+  const pcm = new Float32Array((digit() << 12) | (digit() << 6) | digit())
+  let sample = 0
+  for (let i = 0; i < pcm.length;) {
+    const width = digit()
+    if (!width || width > 17) throw new Error('Invalid air audio block')
+    const end = Math.min(i + 24, pcm.length)
+    const shift = 32 - width
+    let word = 0, bits = 0
+    while (i < end) {
+      while (bits < width) {
+        word |= digit() << bits
+        bits += 6
+      }
+      sample += (word << shift) >> shift
+      pcm[i++] = sample / 32768
+      word >>>= width
+      bits -= width
+    }
+  }
+  if (cursor !== encoded.length) throw new Error('Invalid air audio length')
+  return pcm
 }
 
 function pitchSamples(source: Float32Array, rate: number): Float32Array {
@@ -81,7 +110,9 @@ const frames = (ms: number): number => Math.round(ms * EFFECT_SAMPLE_RATE / 1000
 
 type Texture = keyof typeof SPACE_AUDIO
 export type Fragment = keyof typeof BOSS_AUDIO
-const fragments: Partial<Record<Fragment, Float32Array>> = {}
+const fragmentData = { ...BOSS_AUDIO, ...AIR_AUDIO }
+type SampleName = keyof typeof fragmentData
+const fragments: Partial<Record<SampleName, Float32Array>> = {}
 const decodedLayers: Partial<Record<Texture, Float32Array>> = {}
 
 // Bake all the layers of a sound into one mono buffer on its first use.
@@ -113,8 +144,12 @@ export class SoundClip {
 
   // Resample only the audible portion. Slow, reversed fragments work as
   // intakes without an extra node or a second copy in the package.
-  fragment(name: Fragment, start: number, duration: number, rate: number, level: number): void {
-    const source = fragments[name] ?? (fragments[name] = decodePcm16(BOSS_AUDIO[name]))
+  fragment(name: SampleName, start: number, duration: number, rate: number, level: number): void {
+    let source = fragments[name]
+    if (!source) {
+      const decode = name in AIR_AUDIO ? decodeAirPcm : decodePcm16
+      source = fragments[name] = decode(fragmentData[name])
+    }
     const offset = frames(start)
     const length = Math.min(frames(duration), this.pcm.length - offset, Math.floor((source.length - 1) / Math.abs(rate)))
     const fade = Math.min(frames(48), length / 3)

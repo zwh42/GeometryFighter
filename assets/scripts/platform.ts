@@ -7,7 +7,7 @@ import type { MusicHost } from './core-types.ts'
 
 import type { LabelConfig, RasterFactory, RasterHandle } from './text-surface.ts'
 import { TextLabel, TEXT_RASTER_SCALE } from './text-surface.ts'
-import { COLORS } from './design-tokens.ts'
+import { COLORS, PAPER_TEXT } from './design-tokens.ts'
 import { ARCADE_FONTS, arcadeCanvasFont, containsHan, fontFamily } from './arcade-font.ts'
 import type { ArcadeFonts } from './arcade-font.ts'
 import { GAME_NAME, drawGameWordmark } from './branding.ts'
@@ -74,6 +74,7 @@ export interface PlatformHost {
   readonly touchFirst: boolean
   readonly glCanvas: unknown
   readonly createRaster: RasterFactory
+  readonly createImage?: () => HTMLImageElement
   rasterizeLabel(label: TextLabel): void
   metrics(): WindowMetrics
   onResize(listener: () => void): void
@@ -170,10 +171,12 @@ export function rasterizeLabelWith(context: RasterContext2D, label: TextLabel, p
     const placement: [number, number, number?] = config.fitText ? [originX, y, pixelWidth] : [originX, y]
     if (config.outlineWidth > 0) {
       context.lineWidth = config.outlineWidth * 2 * TEXT_RASTER_SCALE
-      context.strokeStyle = COLORS.background
+      context.strokeStyle = label.paper ? PAPER_TEXT.stock : COLORS.background
       context.strokeText(lines[index], ...placement)
     }
-    context.fillStyle = label.colorHex
+    // A dark tint on the completed texture also darkens the outline and
+    // closes the counters in small Han characters. Reverse the pair here.
+    context.fillStyle = label.paper ? (label.colorHex === COLORS.red ? PAPER_TEXT.warning : PAPER_TEXT.ink) : label.colorHex
     context.fillText(lines[index], ...placement)
   }
   label.dirty = false
@@ -245,6 +248,7 @@ interface MiniGameApi extends MusicHost {
   onNeedPrivacyAuthorization?(listener: (reply: PrivacyReply) => void): void
   openPrivacyContract?(options: { fail: () => void }): void
   createCanvas(): unknown
+  createImage?(): HTMLImageElement
   createInterstitialAd?(options: { readonly adUnitId: string }): MiniGameInterstitialAd
   createRewardedVideoAd?(options: { readonly adUnitId: string }): MiniGameRewardedVideoAd
   getOpenDataContext?(): MiniGameOpenDataContext
@@ -367,6 +371,7 @@ export class WeChatPlatform implements PlatformHost {
   readonly touchFirst = true
   readonly glCanvas: unknown
   readonly createRaster: RasterFactory
+  readonly createImage?: () => HTMLImageElement
   readonly showRewardedAd?: () => Promise<RewardedAdResult>
   readonly ranking?: RankingHost
   private readonly api: MiniGameApi
@@ -386,6 +391,7 @@ export class WeChatPlatform implements PlatformHost {
     if (!api) throw new Error('WeChatPlatform requires the wx mini-game runtime')
     this.api = api
     this.glCanvas = api.createCanvas()
+    this.createImage = api.createImage?.bind(api)
     this.createRaster = (width, height) => createWeChatRaster(api, width, height)
     api.setPreferredFramesPerSecond?.(60)
     for (const role of Object.keys(ARCADE_FONTS) as (keyof ArcadeFonts)[]) {
@@ -700,6 +706,7 @@ export abstract class WebCanvasPlatform implements PlatformHost {
   readonly touchFirst: boolean
   readonly glCanvas: unknown
   readonly createRaster: RasterFactory
+  readonly createImage = () => new Image()
   protected readonly win: WebWindow
   private readonly doc: WebDocument
   private readonly canvas: DomCanvas
@@ -801,7 +808,7 @@ export abstract class WebCanvasPlatform implements PlatformHost {
     this.win.addEventListener('keydown', (raw) => {
       const event = raw as PointerEventLike
       const key = event.key ?? ''
-      if (this.embedded && key.startsWith('Arrow')) event.preventDefault?.()
+      if (this.embedded && (key.startsWith('Arrow') || key === ' ')) event.preventDefault?.()
       handlers.down({ key })
     })
     this.win.addEventListener('keyup', (raw) => handlers.up({ key: (raw as PointerEventLike).key ?? '' }))

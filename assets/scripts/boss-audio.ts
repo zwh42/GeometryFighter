@@ -233,15 +233,19 @@ export function renderBoss(kind: BossKind, cue: BossCue, durationMs: number, enr
     c.sweep(95, 287, 392, 370, 0.48, 17)
     c.sweep(286, 327, 293, 277, 0.51, 17)
   } else {
-    voice(new Gesture(c, 710, 0.87, 0.61))
-    c.texture('reactor', 0, 1.16)
-    c.drive(0, 960, 131, 39, 16, 0.66)
-    c.plume(140, 1070, 2360, 119, 1.75, 29)
-    c.fragment('blade', 165, 714, 0.61, 0.92)
-    c.bell(359, 847, 261.63, 0.58)
-    c.bell(487, 805, 392, 0.5)
-    c.bell(601, 739, 523.25, 0.46)
-    c.hull(91, 0.24)
+    // Start with the defeated boss's own voice. Pull back into the wing
+    // fold, then land the upper note on the 680 ms sector change.
+    voice(new Gesture(c, 631, 0.9, 0.61))
+    c.fragment('blast', 15, 572, 1.1, 1.23)
+    c.fragment('fire', 33, 333, 1.22, 0.91)
+    c.fragment('debris', 103, 355, 0.95, 1.14)
+    c.drive(0, 540, 131, 39, 16, 0.45)
+    c.fragment('flyby', 262, 412, -0.75, 0.54)
+    c.fragment('latch', 680, 135, 0.72, 1.23)
+    c.fragment('burner', 620, 711, 1.19, 0.76)
+    c.bell(356, 482, 261.63, 0.42)
+    c.bell(508, 510, 392, 0.38)
+    c.bell(680, 646, 523.25, 0.43)
   }
   // Keep the loudest sustained gestures in line with the percussive ones.
   const pcm = c.finish()

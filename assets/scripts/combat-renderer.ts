@@ -3,9 +3,13 @@
 // drones, turrets, mines, singularities, shields, and the player ship.
 
 import type { AircraftLayer } from './aircraft.ts'
+import { RUSH_RANGE, polarityColor } from './combat-drive.ts'
+import { AMBER, ION, PLASMA, THREAT } from './pixel-light.ts'
+import { CARNIVAL, PAINTINGS, paintingFor } from './scenery.ts'
+import { ACID_CYAN, ACID_LIME, ACID_VIOLET } from './acid-art.ts'
 import { BUILD_GOLD, BUILD_TEAL, SLIP_BANK_TIME } from './airframe.ts'
 import { drawAirframe, type AirframeTravelArt } from './airframe-art.ts'
-import { drawBoss, drawBossBullets, drawBossOpaqueMasks } from './boss-art.ts'
+import { drawBoss, drawBossBullets, drawBossOpaqueMasks, drawShotMasks } from './boss-art.ts'
 import { CHRONO_RADIUS, CLOSE_DISTANCE, FOCUS_DISTANCE } from './boss-run.ts'
 import { parseHexRgb } from './color.ts'
 import type { Vector } from './core-types.ts'
@@ -45,6 +49,7 @@ import { CORES } from './flight-core.ts'
 import { drawFlightEvent } from './flight-event-art.ts'
 import type { FrameOptions } from './gl-surface.ts'
 import type { VectorRenderer } from './renderer.ts'
+import { drawTransformation, wingFold } from './transform-art.ts'
 import {
   BLACKHOLE_ERUPT_MASS,
   CONTACT_RADIUS_SCALE,
@@ -65,6 +70,7 @@ import type {
   Wingman
 } from './simulation-types.ts'
 import {
+  ACID,
   COAST,
   FACET,
   MONO,
@@ -76,6 +82,7 @@ import {
   drawPixelEnemy,
   drawPixelPilot,
   gemstone,
+  transformationPhase,
   type Era,
   type EraDeck
 } from './visual-era.ts'
@@ -206,13 +213,15 @@ function rotateFlat(flat: readonly number[], x: number, y: number, angle: number
   return pathScratch
 }
 
-export function renderCombatEffects(ctx: CombatRenderContext, renderer: VectorRenderer): void {
+export function renderCombatEffects(ctx: CombatRenderContext, renderer: VectorRenderer, popupCeiling = Infinity): void {
   renderer.setBlendMode('additive')
-  renderExhaust(ctx, renderer)
-  ctx.effects.render(renderer, ctx.time, ctx.qualityTier)
+  if (ctx.world.state !== 'title') renderExhaust(ctx, renderer)
+  ctx.effects.render(renderer, ctx.time, ctx.qualityTier, !!ctx.frameOptions.aircraft, popupCeiling, ctx.world.width * 0.5)
+  if (ctx.world.state === 'title') return
   const dense = ctx.world.build && ctx.world.bullets.length > 72
   const fleet = ctx.frameOptions.aircraft
   if (fleet) {
+    ctx.effects.bursts.render(fleet, ctx.compactArt, false)
     const busy = ctx.world.incomingShots.length > 0
     for (const bullet of ctx.world.bullets) {
       if (bullet.kind === 'bullet' && !bullet.drone) fleet.tracer(bullet, Boolean(dense), busy)
@@ -225,15 +234,36 @@ export function renderCombatEffects(ctx: CombatRenderContext, renderer: VectorRe
       PROJECTILE_ART.coreWidth * (ctx.era <= PIXEL ? 1.8 : 1.35),
       PACKED_BULLET_GLOW,
       PACKED_CYAN,
-      dense ? 142 : ctx.world.incomingShots.length ? 180 : 250,
+      ctx.world.incomingShots.length ? 115 : dense ? 142 : 250,
       0.88,
       (bullet) => drawBullet(ctx, renderer, bullet)
     )
   }
   drawLightningArcs(ctx, renderer)
   if (ctx.world.build && ctx.world.player.alive) highlightContacts(ctx, renderer)
-  // Keep incoming rounds legible over sparks, pickups and friendly fire.
-  drawBossBullets(renderer, ctx.world.incomingShots, ctx.world.elapsed)
+  // Place collectible crystals beneath lethal shots. They fly independently
+  // of repair fragments and are always drawn as upright, elongated coins.
+  const drive = ctx.world.drive
+  for (let i = 0; i < drive.coinCount; i++) {
+    const gem = drive.coins[i]
+    if (fleet) fleet.sprite('crystal', gem.x, gem.y, 1.6)
+    renderer.setColor(gem.age < 0.05 ? COLORS.white : COLORS.gold, 180)
+    renderer.glowOrb(gem.x, gem.y, fleet ? 12 : 9, 0.5, 0.24)
+  }
+  // Incoming fire is last in the flight atlas, with a separate crisp point
+  // after the additive batch so the centre survives a foreground explosion.
+  const shots = ctx.world.incomingShots
+  const t = ctx.world.elapsed
+  if (fleet) {
+    for (const b of shots) {
+      if (b.dead || b.expires) continue
+      renderer.setColor(b.polarity ? polarityColor(b.polarity) : '#ff2c15', ctx.frameOptions.ink ? 58 : 115)
+      const angle = b.shape === 'dart' ? b.angle : b.shape === 'diamond' ? b.angle + t * 4
+        : b.shape === 'hex' ? t * 3 : Math.PI / 2
+      fleet.sprite(b.polarity ?? b.shape, b.x, b.y, b.radius * 0.24, 0, 1, b.polarity ? Math.PI / 2 : angle)
+      if (!ctx.frameOptions.ink) renderer.glowOrb(b.x, b.y, b.radius * 0.87, 0.1, 0.2)
+    }
+  } else drawBossBullets(renderer, shots, t)
 }
 
 function highlightContacts(ctx: CombatRenderContext, r: VectorRenderer): void {
@@ -261,11 +291,13 @@ function highlightContacts(ctx: CombatRenderContext, r: VectorRenderer): void {
 function renderExhaust(ctx: CombatRenderContext, renderer: VectorRenderer): void {
   const exhaust = ctx.exhaust
   const sparks = exhaust.sparks
+  const scene = paintingFor(ctx.era)
+  const jetColor = scene ? parseHexRgb(scene.leading) : ctx.era === ACID ? ACID_CYAN : PACKED_EXHAUST_GOLD
+  const emberColor = scene ? parseHexRgb(scene.trailing) : ctx.era === ACID ? ACID_VIOLET : PACKED_EXHAUST_EMBER
   for (let index = 0; index < exhaust.count; index += 1) {
     const spark = sparks[index]
     const life = spark.life / spark.duration
-    const tail = 0.032 + life * 0.024
-    const packed = life > 0.74 ? PACKED_EXHAUST_HOT : life > 0.35 ? PACKED_EXHAUST_GOLD : PACKED_EXHAUST_EMBER
+    const packed = life > 0.74 ? PACKED_EXHAUST_HOT : life > 0.35 ? jetColor : emberColor
     if (ctx.era === PAPER && ctx.frameOptions.aircraft) {
       if (life > 0.45 && !(index & 1)) {
         renderer.setPackedColor(PACKED_WHITE, life * 86)
@@ -275,16 +307,14 @@ function renderExhaust(ctx: CombatRenderContext, renderer: VectorRenderer): void
       continue
     }
     renderer.setPackedColor(packed, (life * 240) | 0)
-    if (ctx.era <= PIXEL) {
-      const size = spark.width * (1.7 + life * 1.5)
-      renderer.rectFill(spark.x - size / 2, spark.y - size / 2, size, size)
-    } else {
-      renderer.spark(spark.x, spark.y, spark.x - spark.vx * tail, spark.y - spark.vy * tail, spark.width * (2.2 + life * 2.2), 0.72)
-    }
+    // Squares break up into smaller steps in the wake, even on the
+    // luminous stages. Keep the faint ink hatching on paper.
+    const size = Math.max(2, 2 * Math.round(spark.width * (0.8 + life * 0.7)))
+    renderer.rectFill(spark.x - size / 2, spark.y - size / 2, size, size)
   }
-  if (exhaust.strength > 0 && (!ctx.frameOptions.aircraft || ctx.era < COAST)) {
+  if (exhaust.strength > 0 && (!ctx.frameOptions.aircraft || (ctx.era !== COAST && ctx.era !== PAPER))) {
     const jet = (16 + Math.sin(ctx.time * 54) * 3) * (1 + exhaust.boost * 1.15) * exhaust.strength * ctx.unitsPerCssPixel
-    renderer.setPackedColor(PACKED_EXHAUST_GOLD, (exhaust.strength * 240) | 0)
+    renderer.setPackedColor(jetColor, (exhaust.strength * 240) | 0)
     renderer.spark(
       exhaust.x, exhaust.y,
       exhaust.x - exhaust.directionX * jet, exhaust.y - exhaust.directionY * jet,
@@ -296,9 +326,10 @@ function renderExhaust(ctx: CombatRenderContext, renderer: VectorRenderer): void
 }
 
 function drawBullet(ctx: CombatRenderContext, renderer: VectorRenderer, bullet: Bullet): void {
+  const danger = ctx.world.incomingShots.length > 0
   if (bullet.drone) {
     if (ctx.frameOptions.aircraft) {
-      ctx.fleet.missile(bullet)
+      ctx.fleet.missile(bullet, danger ? 0.45 : 1)
       renderer.setColor(CORES.hive.color, 190)
       renderer.spark(bullet.x, bullet.y, bullet.x - 22 * Math.cos(bullet.angle), bullet.y - 22 * Math.sin(bullet.angle), 4, 0.7)
       return
@@ -314,6 +345,12 @@ function drawBullet(ctx: CombatRenderContext, renderer: VectorRenderer, bullet: 
     const dx = Math.cos(bullet.angle), dy = Math.sin(bullet.angle)
     const heavy = aux && ctx.world.build?.fire === 3
     const beam = bullet.kind === 'echo' && ctx.world.build?.frame === 'lance'
+    if (ctx.frameOptions.aircraft) {
+      const stamp = aux ? 'pellet' : bullet.kind === 'pulse' ? 'pulse' : 'ripple'
+      ctx.fleet.sprite(stamp, bullet.x, bullet.y, aux && !heavy ? 1.6 : 2, 0,
+        danger ? 0.45 : ctx.compactArt ? 0.65 : 0.92, bullet.angle, ctx.era === PAPER ? 0.38 : 0)
+      if (!beam) return
+    }
     const tail = aux ? (heavy ? 9 : 12) : beam ? Math.min(94, Math.max(12, (1.05 - bullet.life) * 1000)) : 26
     renderer.setColor(bullet.kind === 'pulse' ? BUILD_TEAL : BUILD_GOLD, ctx.world.bullets.length > 72 ? 150 : 231)
     renderer.spark(bullet.x, bullet.y, bullet.x - dx * tail, bullet.y - dy * tail, heavy ? 5.2 : aux ? 3.5 : 5, 0.84)
@@ -342,6 +379,22 @@ function drawBullet(ctx: CombatRenderContext, renderer: VectorRenderer, bullet: 
   }
   const forwardX = Math.cos(bullet.angle)
   const forwardY = Math.sin(bullet.angle)
+  if (ctx.frameOptions.aircraft) {
+    // Retain the shot's damage centre, even when a cluster shell spins or
+    // a bouncing round reverses. Keep the enemy colours on top in a barrage.
+    const crowded = ctx.world.incomingShots.length > 0 || ctx.compactArt
+    if (bullet.kind === 'cluster') {
+      ctx.fleet.sprite('capsule', bullet.x, bullet.y, bullet.radius * 0.225,
+        0, danger ? 0.45 : 1, ctx.world.elapsed * 7 + bullet.angle)
+      renderer.setPackedColor(PACKED_GOLD, 185)
+      renderer.spark(bullet.x - forwardX * 8, bullet.y - forwardY * 8,
+        bullet.x - forwardX * 25, bullet.y - forwardY * 25, 5.2, 0.72)
+    } else {
+      const stamp = bullet.kind === 'shard' ? 'fragment' : bullet.kind === 'ricochet' ? 'rebound' : 'overdrive'
+      ctx.fleet.sprite(stamp, bullet.x, bullet.y, crowded ? 1.6 : 2, 0, danger ? 0.45 : crowded ? 0.68 : 0.96, bullet.angle, ctx.era === PAPER ? 0.42 : 0)
+    }
+    return
+  }
   if (ctx.world.incomingShots.length && (bullet.kind === 'shard' || bullet.kind === 'ricochet')) {
     renderer.setColor(COLORS.cyan, 150)
     renderer.spark(bullet.x, bullet.y, bullet.x - forwardX * 14, bullet.y - forwardY * 14, 3.6, 0.82)
@@ -396,15 +449,31 @@ function drawMissile(ctx: CombatRenderContext, renderer: VectorRenderer, bullet:
   const forwardY = Math.sin(bullet.angle)
   const x = bullet.x
   const y = bullet.y
-  if (ctx.frameOptions.aircraft) {
-    ctx.fleet.missile(bullet)
-    const tail = 14 + 3 * Math.sin(ctx.time * 46 + x * 0.37 + y * 0.73)
-    renderer.setColor(ctx.era === PAPER ? COLORS.white : MISSILE_ART.flame, 235)
-    renderer.spark(x - forwardX * 13, y - forwardY * 13, x - forwardX * (15 + tail), y - forwardY * (15 + tail), 6.8, 0.89)
-    if (!ctx.compactArt) {
-      renderer.setAlpha(94)
-      renderer.spark(x - forwardX * 21, y - forwardY * 21, x - forwardX * (35 + tail), y - forwardY * (35 + tail), 4, 0.42)
+  const opacity = ctx.world.incomingShots.length ? 0.45 : 1
+  const trail = bullet.exhaust
+  if (trail && !ctx.compactArt) {
+    // Start behind the nozzle and follow the actual samples through turns.
+    let px = x - forwardX * 23, py = y - forwardY * 23
+    for (let i = 2; i < trail.length; i += 2) {
+      const fade = 1 - i / trail.length
+      const tx = trail[i], ty = trail[i + 1]
+      if ((tx - x) ** 2 + (ty - y) ** 2 < 23 ** 2) continue
+      renderer.setColor(i > 6 ? '#9dacbc' : '#ffb25d', fade * opacity * 109)
+      renderer.spark(px, py, tx, ty, 3 + fade * 3, 0.36)
+      px = tx
+      py = ty
     }
+  }
+  if (ctx.frameOptions.aircraft) {
+    ctx.fleet.missile(bullet, opacity)
+    // Register the flame to the nozzle. Only the flight clock advances
+    // the four cels, so a pause or a redraw cannot change the plume.
+    const t = ctx.world.elapsed
+    if (!ctx.compactArt) ctx.fleet.sprite('jet', x - forwardX * 19, y - forwardY * 19, 1.5, t, opacity, bullet.angle)
+    const tail = ctx.compactArt ? 18 : 28
+    renderer.setColor(ctx.era === PAPER ? COLORS.white : MISSILE_ART.flame, ctx.compactArt ? 207 : 128)
+    renderer.spark(x - forwardX * tail, y - forwardY * tail, x - forwardX * (tail + 12),
+      y - forwardY * (tail + 12), ctx.compactArt ? 6 : 4, 0.56)
     return
   }
   const phase = (x * 0.37 + y * 0.73) % (Math.PI * 2)
@@ -442,12 +511,76 @@ function drawMissile(ctx: CombatRenderContext, renderer: VectorRenderer, bullet:
   renderer.glowOrb(x + forwardX * (MISSILE_ART.noseForward - 1.6), y + forwardY * (MISSILE_ART.noseForward - 1.6), 5.5, 0.4, 0.95)
 }
 
+// The projectile tint follows the sector. Danger red is reserved for the
+// incoming round itself. These are RGB light colours, never byte-packed inks.
+const BEACON = [0xc6e3ff, AMBER, 0x3daaff, ION, 0xc079ff, 0xff9936, 0x376591, 0xbaff27,
+  ...PAINTINGS.map(land => Number.parseInt(land.leading.slice(1), 16))]
+
+function illuminateBattle(ctx: CombatRenderContext, fleet: AircraftLayer): void {
+  const { world, compactArt, era, exhaust } = ctx
+  const paper = era === PAPER, coast = era === COAST
+  const guide = BEACON[era]
+  const t = world.elapsed
+  const soft = world.incomingShots.length > 8 || compactArt
+  if (world.drive.threat > 0.01) {
+    fleet.sprite('shade', 0, 0, Math.max(world.width, world.height) * 1.22, 0, world.drive.threat * (paper ? 0.15 : 0.36))
+  }
+  ctx.effects.bursts.illuminate(fleet, compactArt, coast)
+  if (world.drive.sweeping || world.drive.focus) {
+    const bright = world.drive.sweeping
+    const x = bright ? world.drive.pulseX : world.player.x, y = bright ? world.drive.pulseY : world.player.y
+    fleet.lamp(x, y, bright ? Math.min(320, 104 + world.drive.pulseRadius) : 68,
+      world.drive.polarity === 'azure' ? ION : AMBER, bright ? 0.61 : 0.28, 0.96)
+  }
+  if (world.player.alive && exhaust.strength > 0 && !paper) {
+    const power = (0.36 + exhaust.boost * 0.24) * exhaust.strength
+    fleet.lamp(exhaust.x - exhaust.directionX * 12, exhaust.y - exhaust.directionY * 12,
+      64 + 16 * exhaust.boost, coast ? ION : guide, power, 1.15, 1.35, world.player.angle)
+  }
+  for (const enemy of world.enemies) {
+    if (enemy.dead || enemy.kind !== 'rocket' || enemy.spawnTimer > 0) continue
+    const tip = ENEMY_ART_RADIUS.rocket * COMBAT_ART_SCALE * enemy.childScale
+    const fx = Math.cos(enemy.angle), fy = Math.sin(enemy.angle)
+    fleet.lamp(enemy.x - fx * tip * 1.45, enemy.y - fy * tip * 1.45,
+      soft ? 38 : 52, AMBER, (soft ? 0.29 : 0.48) + 0.04 * Math.sin(t * 46 + enemy.phase), 1, 1.3, enemy.angle)
+    if (!soft) fleet.lamp(enemy.x + fx * tip * 0.64, enemy.y + fy * tip * 0.64, 39, THREAT, 0.44)
+  }
+  for (const b of world.bullets) {
+    if (b.kind === 'missile' && !b.drone) {
+      const dx = Math.cos(b.angle), dy = Math.sin(b.angle)
+      if (!soft && (paper || coast || era >= CARNIVAL)) fleet.missileShadow(b, paper ? 0.27 : 0.42)
+      const power = (soft ? 0.23 : 0.43) + Math.sin(t * 49 + b.x * 0.035) * 0.044
+      fleet.lamp(b.x - dx * 25, b.y - dy * 25, soft ? 28 : 37, 0xff6a19, power, 0.82, 1.4, b.angle)
+      if (!soft) fleet.lamp(b.x + dx * 12, b.y + dy * 12, 28, guide, paper ? 0.23 : 0.37)
+      continue
+    }
+    if (ctx.qualityTier === 0 || (soft && b.kind === 'bullet')) continue
+    const cluster = b.kind === 'cluster'
+    const color = b.kind === 'ricochet' ? 0x73ff63 : b.kind === 'overload' ? ION :
+      cluster || b.kind === 'shard' ? PLASMA : b.kind === 'pulse' ? 0x4cfbc8 :
+        b.kind === 'aux' || b.kind === 'echo' ? 0xffad34 : guide
+    const energy = cluster ? 0.48 : b.kind === 'aux' ? 0.2 : 0.32
+    fleet.lamp(b.x, b.y, cluster ? 54 : 31, color, energy * (soft || paper ? 0.56 : 1),
+      cluster ? 1 : 0.62, cluster ? 1 : 1.36, b.angle)
+  }
+  for (const shot of world.incomingShots) {
+    const color = shot.polarity === 'amber' ? AMBER : shot.polarity === 'azure' ? ION : THREAT
+    if (!shot.dead && !shot.expires) fleet.lamp(shot.x, shot.y, shot.radius * (soft ? 3.5 : 4.8), color, soft ? 0.22 : 0.39, 0.65)
+  }
+}
+
 export function renderCombatEntities(ctx: CombatRenderContext, renderer: VectorRenderer): void {
   if (ctx.world.state === 'title') return
+  const layer = ctx.frameOptions.aircraft
+  if (layer) illuminateBattle(ctx, layer)
 
   // 1. Opaque void cores for enemy Gravity Wells, Friendly Singularities & Boss Chassis (single alpha batch!).
   renderer.setBlendMode('alpha')
   const boss = ctx.world.expedition?.boss
+  if (!layer && ctx.world.drive.threat > 0.01) {
+    renderer.setColor('#02061b', 89 * ctx.world.drive.threat)
+    renderer.rectFill(-ctx.world.width * 0.5, -ctx.world.height * 0.5, ctx.world.width, ctx.world.height)
+  }
   if (boss && ctx.frameOptions.aircraft) ctx.fleet.boss(boss, ctx.bossEra, ctx.world.elapsed)
   else if (boss) {
     drawBossOpaqueMasks(renderer, boss)
@@ -470,10 +603,21 @@ export function renderCombatEntities(ctx: CombatRenderContext, renderer: VectorR
     drawWeaponPickupPlate(ctx, renderer, pickup)
   }
 
+  if (!ctx.frameOptions.aircraft && ctx.frameOptions.scenery && ctx.world.incomingShots.length) {
+    drawShotMasks(renderer, ctx.world.incomingShots, ctx.world.elapsed)
+  }
+
   // 2. All luminous vector geometry in additive mode -> crisp hot cores + full dual-level bloom!
   renderer.setBlendMode('additive')
   drawFlightEvent(renderer, ctx.world)
   if (boss) drawBoss(renderer, boss, ctx.world.elapsed, ctx.qualityTier, !!ctx.frameOptions.aircraft)
+  if (boss?.polarity) {
+    const x = boss.x, y = boss.y + boss.radius * 1.28
+    if (layer) layer.sprite(boss.polarity, x, y, 2)
+    renderer.setColor(polarityColor(boss.polarity), 240)
+    if (boss.polarity === 'azure') renderer.shockRing(x, y, 14, 3, 0.8)
+    else renderer.neonPolygon(POLY_4, x, y, 16, 0, 0.8)
+  }
   for (const hole of ctx.world.singularities) if (!hole.dead) drawSingularity(ctx, renderer, hole)
   for (const mine of ctx.world.mines) if (!mine.dead) drawMine(ctx, renderer, mine)
   for (const turret of ctx.world.turrets) if (!turret.dead) drawTurret(ctx, renderer, turret)
@@ -488,6 +632,7 @@ export function renderCombatEntities(ctx: CombatRenderContext, renderer: VectorR
     const spawnAlpha = enemy.spawnTimer > 0 ? 1 - enemy.spawnTimer / enemy.spawnGrace : 1
     drawEnemy(ctx, renderer, enemy, spawnAlpha)
   }
+  if (layer) ctx.effects.bursts.render(layer, ctx.compactArt, true)
   if (ctx.world.geoms.length) {
     const repairing = ctx.world.hullDamaged || !!ctx.world.build?.fault
     const salvage = !repairing && ctx.world.hasRefitAhead
@@ -524,7 +669,23 @@ export function renderCombatEntities(ctx: CombatRenderContext, renderer: VectorR
   drawSupport(ctx, renderer)
   if (ctx.world.player.alive) {
     drawPlayerShields(ctx, renderer)
-    drawPlayer(ctx, renderer)
+    const phase = transformationPhase(ctx.world.expedition)
+    const guns = ctx.world.guns
+    if (!ctx.world.expedition?.celebrationTimer) for (let i = 0; i < guns.podCount; i++) {
+      const pod = guns.pods[i]
+      if (layer) layer.sprite('port', pod.x, pod.y, 1.85, 0, 1, pod.angle)
+      else {
+        renderer.setColor('#64dfff')
+        renderer.neonPolygon(POLY_3, pod.x, pod.y, 10, pod.angle, 0.8)
+      }
+      if (pod.flash > 0) {
+        renderer.setColor(polarityColor(ctx.world.drive.polarity), 224 * pod.flash / 0.052)
+        const muzzle = 5 * ctx.unitsPerCssPixel
+        renderer.glowOrb(pod.x + muzzle * Math.cos(pod.angle), pod.y + muzzle * Math.sin(pod.angle), 14, 0.95, 0.26)
+      }
+    }
+    drawPlayer(ctx, renderer, phase === null ? 0 : wingFold(phase))
+    if (phase !== null) drawTransformation(renderer, ctx.world.player, phase, ctx.era, ctx.compactArt)
     if (ctx.world.aimTarget) drawAimReticle(ctx, renderer, ctx.world.aimTarget)
   }
 }
@@ -533,10 +694,27 @@ function weaponPickupHoverY(ctx: CombatRenderContext, pickup: WeaponPickup): num
   return pickup.y + Math.sin(ctx.time * 4.5 + pickup.age * 2.2) * 3.5 * ctx.unitsPerCssPixel
 }
 
+function pickupSpan(ctx: CombatRenderContext, pickup: WeaponPickup): number {
+  const pulse = 1 + Math.sin(ctx.time * 6.5 + pickup.age * 2.5) * 0.08
+  return Math.round(pickup.radius * pulse)
+}
+
 function drawWeaponPickupPlate(ctx: CombatRenderContext, renderer: VectorRenderer, pickup: WeaponPickup): void {
   const blink = pickup.life < 3 ? 0.35 + 0.65 * Math.abs(Math.sin(ctx.time * 18)) : 1
   const fade = (pickup.spawnTimer > 0 ? 1 - pickup.spawnTimer / 0.3 : 1) * blink
   const y = weaponPickupHoverY(ctx, pickup)
+  if (ctx.frameOptions.aircraft) {
+    // The opaque badge itself is in the atlas. Back the luminous brackets
+    // with separate dark keys, leaving the central pictogram unobstructed.
+    const span = pickupSpan(ctx, pickup)
+    const leg = Math.max(6, Math.round(pickup.radius * 0.4))
+    renderer.setColor(WEAPON_PICKUP_STYLE.plateFill, fade * 229)
+    for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) {
+      renderer.rectFill(pickup.x + sx * (span + 3), y + sy * (span + 3), -sx * (leg + 6), -sy * 10)
+      renderer.rectFill(pickup.x + sx * (span + 3), y + sy * (span - 7), -sx * 10, -sy * (leg - 4))
+    }
+    return
+  }
   const r = pickup.radius * 1.12
   renderer.setColor(WEAPON_PICKUP_STYLE.plateFill, Math.floor(fade * 238))
   renderer.disc(pickup.x, y, r, 16)
@@ -552,8 +730,25 @@ export function drawWeaponPickup(ctx: CombatRenderContext, renderer: VectorRende
   const x = pickup.x
   const y = weaponPickupHoverY(ctx, pickup)
   const radius = pickup.radius
-  const pulse = 1 + Math.sin(ctx.time * 6.5 + pickup.age * 2.5) * 0.08
   const alpha = Math.floor(fade * 250)
+
+  if (ctx.frameOptions.aircraft) {
+    const name = pickup.kind === 'split' ? 'cluster' : pickup.kind
+    ctx.fleet.sprite(name, x, y, Math.max(2, Math.round(radius * 0.143)), 0, fade)
+    // A four-corner reticle distinguishes collectible ordnance from live fire.
+    const leg = Math.max(6, Math.round(radius * 0.4))
+    const span = pickupSpan(ctx, pickup)
+    renderer.setColor(color, alpha)
+    for (let sx = -1; sx <= 1; sx += 2) for (let sy = -1; sy <= 1; sy += 2) {
+      renderer.rectFill(x + sx * span, y + sy * span, -sx * leg, -sy * 4)
+      renderer.rectFill(x + sx * span, y + sy * span, -sx * 4, -sy * leg)
+    }
+    renderer.setColor(WEAPON_PICKUP_STYLE.beaconLight, alpha)
+    const top = y + span + 8 + Math.round(Math.sin(ctx.world.elapsed * 6) * 2)
+    renderer.rectFill(x - 8, top + 4, 16, 4)
+    renderer.rectFill(x - 4, top, 8, 4)
+    return
+  }
 
   renderer.setColor(WEAPON_PICKUP_STYLE.beaconLight, Math.floor(fade * 115))
   renderer.spark(x, y + radius * 0.55, x, y + radius * 2.55, radius * 0.72, 0.75)
@@ -565,7 +760,7 @@ export function drawWeaponPickup(ctx: CombatRenderContext, renderer: VectorRende
   renderer.setColor(color, Math.floor(fade * 220))
   renderer.shockRing(x, y, radius * 0.84, 3.0 * scale, 0.8)
 
-  const box = radius * 1.32 * pulse
+  const box = pickupSpan(ctx, pickup) * 1.32
   const leg = radius * 0.42
   renderer.setWidth(2.4 * scale)
   renderer.setColor(WEAPON_PICKUP_STYLE.bracketColor, Math.floor(fade * 235))
@@ -693,10 +888,10 @@ function drawAimReticle(ctx: CombatRenderContext, renderer: VectorRenderer, targ
   const upgrades = ctx.world.expedition?.upgrades
   const distance = Math.hypot(target.x - ctx.world.player.x, target.y - ctx.world.player.y)
   const bonus = upgrades && ((upgrades.close && distance <= CLOSE_DISTANCE) || (upgrades.focus && distance >= FOCUS_DISTANCE))
-  const r = (22 + Math.sin(ctx.time * 12) * 2.5) * ctx.unitsPerCssPixel
+  const r = (ctx.world.drive.focus ? 14 : 16 + ctx.world.guns.bloom * 1.55) * ctx.unitsPerCssPixel
   const len = 7 * ctx.unitsPerCssPixel
   renderer.setWidth(2.6 * ctx.unitsPerCssPixel)
-  renderer.setColor(bonus ? COLORS.gold : COLORS.cyan, bonus ? 225 : 135)
+  renderer.setColor(distance <= RUSH_RANGE ? '#ff7746' : bonus ? COLORS.gold : COLORS.cyan, bonus || distance <= RUSH_RANGE ? 225 : 152)
   for (let corner = 0; corner < 4; corner += 1) {
     const a = corner * Math.PI * 0.5 + ctx.time * 1.6
     const cx = target.x + Math.cos(a) * r
@@ -726,7 +921,7 @@ function drawPlayerPath(renderer: VectorRenderer, flat: readonly number[], strok
   renderer.neonPolyline(rotateFlat(flat, player.x, player.y, player.angle, COMBAT_ART_SCALE), false, coreMix)
 }
 
-function drawPlayer(ctx: CombatRenderContext, renderer: VectorRenderer): void {
+function drawPlayer(ctx: CombatRenderContext, renderer: VectorRenderer, fold: number): void {
   const player = ctx.world.player
   const build = ctx.world.build
   ctx.frameOptions.aircraft?.engines(renderer, player, build?.frame, ctx.world.elapsed)
@@ -747,7 +942,7 @@ function drawPlayer(ctx: CombatRenderContext, renderer: VectorRenderer): void {
     ctx.flightArt.bank = build.slipBankTime > 0 ? build.slipSide * Math.sin(Math.PI * build.slipBankTime / SLIP_BANK_TIME) : 0
     ctx.flightArt.podAway = Boolean(build.pod)
     ctx.flightArt.muzzleFlash = build.muzzleFlash > 0
-    ctx.frameOptions.aircraft?.player(player, build.frame, ctx.flightArt.bank)
+    ctx.frameOptions.aircraft?.player(player, build.frame, ctx.flightArt.bank, fold)
     drawAirframe(renderer, player.x, player.y, player.angle, COMBAT_ART_SCALE,
       build.frame, build.fire, build.armor, build.plates, ctx.flightArt, build.mod, ctx.era, !!ctx.frameOptions.aircraft)
     renderer.setBlendMode('additive')
@@ -775,7 +970,7 @@ function drawPlayer(ctx: CombatRenderContext, renderer: VectorRenderer): void {
     return
   }
   if (ctx.frameOptions.aircraft) {
-    ctx.fleet.player(player, null, 0)
+    ctx.fleet.player(player, null, 0, fold)
     return
   }
   if (ctx.era <= PIXEL) {
@@ -791,7 +986,8 @@ function drawPlayer(ctx: CombatRenderContext, renderer: VectorRenderer): void {
   } else {
     renderer.setColor(ctx.era === STARDUST ? '#b16aff' : FIGHTER_GLOW_COLOR, 95)
     renderer.glowOrb(player.x, player.y, 28 * COMBAT_ART_SCALE, 0.2, 0.6)
-    renderer.setColor(ctx.era === STARDUST ? '#e4caff' : FIGHTER_HULL_COLOR, 255)
+    renderer.setColor(paintingFor(ctx.era)?.leading ??
+      (ctx.era === ACID ? ACID_LIME : ctx.era === STARDUST ? '#e4caff' : FIGHTER_HULL_COLOR), 255)
     drawPlayerPath(renderer, FIGHTER_OUTER_FLAT, FIGHTER_OUTER_STROKE, player, 0.92)
   }
   renderer.setColor(ctx.era === STARDUST ? BUILD_GOLD : FIGHTER_GLOW_COLOR, 245)
@@ -1124,13 +1320,19 @@ function drawEnemy(ctx: CombatRenderContext, renderer: VectorRenderer, enemy: En
     const fx = Math.cos(enemy.angle)
     const fy = Math.sin(enemy.angle)
     if (enemy.spawnTimer <= 0) {
-      const jet = radius * (1.7 + Math.sin(ctx.time * 52 + enemy.phase) * 0.45)
-      renderer.setPackedColor(PACKED_GOLD, alphaValue)
-      renderer.spark(enemy.x - fx * radius * 0.65, enemy.y - fy * radius * 0.65, enemy.x - fx * (radius * 0.65 + jet), enemy.y - fy * (radius * 0.65 + jet), 7.5, 0.94)
+      if (fleet && !ctx.compactArt) {
+        const aft = radius * 1.12
+        fleet.sprite('jet', enemy.x - fx * aft, enemy.y - fy * aft, radius * 0.09, ctx.world.elapsed, alpha, enemy.angle)
+      }
+      const jet = radius * (1.05 + Math.sin(ctx.world.elapsed * 52 + enemy.phase) * 0.19)
+      const base = radius * 0.99
+      renderer.setPackedColor(PACKED_GOLD, fleet ? alphaValue * 0.6 : alphaValue)
+      renderer.spark(enemy.x - fx * base, enemy.y - fy * base,
+        enemy.x - fx * (base + jet), enemy.y - fy * (base + jet), 6, 0.83)
     }
     renderer.setPackedColor(packedColor, alphaValue)
     if (!fleet) renderer.neonPolygon(ROCKET_HULL_FLAT, enemy.x, enemy.y, radius, enemy.angle, coreMix)
-    renderer.setPackedColor(PACKED_WHITE, (alphaValue * 0.9) | 0)
+    renderer.setPackedColor(PACKED_WHITE, alphaValue * (fleet ? 0.42 : 0.9))
     renderer.glowOrb(enemy.x + fx * radius * 0.7, enemy.y + fy * radius * 0.7, radius * 0.38, 0.35, 0.96)
   } else if (enemy.kind === 'mutator') {
     pathScratch.length = 20

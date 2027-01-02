@@ -15,6 +15,8 @@ export const COLORS = {
   gold: '#ffd34e'
 } as const
 
+export const PAPER_TEXT = { stock: '#fcf7e9', ink: '#19263c', warning: '#992a31' } as const
+
 export interface BackgroundTheme {
   readonly name: string
   readonly background: readonly [number, number, number]
@@ -37,7 +39,7 @@ export const TYPOGRAPHY = {
   displayLineHeight: 160,
   hudPrimary: 30,
   hudSecondary: 25,
-  prompt: 20,
+  prompt: 24,
   message: 36,
   lineHeightExtra: 4,
   outlineWidth: 1

@@ -1,6 +1,7 @@
 import { FORMATIONS } from './boss-run.ts'
 import type { BossBullet, BossFight, BossPart } from './boss-run.ts'
 import { COLORS } from './design-tokens.ts'
+import { polarityColor } from './combat-drive.ts'
 import type { VectorRenderer } from './renderer.ts'
 
 function makeRegular(sides: number, offset = 0): readonly number[] {
@@ -86,16 +87,20 @@ function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void 
       continue
     }
 
-    r.setColor(active ? COLORS.red : boss.color, active ? 135 : Math.floor(22 + pulse * 20))
-    r.setWidth(h.radius * 2)
+    const laser = shape === 'band' && boss.kind !== 'lance'
+    const radius = boss.beamRadius(h)
+    const tint = laser ? '#ff362c' : boss.color
+    const fixed = laser && boss.latched
+    r.setColor(active ? COLORS.red : tint, active ? 148 : fixed ? 81 : Math.floor(22 + pulse * 20))
+    r.setWidth(radius * 2)
     r.segment(h.ax, h.ay, h.bx, h.by)
 
     const ux = dx / length
     const uy = dy / length
-    const nx = -uy * h.radius
-    const ny = ux * h.radius
-    r.setWidth(active ? 3.8 : 2.2)
-    r.setColor(active ? COLORS.white : boss.color, active ? 250 : Math.floor(145 + pulse * 95))
+    const nx = -uy * radius
+    const ny = ux * radius
+    r.setWidth(active ? Math.min(3.8, radius) : fixed ? 4.5 : 2.2)
+    r.setColor(active ? COLORS.white : tint, active || fixed ? 250 : Math.floor(145 + pulse * 95))
     r.neonSegment(h.ax + nx, h.ay + ny, h.bx + nx, h.by + ny, active ? 0.95 : 0.72)
     r.neonSegment(h.ax - nx, h.ay - ny, h.bx - nx, h.by - ny, active ? 0.95 : 0.72)
 
@@ -122,10 +127,23 @@ function drawHazards(r: VectorRenderer, boss: BossFight, elapsed: number): void 
         r.neonSegment(backX + uy * wing, backY - ux * wing, tipX, tipY, 0.85)
       }
     } else if (shape === 'band') {
-      r.setWidth(active ? h.radius * 0.52 : 1.6 + (1 - countdown) * 3.2)
-      r.setColor(active ? COLORS.white : COLORS.cyan, active ? 245 : Math.floor(85 + (1 - countdown) * 145))
+      r.setWidth(active ? Math.max(1, radius * 0.56) : fixed ? 4 : laser ? 2.4 : 1.6 + (1 - countdown) * 3.2)
+      r.setColor(active || fixed ? COLORS.white : laser ? '#ff5b39' : COLORS.cyan, active || fixed ? 245 : Math.floor(128 + (1 - countdown) * 118))
       r.neonSegment(h.ax, h.ay, h.bx, h.by, active ? 0.98 : 0.78)
     }
+  }
+}
+
+// Silhouette under the luminous shot, sharing its rotation. A round black
+// disc behind a dart can look like an extra pickup over a bright landscape.
+export function drawShotMasks(r: VectorRenderer, bullets: readonly BossBullet[], elapsed: number): void {
+  r.setColor('#190d22', 196)
+  for (const b of bullets) {
+    if (b.dead) continue
+    if (b.shape === 'dart') r.polygon(TRI_POLY, b.x, b.y, b.radius * 1.84, b.angle, true, false)
+    else if (b.shape === 'diamond') r.polygon(DIAMOND_POLY, b.x, b.y, b.radius * 1.62, b.angle + elapsed * 4, true, false)
+    else if (b.shape === 'hex') r.polygon(HEX_POLY, b.x, b.y, b.radius * 1.5, elapsed * 3, true, false)
+    else r.disc(b.x, b.y, b.radius * 1.42, 10)
   }
 }
 
@@ -134,7 +152,7 @@ export function drawBossBullets(r: VectorRenderer, bullets: readonly BossBullet[
     if (b.dead) continue
     // A saturated ember without the pickup's white star flare. The direct
     // renderer uses the same red as a solid disc, both paths retain one core.
-    r.setColor('#ff321e', 255)
+    r.setColor(b.polarity ? polarityColor(b.polarity) : '#ff321e', 255)
     r.glowOrb(b.x, b.y, b.radius * 1.9, 0, 0.035)
     r.setWidth(2.8)
     r.setColor('#fff1db', 255)

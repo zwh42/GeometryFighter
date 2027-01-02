@@ -103,7 +103,7 @@ test('visual primitives consume the documented design tokens', function () {
   })
   assert.deepEqual(TYPOGRAPHY, {
     display: 40, displayLineHeight: 160, hudPrimary: 30, hudSecondary: 25,
-    prompt: 20, message: 36, lineHeightExtra: 4, outlineWidth: 1
+    prompt: 24, message: 36, lineHeightExtra: 4, outlineWidth: 1
   })
   assert.deepEqual(TOUCH, {
     travel: 34, ringRadius: 42, knobRadius: 15, deadZone: 2.5, responseSpan: 22,
@@ -756,7 +756,7 @@ test('WeChat boot loads the arcade faces and gives the friend canvas its registe
     'fonts/ChakraPetch-BoldItalic.ttf': 'Arcade Title',
     'fonts/PixelifySans-SemiBold.ttf': 'Arcade Body',
     'fonts/VT323-Regular.ttf': 'Arcade Digits',
-    'fonts/NotoSansSC-Game-Bold.ttf': 'Game Han'
+    'fonts/NovaPixelSC.ttf': 'Game Han'
   }
   globalThis.wx = {
     createCanvas: function () { return new FakeWxCanvas() },

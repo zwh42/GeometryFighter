@@ -195,4 +195,74 @@ function rotor(p, role) {
   p.rim(ink)
 }
 
-module.exports = { fighter, fortress, rotor, shell, steel, red, ochre, glass }
+// Deck aircraft with twin booms or a flying-wing planform. Maintain the
+// carrier's port-side highlights, yellow glass and red recognition bands.
+function squadron(p, role, series) {
+  const count = { spinner: 4, wanderer: 3, mine: 6 }[role]
+  const boom = series === 1, heavy = role === 'shield' || role === 'dive'
+  const hull = role === 'mine' ? red : heavy || role === 'wanderer' ? ochre
+    : role === 'flanker' || role === 'interceptor' ? slate : sea
+  if (count) {
+    for (let i = 0; i < count; i++) {
+      const angle = (i + (boom ? 0.5 : 0)) * Math.PI * 2 / count
+      const c = Math.cos(angle), s = Math.sin(angle)
+      const pt = (x, y) => [x*c - y*s, x*s + y*c]
+      if (boom) {
+        p.line(iron, 12, 0, 0, ...pt(30, 0))
+        p.line(ice, 3, 0, 0, ...pt(30, 0))
+        p.oval(ink, ...pt(31, 0), 13)
+        p.ring(hull[4], 5, ...pt(31, 0), 9)
+        p.line(ice, 2, ...pt(27, -4), ...pt(35, 4))
+        p.oval(ochre[4], ...pt(31, 0), 3)
+      } else {
+        p.poly(hull[2], ...pt(8, -4), ...pt(29, -15), ...pt(43, -7), ...pt(43, 7), ...pt(8, 5))
+        p.poly(hull[4], ...pt(8, -4), ...pt(29, -15), ...pt(43, -7), ...pt(29, -4))
+        p.line(white, 2, ...pt(30, -14), ...pt(41, -7))
+        p.line(red[4], 5, ...pt(36, -9), ...pt(33, 5))
+      }
+    }
+    shell(p, 0, steel, -18, 4, -11, 16, 8, 18, 19, 6)
+    p.oval(ink, 0, 0, 12)
+    p.oval(hull[4], 0, 0, 9)
+    p.oval(ochre[5], -2, -2, 5)
+  } else {
+    // Nose, span, wingtip height, tail height and engine separation.
+    const decks = {
+      scout: [[-24,42,-3,27,21],[-32,43,17,19,12]],
+      flanker: [[-25,45,9,21,29],[-20,45,-28,16,19]],
+      dive: [[-36,30,8,34,16],[-32,34,-10,25,14]],
+      interceptor: [[-45,27,16,26,16],[-43,41,18,28,12]],
+      weaver: [[-19,43,-11,34,27],[-17,43,4,22,31]],
+      shield: [[-30,43,-15,22,24],[-26,44,-4,24,17]],
+      serpent: [[-40,25,-9,16,16]]
+    }
+    const [nose, span, tip, tail, pod] = decks[role][series-1]
+    const root = nose * (boom ? 0.41 : 0.75)
+    p.mirror(side => {
+      const end = tip + (boom ? 11 : 8)
+      p.poly(hull[side < 0 ? 4 : 3], 3, root, span, tip, span - 2, end, 4, boom ? 12 : tail)
+      p.poly(hull[2], 4, 3, span - 2, end - 3, span - 2, end, 4, boom ? 12 : tail)
+      p.line(ice, 2.3, 4, root, span, tip)
+      p.line(red[4], 5, span - 6, tip, span - 8, end - 1)
+      if (boom) {
+        p.line(iron, 7, 0, tail, pod + 4, tail)
+        p.line(ice, 2, 0, tail - 3, pod + 4, tail - 3)
+        const y = role === 'serpent' ? -35 : Math.min(-14, tip - 9)
+        shell(p, pod, hull, y, 1, y + 11, 7, 4, 7, tail, 3, tail + 7, 1)
+        p.rect(ink, pod - 5, y + 9, 10, 6)
+        p.rect(ochre[4], pod - 4, y + 8, 8, 2)
+        p.rect(red[4], pod - 4, tail - 2, 8, 4)
+      } else {
+        jet(p, pod, -7, heavy ? 8 : 6, tail + 7, steel, false)
+        if (role === 'weaver' || role === 'flanker') rack(p, span - 5, tip - 12, 1.2, red)
+      }
+    })
+    const r = heavy ? 15 : boom ? 9 : 12
+    shell(p, 0, hull, nose, 0, -10, r, 7, r, boom ? 20 : tail, 3)
+    canopy(p, 0, Math.max(nose + 6, -25), r * 0.65, 20, ochre)
+    if (!boom) p.rect(red[4], -3, 6, 6, 10)
+  }
+  p.rim(ink)
+}
+
+module.exports = { fighter, fortress, rotor, squadron, shell, steel, red, ochre, glass }

@@ -18,7 +18,7 @@ function roles(role, pilot, boss) {
 
 // Each polygon fans out from a raised ridge point. Its triangles are lit
 // according to their object-space normals under a single fixed light.
-function facets(p, role, pilot, boss) {
+function facets(p, role, pilot, boss, series) {
   const { wide, twin, dart, heavy, blades } = roles(role, pilot, boss)
   const frost = [0x142452, 0x294f89, 0x518bce, 0x82b8e2, 0xcde8f3, white]
   const fire = [0x471839, 0xa42b56, 0xde4f54, 0xff925d, 0xffc76a, 0xffebb0]
@@ -35,7 +35,53 @@ function facets(p, role, pilot, boss) {
       p.poly(material[k], x, y, a, b, c, d)
     }
   }
-  if (blades) {
+  if (series && blades) {
+    radial(blades, pt => {
+      if (series === 1) {
+        panel(trim, ...pt(21, 0), 9, ...pt(4, -7), ...pt(24, -8), ...pt(45, 0), ...pt(24, 8), ...pt(4, 7))
+        panel(shell, ...pt(29, 0), 14, ...pt(16, 0), ...pt(28, -12), ...pt(38, 0), ...pt(28, 12))
+      } else {
+        panel(shell, ...pt(25, -8), 12, ...pt(4, -5), ...pt(30, -23), ...pt(41, -6), ...pt(33, 10), ...pt(4, 5))
+        p.line(white, 3, ...pt(30, -20), ...pt(38, -6))
+      }
+      p.line(orange, 5, ...pt(6, 0), ...pt(22, 0))
+    })
+    p.oval(night, 0, 0, 12)
+    panel(series === 1 ? fire : poison, -2, -5, 12, -14, 0, 0, -14, 14, 0, 0, 14)
+    p.oval(white, -3, -4, 4)
+  } else if (series) {
+    // Ridge height is independent of wing sweep. The second squadron
+    // carries outboard fins, the third carries split inner keels.
+    const profiles = {
+      scout: [[-23,16,42,-15,29,25],[-39,14,31,16,17,38]],
+      flanker: [[-18,12,44,5,40,16],[-20,15,42,-26,28,14]],
+      dive: [[-43,15,21,-19,30,27],[-36,19,35,19,32,32]],
+      interceptor: [[-46,10,22,29,11,22],[-43,10,34,6,29,24]],
+      weaver: [[-16,13,42,-8,35,11],[-22,11,29,-36,32,20]],
+      shield: [[-28,21,40,-17,38,12],[-23,18,42,-6,32,30]],
+      serpent: [[-37,14,29,-17,22,12]]
+    }
+    const [nose, waist, tip, lead, heel, tail] = profiles[role][series-1]
+    p.mirror(() => {
+      const x = (tip + heel) * 0.34, y = (lead + tail) * 0.34
+      panel(shell, x, y, 15, 4, -13, tip, lead, heel, tail, 4, 17)
+      p.line(white, 1.8, 6, -13, tip, lead)
+      if (series === 1) {
+        const start = role === 'weaver' ? -36 : lead - 15
+        panel(trim, heel - 3, y, 12, tip - 5, start, tip + 1, lead + 6, heel, tail + 9, x - 3, y)
+        p.line(yellow, 3, tip - 5, start, tip - 2, lead)
+      } else {
+        panel(trim, 14, 12, 12, 12, -9, 24, 20, 8, 35, 3, 18)
+        p.line(night, 3, 11, -7, 24, 19)
+      }
+      if (heavy) panel(fire, 15, -10, 10, 4, -8, 18, -27, 30, -8, 13, 6)
+      if (role === 'serpent') p.poly(yellow, 10, -15, 16, -42, 19, -11)
+    })
+    panel(series === 1 ? trim : shell, 0, -3, 22, 0, nose, waist, -4, 0, 30, -waist, -4)
+    p.poly(night, 0, -16, 9, 0, 0, 12, -9, 0)
+    p.poly(orange, 0, -12, 5, 0, 0, 8, -5, 0)
+    p.line(white, 3, 0, -10, -2, -3)
+  } else if (blades) {
     radial(blades, (pt) => {
       panel(shell, ...pt(23, 1), 11, ...pt(4, 0), ...pt(23, -12), ...pt(45, -4), ...pt(29, 14))
       p.line(yellow, 2, ...pt(30, -8), ...pt(43, -4))
@@ -90,7 +136,7 @@ function radial(n, draw) {
   }
 }
 
-function neon(p, role, pilot, boss) {
+function neon(p, role, pilot, boss, series) {
   const { wide, twin, dart, heavy, blades } = roles(role, pilot, boss)
   const tint = pilot ? cyan : wide || blades === 4 ? yellow : dart || twin ? 0xff633a : pink
   const halo = pilot ? blue : tint === pink ? amethyst : ruby
@@ -101,7 +147,40 @@ function neon(p, role, pilot, boss) {
     p.line(tint, 3.7, ...v)
     p.line(trim, 1.4, ...v)
   }
-  if (blades) {
+  if (series && blades) {
+    radial(blades, pt => {
+      if (series === 1) {
+        track(...pt(11, 0), ...pt(27, -13), ...pt(42, 0), ...pt(27, 13), ...pt(11, 0))
+        p.oval(white, ...pt(28, 0), 4)
+      } else {
+        track(...pt(8, 0), ...pt(33, 0), ...pt(33, -11), ...pt(41, 0), ...pt(33, 11), ...pt(33, 0))
+        p.line(tint, 4, ...pt(19, -8), ...pt(19, 8))
+      }
+    })
+  } else if (series) {
+    // One continuous tube per side with visible breaks at the wingtips.
+    const tracks = {
+      scout: [[5,-12,20,-23,37,-7,26,18,11,16],[11,-7,29,4,42,-5,34,18,3,29]],
+      flanker: [[0,-22,42,-4,33,10,15,8],[5,14,35,-23,43,-17,31,7,9,23]],
+      dive: [[4,-36,23,-8,20,25,11,36,7,12],[9,-28,30,4,30,21,19,13,9,28]],
+      interceptor: [[0,-43,16,2,28,31,8,18],[11,-33,11,-3,30,18,14,34,5,16]],
+      weaver: [[6,-14,21,-26,40,-11,27,18,38,29],[8,-3,32,-27,39,-7,23,12,31,33,9,19]],
+      shield: [[0,-29,25,-23,39,2,27,24,10,24],[12,-15,28,-29,39,-18,34,13,10,31]],
+      serpent: [[9,-37,25,-12,24,3,4,29]]
+    }
+    const path = tracks[role][series - 1]
+    p.mirror(() => {
+      p.poly(glass, 0, -10, ...path, 0, 14)
+      track(...path)
+      if (series === 1) {
+        p.line(tint, 5, 5, -9, 13, 1, 7, 11)
+        p.line(white, 2, 5, -9, 13, 1)
+      } else {
+        track(1, -24, 6, -17, 6, 3)
+        p.oval(trim, 20, 5, 3)
+      }
+    })
+  } else if (blades) {
     radial(blades, pt => {
       track(...pt(7, -6), ...pt(21, -12), ...pt(42, -4), ...pt(29, 13))
       p.line(trim, 3, ...pt(19, 0), ...pt(30, 1))
@@ -125,7 +204,10 @@ function neon(p, role, pilot, boss) {
       if (pilot) p.line(ice, 3, 7, 23, 9, 34)
     })
   }
-  if (boss || blades || heavy) {
+  if (series && blades) {
+    p.oval(night, 0, 0, 11)
+    p.ring(trim, 3, 0, 0, 11)
+  } else if (boss || blades || (heavy && !series)) {
     p.oval(night, 0, 0, 16)
     p.ring(halo, 6, 0, 0, 16)
     p.ring(trim, 2.5, 0, 0, 16)
@@ -136,7 +218,7 @@ function neon(p, role, pilot, boss) {
   p.rim(night)
 }
 
-function stardust(p, role, pilot, boss) {
+function stardust(p, role, pilot, boss, series) {
   const { wide, twin, dart, heavy, blades } = roles(role, pilot, boss)
   const edge = pilot ? 0xffecac : boss ? yellow : candy
   const deep = pilot ? amethyst : wide || twin ? 0x095563 : plum
@@ -167,7 +249,46 @@ function stardust(p, role, pilot, boss) {
     p.line(edge, 2.6, ...outer)
     p.line(light, 1.9, ...ridge)
   }
-  if (blades) {
+  if (series && blades) {
+    radial(blades, pt => {
+      if (series === 1) {
+        vane(...pt(1, 0), ...pt(26, 7), ...pt(38, 0), 7)
+        jewel(...pt(34, 0), 8)
+      } else {
+        vane(...pt(6, 0), ...pt(49, 21), ...pt(34, -13), 9)
+        p.line(lilac, 2, ...pt(9, -4), ...pt(24, -11))
+      }
+    })
+  } else if (series) {
+    // Choose the leading and trailing petals separately. Some silhouettes
+    // curl in like a bud, others open into a pair of long swallowtails.
+    const petals = {
+      scout: [[35,-24,16,32],[40,6,32,21]],
+      flanker: [[45,2,28,24],[42,-30,43,-7]],
+      dive: [[24,-34,26,27],[14,-35,33,39]],
+      interceptor: [[12,-43,26,34],[24,-25,11,41]],
+      weaver: [[28,-32,40,26],[43,-16,21,40]],
+      shield: [[43,-11,37,18],[29,-25,39,15]],
+      serpent: [[16,-39,21,14]]
+    }
+    const [x, y, tx, ty] = petals[role][series-1]
+    p.mirror(() => {
+      if (series === 1) {
+        vane(0, 3, x + 14, 16, x, y, 11)
+        vane(0, 6, tx, 3, tx, ty, 7)
+        jewel(x * 0.88, y * 0.53 + 5, 6)
+      } else {
+        vane(3, -5, 23, y - 12, x, y, 7)
+        vane(2, 4, tx + 15, -5, tx, ty, 10)
+        jewel(14, 12, 5)
+      }
+      if (heavy) vane(0, 1, 7, -30, 31, -29, 7)
+    })
+    const spike = dart ? -43 : role === 'serpent' ? -29 : -22
+    p.poly(lilac, 0, spike, 9, 0, 0, 33, -9, 0)
+    p.poly(white, 0, spike, 0, 28, -6, 0)
+    if (series === 1) jewel(0, 22, 5)
+  } else if (blades) {
     radial(blades, pt => vane(...pt(3, 0), ...pt(21, -17), ...pt(42, 3), 9))
   } else {
     p.mirror(() => {

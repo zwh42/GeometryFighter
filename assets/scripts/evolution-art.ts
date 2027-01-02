@@ -126,9 +126,6 @@ export function previewFrame(r: VectorRenderer, b: AirframeBuild, i: number, x: 
   const motion = Math.sin(phase * Math.PI * 2)
   const sx = x + (frame === 'shear' ? motion * span * 0.28 : 0)
   const sy = y - span * (frame === 'relay' ? 0.13 + 0.35 * Math.cos(phase * Math.PI * 2) : 0.26)
-  r.setColor('#345968', 150)
-  r.setWidth(1.3)
-  r.ring(x, y, span, 36)
   fleet?.preview(sx, sy, Math.PI / 2, frame, 1.47 * unit)
   drawAirframe(r, sx, sy, Math.PI / 2, 1.47 * unit, frame, b.fire + Number(i === 0), b.armor + Number(i === 1),
     b.plates + Number(i === 1), undefined, mod, undefined, !!fleet)

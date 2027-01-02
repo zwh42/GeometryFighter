@@ -36,7 +36,9 @@ export const INSTANCE_RING_MODE = 0xff000000
 export const INSTANCE_CORNER_VERTICES: readonly number[] = [-1, -1, 1, -1, 1, 1, -1, 1]
 export const INSTANCE_CORNER_INDICES: readonly number[] = [0, 1, 2, 0, 2, 3]
 
-export type BlendMode = 'alpha' | 'additive'
+// Overlay uses normal alpha while keeping the original signal colors on
+// paper. The layer still shares the world geometry upload and camera.
+export type BlendMode = 'alpha' | 'additive' | 'overlay'
 
 export interface DrawBatch {
   blendMode: BlendMode
@@ -365,7 +367,8 @@ export class VectorRenderer {
     pg2: Uint8Array,
     pb2: Uint8Array,
     time: number,
-    tailFactor: number
+    tailFactor: number,
+    brightness = 1
   ): void {
     if (count <= 0) return
     const twBase = time * 6.047887837492023 // 38 / (2 * PI)
@@ -398,7 +401,7 @@ export class VectorRenderer {
         }
         const speedBoost = speed < 197.2 ? 0.42 + speed * (1 / 340) : 1
         const lifeBoost = ratio < 0.689655 ? ratio * 1.45 : 1
-        const alpha = ((lifeBoost * speedBoost * twinkle * 245) | 0) * (1 / 255)
+        const alpha = ((lifeBoost * speedBoost * twinkle * 245 * brightness) | 0) * (1 / 255)
         const x = px[i]
         const y = py[i]
         let stretch = speed * tailFactor
@@ -464,7 +467,7 @@ export class VectorRenderer {
       }
       const speedBoost = speed < 197.2 ? 0.42 + speed * (1 / 340) : 1
       const lifeBoost = ratio < 0.689655 ? ratio * 1.45 : 1
-      const alpha = ((lifeBoost * speedBoost * twinkle * 245) | 0) * (1 / 255)
+      const alpha = ((lifeBoost * speedBoost * twinkle * 245 * brightness) | 0) * (1 / 255)
       const x = px[i]
       const y = py[i]
       let stretch = speed * tailFactor

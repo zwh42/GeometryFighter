@@ -2,12 +2,12 @@ import { SoundClip, explosionSamples, shotSamples } from './combat-audio.ts'
 
 const PENTATONIC = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98, 1760, 2093]
 
-function sound(ms: number, volume: number, gapMs: number, compose: (clip: SoundClip, step: number) => void, steps = 1) {
+function sound(ms: number, volume: number, gapMs: number, compose: (clip: SoundClip, step: number, take: number) => void, steps = 1, takes = 1) {
   return {
-    volume, cooldown: gapMs / 1000, steps,
-    render(step: number) {
+    volume, cooldown: gapMs / 1000, steps, takes,
+    render(step: number, take = 0) {
       const clip = new SoundClip(ms)
-      compose(clip, step)
+      compose(clip, step, take)
       return clip.finish()
     }
   }
@@ -16,60 +16,64 @@ function sound(ms: number, volume: number, gapMs: number, compose: (clip: SoundC
 // Ascending priority when multiple pellets land on the same frame.
 export const IMPACT = { hull: 0, armor: 1, core: 2, pierce: 3 } as const
 
-// Separate a very short fracture from the sound of the material behind it.
-// The exit crack is reserved for a projectile that actually kept travelling.
+const ROUNDS = ['roundA', 'roundB', 'roundC'] as const
+
+// The pressure front carries the rhythm. The much quieter return of the
+// breech moves earlier as the salvo interval falls from 88 to 56 ms.
+function cannon(c: SoundClip, tier: number, take: number): void {
+  const speed = 1.13 - tier * 0.082
+  c.fragment(ROUNDS[take], 0, 108, speed, 2.04 + 0.05 * tier)
+  c.noise(0, 16, 1020, 4900, 1.01, 0.5)
+  c.plume(0, 52, 3470, 694, 0.93, 1)
+  c.fragment('plate', 0, 34, 0.67 + 0.04 * take, 0.63 - 0.055 * tier)
+  c.ion(1, 37, 1140 - 123 * tier, 463 - 56 * tier, 1.43, 1.6, 0.245, 1.4)
+  c.sweep(0, 81, 318 - tier * 25, 119 - tier * 9, 0.43, 1.3)
+  c.fragment('latch', 33 - tier * 4, 42, 0.73 + 0.042 * take, 0.43)
+  if (tier > 0) c.fragment('puncture', 5 + tier, 48, 1.21 - tier * 0.094, 0.23 + 0.085 * tier)
+  if (tier >= 2) c.fragment('flak', 2, 76, 1.37 - tier * 0.074, 0.16 * tier)
+  if (tier >= 3) c.drive(2, 96, 155, 79, 24, 0.12 + 0.04 * tier, 0.09)
+}
+
+// Contact is immediate. Only an actual pass-through earns a second crack.
 function impact(c: SoundClip, surface: number): void {
-  c.noise(0, 21, 1260, 6700, 2.3, 0.25)
-  c.fragment('snap', 0, 27, 1.41, 0.82)
-  c.ion(0, 34, 2110, 571, 1.73, 2.7, 0.47, 0.4)
-  c.sweep(1, 85, 582, 141, 0.66, 0.8)
+  c.noise(0, 14, 1450, 5950, 1.1, 0.24)
+  c.sweep(0, 51, 688, 212, 0.41, 0.65)
   if (surface === IMPACT.armor) {
-    // Hard plate: uneven overtones and a much shorter, damped recoil.
-    c.fragment('blade', 3, 76, 1.22, 0.52)
-    c.sweep(2, 102, 1770, 1691, 0.32)
-    c.sweep(6, 73, 3240, 3081, 0.27)
-    c.sweep(8, 96, 708, 582, 0.26)
+    c.fragment('plate', 0, 101, 0.84, 1.52)
+    c.fragment('latch', 1, 58, 0.86, 0.79)
+    c.sweep(2, 117, 1620, 1563, 0.28)
+    c.sweep(5, 84, 993, 940, 0.17)
   } else if (surface === IMPACT.core) {
-    // Exposed reactor: a bright current arcs up behind the first puncture.
-    c.ion(4, 96, 1200, 1840, 1.77, 3.7, 0.32, 2)
-    c.sweep(8, 88, 1890, 2370, 0.17, 4)
-    c.noise(11, 69, 1130, 4640, 1.23, 1.2)
-    c.plume(2, 103, 3590, 912, 0.85, 4)
+    c.fragment('splinter', 0, 84, 0.94, 1.37)
+    c.fragment('puncture', 0, 49, 1.15, 0.82)
+    c.ion(5, 113, 970, 2030, 1.48, 1.4, 0.49, 4)
+    c.bell(11, 112, 1567.98, 0.26)
   } else if (surface === IMPACT.pierce) {
-    c.fragment('shard', 4, 103, 1.21, 0.47)
-    c.noise(24, 46, 681, 4650, 1.36, 0.45)
-    c.sweep(25, 101, 2840, 547, 0.54)
-    c.sweep(26, 94, 395, 112, 0.57)
-    c.plume(24, 120, 4350, 531, 0.68, 7)
+    c.fragment('puncture', 0, 58, 1.22, 1.46)
+    c.fragment('latch', 24, 75, 1.17, 1.55)
+    c.fragment('splinter', 25, 68, 0.82, 0.93)
+    c.sweep(25, 72, 1190, 362, 0.49)
+    c.plume(24, 95, 4800, 530, 0.82, 2)
   } else {
-    c.fragment('shard', 1, 67, 1.17, 0.53)
-    c.sweep(7, 58, 2560, 1620, 0.26)
-    c.plume(4, 96, 4960, 673, 0.88, 3)
+    c.fragment('puncture', 0, 90, 1.09, 1.82)
+    c.fragment('splinter', 6, 66, 0.79, 1.05)
+    c.sweep(3, 67, 2210, 962, 0.32, 1)
+    c.plume(0, 83, 3650, 865, 0.86, 2)
   }
-  c.hull(14, 0.15)
 }
 
 function blast(size: number) {
-  return sound(440 + 20 * size, 0.064 + size * 0.008, 55, c => {
-    // A small hull vents once. Larger ships rupture a second time after
-    // the initial shock, then spin down through a deeper band.
-    c.texture(size === 2 ? 'reactor' : 'rupture', 0, 0.77)
-    c.sample(4, explosionSamples(size), 0.32)
-    c.fragment('blade', 0, 220 + size * 80, 1.34 - size * 0.31, 0.7)
-    c.sweep(0, 236, 277 - size * 41, 74 - size * 12, 0.99, 2)
-    c.plume(2, 357 + 54 * size, 3210 - size * 640, 138, 1.45, 9)
-    c.drive(7, 327 + size * 54, 131 - size * 17, 58 - size * 9, 21, 0.57)
-    if (size > 0) {
-      c.fragment('shard', 61, 265, 0.67, 0.55)
-      c.sweep(79, 311, 181, 64, 0.59, 3)
-      c.plume(71, 341, 1540, 108, 1.09, 14)
-    }
-    if (size === 2) {
-      c.fragment('howl', 125, 343, 0.61, 0.6)
-      c.ion(143, 313, 148, 44, 1.91, 2.2, 0.64, 5)
-    }
-    c.hull(43 + size * 11, 0.19)
-  })
+  return sound(410 + 40 * size, 0.064 + size * 0.008, 55, (c, _, take) => {
+    // The hit has the first few ms to itself, even on a one-shot kill.
+    const start = 13 + take * 2
+    const rate = [1, 1.09, 0.94][take]
+    c.fragment('flak', start, 161 + 18 * size, rate * (1.4 - size * 0.2), 0.78)
+    c.fragment('fire', start + 2, 126 + size * 85, rate * (1.28 - size * 0.17), 0.88)
+    c.fragment('debris', start + 24 + take * 19, 210 + size * 62, 1.37 - size * 0.24, 0.96)
+    c.sweep(start, 129 + size * 45, 226 - 36 * size, 78 - 11 * size, 0.46, 3)
+    if (size > 0) c.fragment('blast', 71 + 13 * take, 148 + size * 86, rate * (1.69 - 0.31 * size), size * 0.66)
+    if (size === 2) c.fragment('fire', 185 + take * 16, 278, 1.31, 0.61)
+  }, 1, 3)
 }
 
 function alarm(c: SoundClip, start: number, hz: number): void {
@@ -83,57 +87,83 @@ function alarm(c: SoundClip, start: number, hz: number): void {
 
 // Duration (ms), linear gain, minimum retrigger interval (ms), layers, variant count.
 export const SOUND_BANK = {
-  // Start the electrical snap on the muzzle flash. The paired plasma
-  // sweeps separate as the cannon grows, over a short, low recoil pulse.
-  bullet: sound(180, 0.055, 40, (c, tier) => {
-    const pitch = 1 - tier * 0.085
-    c.texture('cannon', 0, 0.51)
-    c.sample(0, shotSamples(tier), 0.23)
-    c.noise(0, 16, 1000, 5200, 1.25, 0.35)
-    c.ion(0, 29, 430, 1910, 1.59, 2.7, 0.69, 0.5)
-    c.sweep(1, 153, 345 - tier * 39, 88 - tier * 7, 0.95, 2)
-    c.drive(4, 129, 177 - tier * 15, 72, 19, 0.41 + tier * 0.095, 0.059)
-    c.drive(2, 113, 1050 * pitch, 79, 31, 0.54, 0.093)
-    c.ion(3, 134, 1870 * pitch, 132, 1.52, 1.59, 0.73, 6)
-    c.plume(2, 114, 4170, 261, 1.15, 4)
-    if (tier >= 2) c.ion(9, 113, 683, 115, 2.41, 2.45, 0.52)
-    if (tier >= 3) c.fragment('blade', 4, 89, 0.86, 0.27 + (tier - 3) * 0.18)
-    c.hull(33, 0.2)
-  }, 5),
+  latchBeam: sound(128, 0.072, 110, c => {
+    c.fragment('latch', 0, 78, 1.55, 1.1)
+    c.sweep(0, 66, 1020, 1920, 0.46, 1.2)
+    c.bell(42, 79, 1864.66, 0.52)
+  }),
+  pulse: sound(564, 0.088, 260, (c, rescue) => {
+    c.fragment('plate', 0, 126, 0.72, 1.25)
+    c.ion(2, 358, 120, 1060, 1.45, 1.28, 0.52, 6)
+    c.sweep(0, 475, 198, 44, 1, 2)
+    c.plume(36, 460, 4240, 210, 0.97, 48)
+    c.bell(167, 359, rescue ? 1046.5 : 784, 0.33)
+    if (rescue) c.bell(238, 310, 1567.98, 0.37)
+  }, 2),
+  lastChance: sound(117, 0.081, 250, c => {
+    c.fragment('latch', 0, 58, 0.6, 1)
+    c.sweep(1, 111, 538, 64, 0.8, 1.4)
+  }),
+  ready: sound(258, 0.053, 180, c => {
+    c.bell(0, 190, 587.33, 0.54)
+    c.bell(60, 184, 1174.66, 0.71)
+  }),
+  crystal: sound(126, 0.034, 38, (c, step) => {
+    c.bell(0, 124, PENTATONIC[step + 2], 0.64)
+    c.bell(12, 90, PENTATONIC[step + 2] * 1.5, 0.2)
+  }, 8),
+  flip: sound(113, 0.028, 128, (c, focus) => {
+    c.sweep(0, 95, focus ? 510 : 957, focus ? 957 : 510, 0.57)
+    c.fragment('latch', 0, 42, 1.32, 0.54)
+  }, 2),
+  absorb: sound(152, 0.042, 68, c => {
+    c.ion(0, 142, 1364, 398, 1.6, 1.75, 0.68, 2)
+    c.bell(11, 143, 1318.51, 0.34)
+  }),
+  graze: sound(182, 0.043, 78, (c, perfect) => {
+    c.fragment('zip', 0, 143, perfect ? 0.67 : 1.08, 1.15)
+    c.plume(0, 143, 3960, 1270, 0.75, 35)
+    c.sweep(2, 135, 1460, perfect ? 390 : 970, 0.38)
+  }, 2),
+  bullet: sound(164, 0.055, 40, cannon, 5, ROUNDS.length),
   missile: sound(316, 0.059, 76, c => {
-    c.fragment('snap', 0, 89, 0.76, 0.86)
-    c.fragment('pass', 16, 300, 1.47, 0.81)
-    c.texture('thrust', 0, 0.77)
-    c.plume(13, 301, 3690, 419, 1.18, 38)
-    c.drive(1, 241, 91, 312, 24, 0.48, 0.31)
-    c.sweep(0, 104, 356, 92, 0.65)
+    c.fragment('latch', 0, 70, 0.87, 1.38)
+    c.fragment('rack', 15, 291, 1.29, 1.25)
+    c.fragment('flyby', 32, 280, 2.08, 0.48)
+    c.plume(18, 274, 3200, 440, 0.84, 44)
+    c.sweep(9, 113, 305, 113, 0.38)
+  }),
+  // A single descending whistle above the engine band, with a brief
+  // reflection. In a fan this signals the firing point, not each missile.
+  enemyVolley: sound(235, 0.071, 280, c => {
+    c.fragment('rack', 0, 156, 1.61, 0.93)
+    c.fragment('plate', 1, 70, 0.66, 0.77)
+    c.fragment('zip', 16, 180, 1.07, 0.51)
+    c.plume(1, 207, 2630, 430, 1.36, 27)
+    c.sweep(1, 183, 1770, 758, 0.74, 11)
+    c.sweep(61, 164, 1130, 467, 0.53, 12)
   }),
   cluster: sound(188, 0.055, 40, c => {
-    c.fragment('snap', 0, 176, 0.71, 0.87)
-    for (const t of [0, 29, 55]) c.ion(t, 95, 540 - 4 * t, 104, 2.6, 2.3, 0.44)
-    c.sweep(0, 153, 442, 82, 0.86)
-    c.noise(0, 58, 430, 4600, 1.28)
-    c.sweep(14, 105, 790, 228, 0.38)
+    c.fragment('roundB', 0, 107, 0.86, 1.54)
+    for (const t of [0, 29, 55]) {
+      c.fragment('splinter', t, 75, 1.17 - 0.008 * t, 1.15)
+      c.sweep(t, 77, 580 - t * 3, 183, 0.31)
+    }
   }),
   ricochet: sound(164, 0.055, 40, c => {
-    c.fragment('shard', 0, 147, 0.92, 0.64)
-    c.ion(0, 121, 712, 1880, 1.47, 1.3, 0.36, 3)
-    c.ion(21, 115, 824, 316, 1.47, 1.1, 0.32)
-    c.sweep(0, 92, 1180, 398, 0.57)
-    c.sweep(0, 136, 428, 206, 0.32)
-    c.bell(5, 140, 1490, 0.22)
+    c.fragment('roundC', 0, 86, 1.13, 1.66)
+    c.fragment('plate', 7, 93, 0.8, 0.95)
+    c.ion(8, 97, 820, 1880, 1.47, 1.3, 0.27, 5)
+    c.sweep(2, 72, 491, 145, 0.38)
   }),
   overload: sound(160, 0.055, 40, c => {
-    c.drive(0, 146, 258, 82, 57, 0.61, 0.04)
-    c.texture('cannon', 0, 0.98)
-    c.ion(0, 152, 394, 69, 2.42, 3.1, 0.76)
-    c.ion(16, 105, 889, 124, 1.64, 1.2, 0.43)
-    c.sample(0, shotSamples(3), 0.48)
-    c.sweep(0, 77, 710, 132, 0.69)
-    c.noise(1, 46, 520, 4200, 1.02)
-    c.sweep(8, 65, 992, 305, 0.23)
+    c.fragment('roundA', 0, 91, 0.84, 1.62)
+    c.texture('cannon', 0, 0.52)
+    c.ion(2, 84, 735, 139, 1.67, 2.1, 0.41, 2)
+    c.fragment('splinter', 16, 64, 0.7, 0.78)
+    c.plume(0, 81, 3550, 487, 0.72, 3)
   }),
-  hit: sound(148, 0.033, 64, impact, Object.keys(IMPACT).length),
+  hit: sound(148, 0.046, 64, impact, Object.keys(IMPACT).length),
   block: sound(134, 0.038, 48, c => {
     c.fragment('shard', 0, 130, 0.54, 0.71)
     c.ion(0, 117, 428, 383, 2.74, 3.4, 0.62)
@@ -165,34 +195,28 @@ export const SOUND_BANK = {
 
   // Airframe abilities: a focused downstroke, two crossing sweeps, a delayed return.
   lance: sound(276, 0.065, 80, c => {
-    c.fragment('blade', 0, 268, 0.96, 0.82)
-    c.plume(0, 274, 3180, 220, 0.87, 8)
-    c.texture('rail', 0, 1.18)
-    c.ion(0, 267, 685, 53, 1.48, 2.5, 0.69)
-    c.ion(11, 252, 183, 62, 2.05, 1.7, 0.5)
-    c.sample(0, shotSamples(1), 0.7)
-    c.noise(0, 85, 760, 5500, 1.25)
-    c.sweep(0, 238, 585, 82, 0.78)
-    c.sweep(3, 178, 1780, 245, 0.55)
+    c.fragment('roundB', 0, 142, 0.79, 1.82)
+    c.texture('rail', 0, 0.74)
+    c.fragment('blast', 11, 180, 1.52, 0.94)
+    c.ion(0, 185, 748, 79, 1.46, 1.8, 0.44)
+    c.sample(0, shotSamples(1), 0.28)
+    c.plume(6, 215, 2890, 260, 0.75, 9)
   }),
   shear: sound(248, 0.06, 80, c => {
-    c.fragment('pass', 0, 244, 1.52, 1.08)
-    c.plume(32, 210, 2470, 550, 0.68, 16)
-    c.ion(0, 192, 733, 120, 1.43, 1.9, 0.53)
-    c.ion(49, 185, 918, 158, 1.43, 1.9, 0.49)
-    c.sweep(0, 158, 995, 172, 0.62)
-    c.sweep(23, 183, 240, 1140, 0.58)
-    c.noise(0, 215, 710, 4900, 1.23, 16)
+    c.fragment('puncture', 0, 73, 0.87, 1.06)
+    c.fragment('flyby', 0, 185, 2.21, 0.82)
+    c.fragment('plate', 66, 117, 0.88, 0.7)
+    c.fragment('flyby', 53, 194, -2.52, 0.78)
+    c.sweep(0, 133, 594, 156, 0.48)
+    c.sweep(65, 168, 962, 315, 0.37)
   }),
   relay: sound(308, 0.06, 80, c => {
-    c.fragment('pass', 0, 279, -1.21, 0.93)
-    c.plume(7, 291, 1370, 343, 0.74, 11)
-    c.texture('fold', 0, 0.83)
-    c.ion(0, 179, 285, 869, 2.04, 2.3, 0.55, 6)
-    c.ion(93, 200, 578, 107, 2.04, 2.3, 0.49)
-    c.sweep(0, 184, 675, 145, 0.66)
-    c.sweep(68, 240, 138, 755, 0.52, 7)
-    c.noise(6, 185, 420, 2850, 0.97)
+    c.fragment('rack', 0, 164, 1.69, 0.83)
+    c.texture('fold', 0, 0.48)
+    c.fragment('flyby', 84, 213, -1.68, 0.93)
+    c.fragment('latch', 155, 71, 0.91, 0.7)
+    c.ion(8, 179, 311, 816, 2.04, 2.3, 0.41, 6)
+    c.sweep(137, 158, 827, 138, 0.54)
   }),
   echo: sound(210, 0.047, 70, (c, frame) => {
     const pitch = [855, 1230, 445][frame]
@@ -202,13 +226,12 @@ export const SOUND_BANK = {
     c.sweep(39, 148, 890, 322, 0.31)
     c.bell(2, 158, 1046.5, 0.27)
   }, 3),
-  counter: sound(256, 0.058, 125, c => {
-    c.fragment('pass', 0, 255, 1.83, 1.12)
-    c.texture('fold', 0, 1)
-    c.ion(37, 205, 420, 1500, 1.57, 2, 0.54, 24)
-    c.noise(0, 158, 760, 5400, 0.98, 37)
-    c.sweep(0, 205, 220, 1330, 0.49, 18)
-    c.bell(52, 204, 1318.51, 0.41)
+  counter: sound(256, 0.073, 125, c => {
+    c.fragment('latch', 0, 55, 1.26, 1.3)
+    c.fragment('flyby', 0, 225, 2.41, 1.04)
+    c.fragment('zip', 0, 178, 1.16, 0.57)
+    c.noise(4, 125, 830, 4300, 0.76, 36)
+    c.bell(102, 154, 1318.51, 0.64)
   }),
 
   // Passive cores occupy the gaps between volleys. Each has a different
@@ -258,15 +281,20 @@ export const SOUND_BANK = {
       c.noise(t, 49, 1100, 5250, 1.29)
     }
   }),
+  launch: sound(803, 0.067, 540, c => {
+    c.fragment('burner', 0, 730, 1.1, 1.24)
+    c.fragment('flyby', 23, 701, 0.94, 0.85)
+    c.fragment('latch', 0, 98, 0.8, 0.68)
+    c.bell(14, 212, 523.25, 0.36)
+    c.bell(85, 216, 783.99, 0.27)
+  }),
   boost: sound(620, 0.054, 540, c => {
-    c.fragment('pass', 0, 609, 0.96, 0.95)
-    c.drive(0, 585, 84, 172, 21, 0.42, 0.43)
-    c.plume(11, 599, 2680, 166, 1.26, 96)
-    c.texture('thrust', 0, 1.07)
-    c.ion(0, 315, 114, 640, 2.01, 2.4, 0.57, 84)
-    c.ion(114, 490, 286, 59, 2.04, 1.8, 0.59, 30)
-    c.noise(0, 609, 151, 2820, 1.54, 112)
-    c.sweep(82, 499, 175, 66, 0.46, 29)
+    c.fragment('rack', 0, 180, 1.09, 0.74)
+    c.fragment('burner', 0, 601, 1.35, 1.24)
+    c.fragment('flyby', 33, 564, 1.17, 0.98)
+    c.texture('thrust', 0, 0.34)
+    c.drive(0, 520, 89, 172, 21, 0.18, 0.45)
+    c.plume(9, 548, 2560, 245, 0.63, 78)
   }),
 
   // The shield rings and bends. A hull strike has a much lower double knock.
@@ -298,35 +326,31 @@ export const SOUND_BANK = {
     c.sweep(0, 243, 278, 659, 0.48, 19)
     c.bell(55, 250, 987.77, 0.49)
   }),
-  damage: sound(490, 0.092, 100, (c, danger) => {
-    c.fragment('blade', 0, 341, 0.6, 0.87)
-    c.ion(0, 280, 191, 77, 2.72, 3.6, 0.77)
-    c.ion(68, 235, 221, 102, 1.78, 3.1, 0.59)
+  damage: sound(490, 0.102, 100, (c, danger) => {
+    c.fragment('latch', 0, 96, 0.59, 1.42)
+    c.fragment('rack', 0, 192, 0.82, 1.05)
+    c.fragment('puncture', 69, 134, 0.65, 1.18)
+    c.fragment('debris', 70, 272, 1.12, 0.94)
+    c.fragment('plate', 72, 124, 0.61, 1.12)
+    c.sweep(0, 227, 222, 74, 0.83)
+    c.sweep(72, 202, 316, 94, 0.53)
+    c.hull(31, 0.39)
     if (danger) {
       for (const at of [124, 274]) {
-        c.sweep(at, 178, 622, 622, 0.48, 6)
-        c.sweep(at, 165, 933, 933, 0.3, 5)
+        c.sweep(at, 158, 622, 622, 0.51, 7)
+        c.sweep(at, 141, 933, 933, 0.31, 6)
       }
     }
-    c.noise(0, 114, 370, 3850, 1.48)
-    c.sweep(0, 267, 246, 75, 0.94)
-    c.sweep(0, 173, 501, 164, 0.47)
-    c.sweep(72, 246, 241, 124, 0.52)
-    c.noise(72, 64, 575, 2950, 0.81)
-    c.sweep(73, 210, 483, 250, 0.36)
   }, 2),
   death: sound(840, 0.114, 300, c => {
-    c.drive(0, 813, 123, 36, 17, 0.58)
-    c.plume(14, 820, 1480, 113, 1.78, 12)
-    c.plume(170, 655, 792, 108, 1.52, 58)
-    c.texture('reactor', 0, 1.24)
-    c.ion(126, 710, 215, 39, 1.93, 3.8, 0.62, 15)
-    c.ion(260, 474, 478, 38, 1.27, 2.4, 0.5, 11)
-    c.sample(0, explosionSamples(2), 0.92)
-    c.sweep(0, 573, 226, 47, 0.83)
-    c.sweep(12, 787, 637, 78, 0.5, 42)
-    c.sweep(56, 775, 436, 62, 0.42, 34)
-    c.noise(90, 729, 118, 1660, 0.8, 35)
+    c.fragment('latch', 0, 131, 0.59, 1.17)
+    c.fragment('blast', 11, 661, 1.02, 1.27)
+    c.fragment('fire', 95, 530, 1.09, 0.89)
+    c.fragment('debris', 338, 489, 0.72, 1.14)
+    c.texture('reactor', 0, 0.72)
+    c.drive(0, 801, 133, 39, 17, 0.4)
+    c.ion(160, 651, 434, 58, 1.27, 2.4, 0.39, 15)
+    c.sweep(0, 368, 226, 47, 0.8)
   }),
 
   // One tonal palette ties pickups, refits and the victory fireworks together.
@@ -392,14 +416,12 @@ export const SOUND_BANK = {
     c.sweep(0, 525, 135, 83, 0.38, 12)
   }),
   part: sound(456, 0.082, 82, c => {
-    c.fragment('blade', 0, 391, 0.87, 0.79)
-    c.plume(0, 439, 1990, 226, 1.43, 19)
-    c.texture('rupture', 0, 1.14)
-    c.ion(62, 345, 299, 60, 2.62, 2.4, 0.62)
-    c.sample(0, explosionSamples(0), 0.65)
-    c.sweep(0, 263, 315, 94, 0.82)
-    c.sweep(0, 322, 843, 571, 0.37)
-    c.noise(48, 163, 1320, 6350, 1.12)
+    c.fragment('plate', 8, 133, 0.62, 0.97)
+    c.fragment('latch', 14, 119, 0.77, 1.21)
+    c.texture('rupture', 0, 0.63)
+    c.fragment('fire', 29, 345, 1.2, 1.23)
+    c.fragment('debris', 96, 346, 0.98, 1.3)
+    c.sweep(17, 223, 288, 84, 0.56)
   }),
   exposed: sound(469, 0.079, 160, c => {
     c.texture('glass', 0, 0.91)

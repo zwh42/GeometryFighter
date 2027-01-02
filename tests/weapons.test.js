@@ -96,7 +96,7 @@ test('homing pickup triggers an immediate burst and tracks boss parts and enemie
   assert.notEqual(tracked.angle, initialAngle)
 })
 
-test('cluster split shot detonates into radial geometric shards at end of range and on impact', () => {
+test('cluster split shot detonates into radial shards at end of range and a fan on impact', () => {
   const world = makeWorld()
   assert.equal(world.activateWeapon('split'), true)
   world.fire(Math.PI * 0.5)
@@ -278,23 +278,41 @@ test('weapon pickups render distinct solid-plate golden crests and boss defeats 
   app.start()
   app.startMode()
 
-  // No active bomb controls or inventory are carried into the fight.
+  // Pulse consumes charge. There is no consumable bomb inventory.
   assert.equal(app.labelsByName.has('bomb'), false, 'persistent bomb label removed')
   assert.equal('useBomb' in app.world, false)
 
   // Weapon pickups emit solid alpha medallion plates + distinct additive golden collectible frames within <= 5 batches.
   app.world.enemies.length = 0
   app.world.expedition.boss = null
-  for (const kind of WEAPON_PICKUP_KINDS) {
+  const { ERAS, PAPER } = require('../assets/scripts/visual-era.ts')
+  const { WEAPON_PICKUP_STYLE } = require('../assets/scripts/design-tokens.ts')
+  const { INSTANCE_WORDS, parseHexRgb } = require('../assets/scripts/renderer.ts')
+  const plate = parseHexRgb(WEAPON_PICKUP_STYLE.plateFill)
+  for (const era of ERAS) for (const kind of WEAPON_PICKUP_KINDS) {
+    app.eras.at = () => era
     app.world.weaponPickups.length = 0
     const p = app.world.spawnWeaponPickup(0, 0, kind)
     p.spawnTimer = 0
     app.render()
     const batches = app.renderer.batches
     assert.ok(batches.length <= 5, `${kind} pickup stays within <= 5 draw batches (got ${batches.length})`)
-    const alphaBatches = batches.filter((b) => b.blendMode === 'alpha')
-    assert.ok(alphaBatches.length >= 2, `${kind} pickup emits a solid alpha backing plate distinct from hollow enemies`)
+    // Inspect the eight dark bars behind the brackets. Counting alpha passes
+    // can miss an absent plate or miscount the separate ink-proof HUD pass.
+    const instances = app.renderer.instances
+    const words = new Uint32Array(instances.buffer)
+    let bars = 0
+    for (const b of batches) {
+      if (b.blendMode !== 'alpha') continue
+      for (let i = b.first; i < b.first + b.count; i++) {
+        const offset = i * INSTANCE_WORDS
+        if (words[offset + 8] === plate && instances[offset + 9] > 0.89) bars++
+      }
+    }
+    assert.equal(bars, 8, `${kind} plate in era ${era}`)
+    assert.equal(batches.at(-1).blendMode, era === PAPER ? 'overlay' : 'alpha')
   }
+  delete app.eras.at
 
   // Defeating a boss triggers multi-burst screen-wide firework celebration particles in GameApp.
   const run = app.world.expedition

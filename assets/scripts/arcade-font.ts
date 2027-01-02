@@ -2,7 +2,7 @@ export const ARCADE_FONTS = {
   display: { family: 'Chakra Petch Bold Italic', source: 'fonts/ChakraPetch-BoldItalic.ttf' },
   body: { family: 'Pixelify Sans SemiBold', source: 'fonts/PixelifySans-SemiBold.ttf' },
   mono: { family: 'VT323', source: 'fonts/VT323-Regular.ttf' },
-  chinese: { family: 'Noto Sans SC Game', source: 'fonts/NotoSansSC-Game-Bold.ttf' }
+  chinese: { family: 'Nova Pixel SC', source: 'fonts/NovaPixelSC.ttf' }
 } as const
 
 export type ArcadeFonts = Partial<Record<keyof typeof ARCADE_FONTS, string>>

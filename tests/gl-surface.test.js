@@ -4,6 +4,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { VectorRenderer, VERTEX_WORDS, VERTEX_STRIDE_BYTES, INSTANCE_WORDS, INSTANCE_STRIDE_BYTES } = require('../assets/scripts/renderer.ts')
 const { GlSurface } = require('../assets/scripts/gl-surface.ts')
+const { PAINTINGS } = require('../assets/scripts/scenery.ts')
 const { TextLabel } = require('../assets/scripts/text-surface.ts')
 const { rasterizeLabelWith } = require('../assets/scripts/platform.ts')
 
@@ -25,7 +26,7 @@ class MockGl {
     this.draws = []
     this.statusChecks = 0
     this.options = options
-    const constants = ['VERTEX_SHADER', 'FRAGMENT_SHADER', 'COMPILE_STATUS', 'LINK_STATUS', 'ARRAY_BUFFER', 'DYNAMIC_DRAW', 'UNPACK_PREMULTIPLY_ALPHA_WEBGL', 'UNPACK_FLIP_Y_WEBGL', 'BLEND', 'COLOR_BUFFER_BIT', 'FLOAT', 'SRC_ALPHA', 'ONE_MINUS_SRC_ALPHA', 'ONE', 'TRIANGLES', 'TEXTURE0', 'TEXTURE_2D', 'RGBA', 'UNSIGNED_BYTE', 'TEXTURE_MIN_FILTER', 'TEXTURE_MAG_FILTER', 'LINEAR', 'TEXTURE_WRAP_S', 'TEXTURE_WRAP_T', 'CLAMP_TO_EDGE', 'FRAMEBUFFER', 'COLOR_ATTACHMENT0', 'FRAMEBUFFER_COMPLETE', 'STATIC_DRAW', 'OUT_OF_MEMORY', 'ELEMENT_ARRAY_BUFFER', 'UNSIGNED_SHORT', 'TRIANGLE_STRIP']
+    const constants = ['VERTEX_SHADER', 'FRAGMENT_SHADER', 'COMPILE_STATUS', 'LINK_STATUS', 'ARRAY_BUFFER', 'DYNAMIC_DRAW', 'UNPACK_PREMULTIPLY_ALPHA_WEBGL', 'UNPACK_FLIP_Y_WEBGL', 'BLEND', 'COLOR_BUFFER_BIT', 'FLOAT', 'SRC_ALPHA', 'ONE_MINUS_SRC_ALPHA', 'ONE', 'TRIANGLES', 'TEXTURE0', 'TEXTURE_2D', 'RGBA', 'UNSIGNED_BYTE', 'TEXTURE_MIN_FILTER', 'TEXTURE_MAG_FILTER', 'NEAREST', 'LINEAR', 'TEXTURE_WRAP_S', 'TEXTURE_WRAP_T', 'CLAMP_TO_EDGE', 'FRAMEBUFFER', 'COLOR_ATTACHMENT0', 'FRAMEBUFFER_COMPLETE', 'STATIC_DRAW', 'OUT_OF_MEMORY', 'ELEMENT_ARRAY_BUFFER', 'UNSIGNED_SHORT', 'TRIANGLE_STRIP']
     constants.forEach((name, index) => { this[name] = index + 1 })
     this.NO_ERROR = 0
     const operations = ['shaderSource', 'compileShader', 'deleteShader', 'attachShader', 'linkProgram', 'deleteProgram', 'bindBuffer', 'bufferData', 'pixelStorei', 'enable', 'disable', 'deleteBuffer', 'deleteTexture', 'viewport', 'clearColor', 'clear', 'useProgram', 'uniform2f', 'uniform1i', 'uniform1f', 'uniform4f', 'bufferSubData', 'enableVertexAttribArray', 'disableVertexAttribArray', 'vertexAttribPointer', 'blendFunc', 'drawArrays', 'activeTexture', 'bindTexture', 'texImage2D', 'texParameteri', 'bindFramebuffer', 'framebufferTexture2D', 'deleteFramebuffer', 'vertexAttribDivisorANGLE', 'drawElementsInstancedANGLE', 'drawArraysInstancedANGLE']
@@ -107,6 +108,7 @@ class MockGl {
   getProgramParameter() { return !this.options.failLink }
   getProgramInfoLog() { return 'mock link error' }
   getAttribLocation(program, name) {
+    if (name === 'aLight') return 4
     if (this.options.variedAttributes) {
       const locations = { world: { aPosition: 3, aColor: 0, aAlpha: 1 }, text: { aPosition: 2, aUv: 3 }, blur: { aPosition: 0 }, composite: { aPosition: 2 } }
       return locations[this.role(program)][name]
@@ -206,6 +208,29 @@ test('completed HUD rasters upload exactly once per revision and per surface', (
   const secondSurface = new GlSurface(new MockCanvas(secondGl))
   secondSurface.drawFrame(renderer, [label], FRAME_OPTIONS)
   assert.equal(secondGl.named('texImage2D').length, 1)
+  assert.equal(label.rasterRevision, 4)
+})
+
+test('paper HUD reverses type and outline once per palette change and keeps warning ink separate', () => {
+  const { COLORS, PAPER_TEXT } = require('../assets/scripts/design-tokens.ts')
+  const label = new TextLabel({ ...createLabel().config, outlineWidth: 1 }, () => ({}))
+  label.setText('松手脱险')
+  const context = { clearRect() {}, strokeText() {}, fillText() {} }
+  const draw = () => {
+    rasterizeLabelWith(context, label, label.pixelWidth, label.pixelHeight)
+    return [context.fillStyle, context.strokeStyle]
+  }
+  assert.deepEqual(draw(), [COLORS.white, COLORS.background])
+  label.paper = true
+  assert.equal(label.dirty, true)
+  assert.deepEqual(draw(), [PAPER_TEXT.ink, PAPER_TEXT.stock])
+  label.paper = true
+  assert.equal(label.dirty, false)
+  label.setColor(COLORS.red)
+  assert.deepEqual(draw(), [PAPER_TEXT.warning, PAPER_TEXT.stock])
+  label.paper = false
+  assert.equal(label.dirty, true)
+  assert.deepEqual(draw(), [COLORS.red, COLORS.background])
   assert.equal(label.rasterRevision, 4)
 })
 
@@ -1052,17 +1077,209 @@ test('the depth pass reuses the static quad, precedes combat and recovers after 
   assert.ok(gl.named('deleteProgram').some(c => c.args[0] === last.args[0].program))
 })
 
-test('a failed depth shader falls back to the clear colour without recompiling every frame', () => {
+test('the acid backdrop follows its own clock and shares the existing quad across scene changes', () => {
+  const { ArenaDepth } = require('../assets/scripts/arena-depth.ts')
+  const gl = new MockGl()
+  const canvas = new MockCanvas(gl), surface = new GlSurface(canvas)
+  const renderer = new VectorRenderer(64)
+  renderer.segment(10, 10, 30, 40)
+  const depth = new ArenaDepth({ r: 21, g: 216, b: 255 })
+  const acid = { time: 23.5, fade: 0.25 }
+  const frames = (name, uniform) => gl.named(name).filter(c => c.args[0].name === uniform)
+  const before = gl.named('createProgram').length
+  const buffers = gl.named('createBuffer').length
+  assert.equal(surface.prepareAcid(), true)
+  assert.equal(surface.prepareAcid(), true)
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, acid })
+  assert.equal(gl.draws.length, 2)
+  assert.equal(gl.draws[0].blending, false)
+  assert.equal(gl.draws[1].role, 'world')
+  assert.equal(gl.named('createProgram').length, before + 1)
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, depth })
+  surface.drawFrame(renderer, [], FRAME_OPTIONS)
+  acid.time += 1
+  acid.fade = 1
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, acid })
+  const uploads = frames('uniform2f', 'uAcid')
+  assert.deepEqual(uploads.map(c => c.args.slice(1)), [[23.5, 0.25], [24.5, 1]])
+  const first = uploads[0].args[0].program
+  assert.equal(uploads[1].args[0].program, first)
+  assert.notEqual(frames('uniform4f', 'uShaft')[0].args[0].program, first)
+  assert.equal(gl.named('createProgram').length, before + 2)
+  assert.equal(gl.named('createBuffer').length, buffers)
+  assert.equal(gl.named('createFramebuffer').length, 0)
+  assert.equal(gl.named('createTexture').length, 0)
+  canvas.dispatch('webglcontextlost')
+  canvas.dispatch('webglcontextrestored')
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, acid })
+  const restored = frames('uniform2f', 'uAcid').at(-1).args[0].program
+  assert.notEqual(first, restored)
+  surface.dispose()
+  assert.ok(gl.named('deleteProgram').some(c => c.args[0] === restored))
+})
+
+function landscapeFixture() {
+  const gl = new MockGl(), canvas = new MockCanvas(gl), images = []
+  const surface = new GlSurface(canvas, () => {
+    const image = { width: 410, height: 892 }
+    images.push(image)
+    return image
+  })
+  const renderer = new VectorRenderer(64)
+  renderer.segment(10, 10, 30, 40)
+  const draw = (painting, camera = FRAME_OPTIONS.camera) => {
+    gl.draws.length = 0
+    surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, camera,
+      scenery: { painting, time: 4, fade: 0.9, eyeX: 90, eyeY: -20 } })
+    assert.equal(gl.draws.at(-1).role, 'world')
+    return gl.draws.length === 2 ? gl.draws[0].texture : undefined
+  }
+  return { gl, canvas, surface, images, draw }
+}
+
+test('each landscape light follows its original PNG texel through crop, camera movement and replay', () => {
+  const { readFileSync } = require('node:fs')
+  const { join } = require('node:path')
+  const { AircraftLayer } = require('../assets/scripts/aircraft.ts')
+  const layer = new AircraftLayer()
+  for (const painting of PAINTINGS) {
+    const png = readFileSync(join(__dirname, '../art', painting.src))
+    assert.equal(png.toString('ascii', 1, 4), 'PNG')
+    const width = png.readUInt32BE(16), height = png.readUInt32BE(20)
+    const { x, y, radius, red, green, blue, energy } = painting.source
+    assert.ok(x >= 0 && x < width && y >= 0 && y < height && radius > 0)
+    const { gl, surface, images } = landscapeFixture()
+    const geometry = new VectorRenderer(64)
+    layer.begin(0, painting.id, null, false)
+    layer.player({ x: 42, y: 32, angle: Math.PI / 2 }, 'shear', 0)
+    surface.prepareScenery(painting)
+    Object.assign(images[0], { width, height })
+    images[0].onload()
+    assert.equal(surface.prepareScenery(painting), true)
+    for (const halfWidth of [320, 420, 680]) {
+      surface.drawFrame(geometry, [], { ...FRAME_OPTIONS, aircraft: layer, camera: { ...FRAME_OPTIONS.camera, halfWidth },
+        scenery: { painting, time: 4, fade: 0.9, eyeX: 90, eyeY: -20 } })
+      const uniform = name => gl.named('uniform4f').findLast(c => c.args[0].name === name).args.slice(1)
+      assert.deepEqual(uniform('uBeacon'), [(x + 0.5) / width, 1 - (y + 0.5) / height, width / radius, height / radius])
+      const colour = uniform('uRadiance')
+      assert.deepEqual(colour.slice(0, 3), [red, green, blue])
+      assert.ok(colour[3] > 0 && colour[3] <= energy)
+      const [w,h,dx,dy] = uniform('uView'), [cx,cy,sx,sy] = uniform('uSkyPool')
+      assert.ok(Math.abs((cx * w / 2 + dx + 0.5) * width - x - 0.5) < 1e-6)
+      assert.ok(Math.abs((0.5 - dy - cy * h / 2) * height - y - 0.5) < 1e-6)
+      assert.deepEqual([sx,sy], [w * width / (2 * radius), h * height / (2 * radius)])
+      const reflected = gl.named('uniform4f').filter(c => c.args[0].name === 'uSkyColor')
+      assert.deepEqual(reflected.at(-2).args.slice(1), [red, green, blue, colour[3] * 0.9])
+      assert.deepEqual(reflected.at(-1).args.slice(1), [0,0,0,0], 'no light on the presentation quad or text')
+    }
+    surface.dispose()
+  }
+})
+
+test('the current scene and the boss preview decode independently and swap without a new upload', () => {
+  const [current, next, later] = PAINTINGS
+  const { gl, surface, images, draw } = landscapeFixture()
+  const buffers = gl.named('createBuffer').length
+  assert.equal(surface.prepareScenery(), false)
+  assert.equal(surface.prepareScenery(current, next), false)
+  assert.deepEqual(images.map(image => image.src), [current.src, next.src])
+  images[1].onload()
+  assert.equal(gl.named('texImage2D').length, 0, 'decoding never calls GL')
+  assert.equal(surface.prepareScenery(current, next), false)
+  assert.equal(draw(current), undefined)
+  const preview = gl.texture
+  images[0].onload()
+  assert.equal(surface.prepareScenery(current, next), true)
+  const active = draw(current)
+  assert.ok(active && preview && active !== preview)
+  assert.equal(draw(next), undefined, 'a stale request cannot draw the wrong texture')
+  for (const aspect of [9 / 21, 9 / 16, 0.75, 1.5]) {
+    const camera = { ...FRAME_OPTIONS.camera, halfWidth: 780 * aspect }
+    assert.equal(draw(current, camera), active)
+    const [, w, h, dx, dy] = gl.named('uniform4f').findLast(c => c.args[0].name === 'uView').args
+    assert.ok(Math.abs(w / h * (410 / 892) - aspect) < 1e-6)
+    for (const offset of [dx * 410, dy * 892]) assert.ok(Math.abs(offset - Math.round(offset)) < 1e-6)
+    assert.ok(w + 2 * Math.abs(dx) <= 1 && h + 2 * Math.abs(dy) <= 1)
+  }
+  assert.equal(surface.prepareScenery(next), true)
+  assert.equal(draw(next), preview)
+  assert.equal(gl.named('createBuffer').length, buffers)
+  assert.equal(gl.named('texImage2D').length, 2)
+  assert.deepEqual(gl.named('deleteTexture').map(c => c.args[0]), [active])
+  assert.equal(surface.prepareScenery(next, later), true)
+  const stale = images[2].onload
+  assert.equal(surface.prepareScenery(), false)
+  assert.equal(images[2].onload, null)
+  stale()
+  assert.equal(surface.prepareScenery(undefined, later), false)
+  assert.equal(images.length, 4)
+  assert.equal(gl.named('texImage2D').length, 2)
+  surface.dispose()
+  assert.equal(images[3].onload, null)
+  assert.deepEqual(gl.named('deleteTexture').map(c => c.args[0]), [active, preview])
+})
+
+test('missing artwork and failed texture storage keep the vector fallback without a retry loop', () => {
+  const [scene] = PAINTINGS
+  for (const failure of ['failTextures', 'textureStorageError', 'imageError', 'zeroSize', 'failShaderType']) {
+    const { gl, canvas, surface, images, draw } = landscapeFixture()
+    gl.options[failure] = failure === 'failShaderType' ? gl.FRAGMENT_SHADER : true
+    assert.equal(surface.prepareScenery(scene), false)
+    if (failure === 'zeroSize') images[0].height = 0
+    if (failure === 'imageError') images[0].onerror()
+    else images[0]?.onload()
+    for (let i = 0; i < 4; i++) {
+      assert.equal(surface.prepareScenery(scene), false)
+      assert.equal(draw(scene), undefined)
+    }
+    assert.equal(images.length, failure === 'failShaderType' ? 0 : 1)
+    assert.equal(gl.named('deleteTexture').length, failure === 'textureStorageError' ? 1 : 0)
+    canvas.dispatch('webglcontextlost')
+    delete gl.options[failure]
+    canvas.dispatch('webglcontextrestored')
+    assert.equal(surface.prepareScenery(scene), false)
+    images.at(-1).onload()
+    assert.equal(surface.prepareScenery(scene), true)
+    assert.ok(draw(scene))
+    surface.dispose()
+  }
+})
+
+test('context loss discards both a decoded landscape and the pending preview', () => {
+  const [a, b] = PAINTINGS
+  const { canvas, surface, images, draw } = landscapeFixture()
+  surface.prepareScenery(a, b)
+  images[0].onload()
+  const late = images[1].onload
+  assert.equal(surface.prepareScenery(a, b), true)
+  const first = draw(a)
+  canvas.dispatch('webglcontextlost')
+  assert.equal(surface.prepareScenery(a, b), false)
+  canvas.dispatch('webglcontextrestored')
+  late()
+  assert.equal(surface.prepareScenery(b), false)
+  assert.equal(draw(b), undefined)
+  images[2].onload()
+  assert.equal(surface.prepareScenery(b), true)
+  assert.notEqual(draw(b), first)
+  surface.dispose()
+})
+
+test('a failed background shader falls back to the clear colour without recompiling every frame', () => {
   const gl = new MockGl()
   const surface = new GlSurface(new MockCanvas(gl))
   const renderer = new VectorRenderer(64)
   renderer.segment(10, 10, 30, 40)
   gl.options.failShaderType = gl.FRAGMENT_SHADER
   const programs = gl.named('createProgram').length
-  for (let i = 0; i < 2; i++) surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, depth: {} })
-  assert.equal(gl.named('createProgram').length, programs + 1)
-  assert.equal(gl.named('clear').length, 2)
-  assert.deepEqual(gl.draws.map(draw => draw.role), ['world', 'world'])
+  for (let i = 0; i < 2; i++) {
+    assert.equal(surface.prepareAcid(), false)
+    surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, depth: {} })
+    surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, acid: { time: i, fade: 1 } })
+  }
+  assert.equal(gl.named('createProgram').length, programs + 2)
+  assert.equal(gl.named('clear').length, 4)
+  assert.deepEqual(gl.draws.map(draw => draw.role), Array(4).fill('world'))
   surface.dispose()
 })
 
@@ -1130,5 +1347,192 @@ test('failed fleet storage is released and retried only after context restoratio
     canvas.dispatch('webglcontextrestored')
     assert.ok(surface.prepareAircraft(8192))
     surface.dispose()
+  }
+})
+
+test('a cached nearest world buffer scales to the screen before native text, and follows aspect changes', () => {
+  const gl = new MockGl()
+  const canvas = new MockCanvas(gl)
+  const surface = new GlSurface(canvas)
+  const label = createLabel()
+  label.setText('改造机体')
+  rasterize(label)
+  const options = { ...FRAME_OPTIONS, pixelColumns: 360 }
+  const renderer = bloomScene()
+  surface.drawFrame(renderer, [label], options)
+  const target = gl.named('createFramebuffer')[0].args[0]
+  assert.equal(gl.named('createFramebuffer').length, 1)
+  assert.deepEqual(gl.named('texParameteri').slice(0, 2).map(call => call.args.slice(1)),
+    [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]])
+  for (const draw of gl.draws.slice(0, -2)) {
+    assert.equal(draw.role, 'world')
+    assert.equal(draw.framebuffer, target)
+    assert.deepEqual(draw.viewport, [0, 0, 360, 779])
+  }
+  const [screen, hud] = gl.draws.slice(-2)
+  assert.equal(screen.texture, gl.attachments.get(target))
+  assert.equal(screen.blending, false)
+  assert.equal(hud.blending, true)
+  assert.notEqual(hud.texture, screen.texture)
+  for (const draw of [screen, hud]) {
+    assert.equal(draw.framebuffer, null)
+    assert.deepEqual(draw.viewport, [0, 0, 390, 844])
+  }
+  surface.drawFrame(renderer, [label], options)
+  assert.equal(gl.named('texImage2D').length, 2)
+  canvas.width = 844
+  canvas.height = 390
+  surface.drawFrame(renderer, [label], options)
+  assert.equal(gl.named('createFramebuffer').length, 1)
+  assert.deepEqual(gl.named('texImage2D').at(-1).args.slice(3, 5), [360, 166])
+  assert.deepEqual(gl.draws.at(-3).viewport, [0, 0, 360, 166])
+  assert.deepEqual(gl.draws.at(-1).viewport, [0, 0, 844, 390])
+  canvas.width = 320
+  gl.draws.length = 0
+  surface.drawFrame(renderer, [], options)
+  assert.ok(gl.draws.every(draw => draw.role === 'world' && draw.framebuffer === null))
+  assert.deepEqual(gl.viewportValue, [0, 0, 320, 390])
+  surface.dispose()
+  assert.equal(gl.named('deleteFramebuffer').length, 1)
+  assert.equal(gl.named('deleteTexture').length, 2)
+})
+
+test('a warning stages the arena, glow and HDR across frames without drawing the incoming sector', () => {
+  const gl = new MockGl()
+  Object.assign(gl, { TEXTURE1: 101, TEXTURE2: 102, TEXTURE3: 103 })
+  const surface = new GlSurface(new MockCanvas(gl)), renderer = bloomScene()
+  const before = gl.named('createProgram').length
+  const options = { ...FRAME_OPTIONS, pixelColumns: 360, upcoming: 'neon', bloomIntensity: 0 }
+  for (const [programs, targets] of [[1,1],[3,5],[5,8],[5,8]]) {
+    gl.draws.length = 0
+    surface.drawFrame(renderer, [], options)
+    assert.equal(gl.named('createProgram').length - before, programs)
+    assert.equal(gl.named('createFramebuffer').length, targets)
+    assert.equal(gl.draws.filter(d => d.role === 'world').length, 5)
+    assert.equal(gl.draws.filter(d => d.role === 'blur').length, 0)
+    assert.equal(gl.draws.filter(d => !d.framebuffer).length, 1)
+  }
+  assert.ok(surface.hdrEnabled)
+  surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, pixelColumns: 360, bloomIntensity: 0.5 })
+  assert.equal(gl.named('createProgram').length - before, 5)
+  assert.equal(gl.named('createFramebuffer').length, 8)
+  assert.ok(gl.draws.some(d => d.role === 'blur'))
+  surface.dispose()
+  assert.equal(gl.named('deleteFramebuffer').length, gl.named('createFramebuffer').length)
+})
+
+test('medium quality defers the HDR textures and can promote the existing glow pass once', () => {
+  const gl = new MockGl()
+  Object.assign(gl, { TEXTURE1: 101, TEXTURE2: 102, TEXTURE3: 103 })
+  const surface = new GlSurface(new MockCanvas(gl)), renderer = bloomScene()
+  const options = { ...FRAME_OPTIONS, pixelColumns: 360, bloomWide: false }
+  for (let i = 0; i < 3; i++) surface.drawFrame(renderer, [], { ...options, upcoming: 'stardust' })
+  surface.drawFrame(renderer, [], { ...options, bloomIntensity: 0.45 })
+  assert.equal(surface.hdrEnabled, false)
+  assert.equal(gl.named('createFramebuffer').length, 5)
+  for (let i = 0; i < 3; i++) surface.drawFrame(renderer, [], { ...options, bloomIntensity: 0.52, bloomWide: true })
+  assert.equal(surface.hdrEnabled, true)
+  assert.equal(gl.named('createFramebuffer').length, 8)
+  surface.dispose()
+  assert.equal(gl.named('deleteFramebuffer').length, 8)
+})
+
+test('both bloom paths composite into the pixel buffer without double scaling', () => {
+  for (const multi of [false, true]) {
+    const gl = new MockGl()
+    if (multi) Object.assign(gl, { TEXTURE1: 101, TEXTURE2: 102, TEXTURE3: 103 })
+    const canvas = new MockCanvas(gl)
+    const surface = new GlSurface(canvas)
+    const renderer = bloomScene()
+    const options = { ...FRAME_OPTIONS, pixelColumns: 360, bloomIntensity: 0.6 }
+    for (let i = 0; i < 2; i++) {
+      gl.draws.length = 0
+      surface.drawFrame(renderer, [], options)
+      const target = gl.named('createFramebuffer')[0].args[0]
+      assert.equal(gl.named('createFramebuffer').length, multi ? 8 : 5)
+      assert.equal(gl.draws.filter(draw => !draw.framebuffer).length, 1)
+      const [composite, screen] = gl.draws.slice(-2)
+      assert.equal(composite.framebuffer, target)
+      assert.deepEqual(composite.viewport, [0, 0, 360, 779])
+      assert.equal(screen.texture, gl.attachments.get(target))
+      assert.deepEqual(screen.viewport, [0, 0, 390, 844])
+      assert.ok(gl.draws.some(draw => draw.role === 'blur' && draw.viewport[2] === 90 && draw.viewport[3] === 194))
+      if (multi) assert.ok(gl.draws.some(draw => draw.role === 'world' && draw.framebuffer !== target && draw.viewport[2] === 360))
+    }
+    surface.dispose()
+    assert.equal(gl.named('deleteFramebuffer').length, gl.named('createFramebuffer').length)
+  }
+})
+
+test('failed pixel storage draws directly without retrying bloom until context restoration', () => {
+  for (const failure of ['failTextures', 'failFramebuffers', 'textureStorageError', 'incompleteAt']) {
+    const gl = new MockGl({ [failure]: 1 })
+    const canvas = new MockCanvas(gl)
+    const surface = new GlSurface(canvas)
+    const options = { ...FRAME_OPTIONS, pixelColumns: 360, bloomIntensity: 1 }
+    const renderer = bloomScene()
+    surface.drawFrame(renderer, [], options)
+    const attempts = gl.named('createTexture').length
+    gl.options[failure] = false
+    surface.drawFrame(renderer, [], options)
+    assert.equal(gl.named('createTexture').length, attempts)
+    assert.equal(gl.draws.length, 10)
+    assert.ok(gl.draws.every(draw => draw.role === 'world' && !draw.framebuffer))
+    assert.equal(gl.named('deleteFramebuffer').length, gl.named('createFramebuffer').length)
+    assert.equal(gl.named('deleteTexture').length, attempts)
+    gl.lost = true
+    canvas.dispatch('webglcontextlost')
+    gl.lost = false
+    canvas.dispatch('webglcontextrestored')
+    surface.drawFrame(renderer, [], options)
+    assert.ok(gl.draws.some(draw => draw.role === 'composite'))
+    assert.ok(gl.draws.some(draw => draw.role === 'world' && draw.viewport[2] === 360))
+  }
+})
+
+test('pixel frames survive a failed secondary bloom allocation or a mid-resize context loss', () => {
+  for (const failure of ['failFramebuffers', 'textureStorageError', 'loseDuringStorage', 'loseDuringStatus']) {
+    const gl = new MockGl()
+    const canvas = new MockCanvas(gl)
+    const surface = new GlSurface(canvas)
+    const renderer = bloomScene()
+    const options = { ...FRAME_OPTIONS, pixelColumns: 360 }
+    surface.drawFrame(renderer, [], options)
+    const target = gl.named('createFramebuffer')[0].args[0]
+    gl.options[failure] = true
+    gl.draws.length = 0
+    if (failure.startsWith('lose')) canvas.height = 722
+    surface.drawFrame(renderer, [], { ...options, bloomIntensity: 1 })
+    if (failure.startsWith('lose')) {
+      assert.equal(gl.draws.length, 0)
+      gl.lost = false
+      gl.options[failure] = false
+      canvas.dispatch('webglcontextrestored')
+      surface.drawFrame(renderer, [], options)
+      assert.notEqual(gl.draws[0].framebuffer, target)
+      assert.deepEqual(gl.draws[0].viewport, [0, 0, 360, 666])
+    } else {
+      assert.ok(gl.draws.slice(0, -1).every(draw => draw.framebuffer === target))
+      assert.equal(gl.draws.at(-1).texture, gl.attachments.get(target))
+    }
+    assert.equal(gl.draws.at(-1).framebuffer, null)
+  }
+})
+
+test('paper keeps the world in ink and the final combat signals in color with a single geometry upload', () => {
+  for (const instancing of [false, true]) {
+    const gl = new MockGl({ instancing })
+    const surface = new GlSurface(new MockCanvas(gl))
+    const renderer = new VectorRenderer(64, instancing)
+    for (const mode of ['alpha', 'additive', 'overlay', 'alpha']) {
+      renderer.setBlendMode(mode)
+      renderer.rectFill(0, 0, 10, 10)
+    }
+    surface.drawFrame(renderer, [], { ...FRAME_OPTIONS, ink: true })
+    const ink = gl.named('uniform1f').filter(call => call.args[0].name === 'uInk')
+    assert.deepEqual(ink.map(call => call.args[1]), [1, 0, 1])
+    assert.equal(gl.named('bufferSubData').length, 1)
+    assert.equal(gl.draws.length, 4)
+    assert.deepEqual(gl.draws[2].blendFactors, [gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA])
   }
 })

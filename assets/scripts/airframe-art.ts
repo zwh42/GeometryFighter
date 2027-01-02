@@ -1,6 +1,8 @@
 import { BUILD_GOLD, BUILD_TEAL, ECHO_PORT, GUN_SIDE, LANCE_TIP, RELAY_PORT, WING_PORT, gunForward } from './airframe.ts'
 import type { FlightMod, FrameKind } from './airframe.ts'
-import { MONO, NEON, PIXEL, STARDUST, drawPixelPilot, type Era } from './visual-era.ts'
+import { paintingFor } from './scenery.ts'
+import { ACID_LIME } from './acid-art.ts'
+import { ACID, MONO, NEON, PIXEL, STARDUST, drawPixelPilot, type Era } from './visual-era.ts'
 import type { VectorRenderer } from './renderer.ts'
 
 // Local points are (forward, starboard). Shape layers share their hardpoints
@@ -68,7 +70,8 @@ export function drawAirframe(r: VectorRenderer, x: number, y: number, angle: num
   era?: Era, modeled = false): void {
   const pixels = era !== undefined && era <= PIXEL
   const luminous = era !== undefined && era >= NEON
-  const trimLight = era === STARDUST ? '#d1adff' : '#51ffec'
+  const trimLight = (era !== undefined && paintingFor(era)?.leading) ||
+    (era === ACID ? ACID_LIME : era === STARDUST ? '#d1adff' : '#51ffec')
   const c = Math.cos(angle) * scale, s = Math.sin(angle) * scale
   const bank = flight?.bank ?? 0
   // Foreshorten just the near outer wing. The cockpit and main gun stay on axis.

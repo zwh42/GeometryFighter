@@ -21,7 +21,7 @@ const outputName = (itchDemo ? undefined : process.argv[2]) || `wechat-${package
 if (!/^[a-zA-Z0-9._-]+$/.test(outputName) || ['.', '..', 'web-preview'].includes(outputName)) {
   throw new Error(`Invalid output name: ${outputName}`)
 }
-const { WEB_ICON, fontFiles, copyFontFiles, finishWebPackage } = require('./web-package.js')
+const { WEB_ICON, fontFiles, copyScenery, copyFontFiles, finishWebPackage } = require('./web-package.js')
 // WeChat loads this directory as the open data domain (game.json's
 // openDataContext). It is a top-level folder, never a subpackage.
 const OPEN_DATA_DIRECTORY = 'open-data'
@@ -35,10 +35,8 @@ const distDirectory = join(project, 'temp', `${target}-dist`)
 const buildRoot = join(project, 'build')
 const wechatOutput = join(buildRoot, outputName)
 const webOutput = join(buildRoot, 'web-preview')
-// WeChat Mini Game limits: main <= 4 MiB, main + ordinary subpackages <= 30 MiB.
-// https://developers.weixin.qq.com/minigame/dev/guide/base-ability/subPackage/useSubPackage.html
-const MAIN_PACKAGE_LIMIT = 4 * 1024 * 1024
-const TOTAL_PACKAGE_LIMIT = 30 * 1024 * 1024
+const { mainBytes: MAIN_PACKAGE_LIMIT, uncompressedBytes: TOTAL_PACKAGE_LIMIT } =
+  require('./release/platforms.json').wechat.limits
 
 function stageSources() {
   rmSync(stageDirectory, { recursive: true, force: true })
@@ -150,6 +148,7 @@ function writeWeChatPackage(bundleSource, openDataBundle, openDataOrder) {
   copyMusic(wechatOutput)
   copyFileSync(join(project, 'music', 'game.js'), join(wechatOutput, 'music', 'game.js'))
   copyFontFiles(wechatOutput)
+  copyScenery(wechatOutput)
   copyFileSync(join(project, SHARE_IMAGE), join(wechatOutput, 'share.png'))
   const openDataDirectory = join(wechatOutput, OPEN_DATA_DIRECTORY)
   mkdirSync(openDataDirectory, { recursive: true })
@@ -172,10 +171,10 @@ function checkPackageSize() {
   const musicBytes = directoryBytes(join(wechatOutput, 'music'))
   const mainBytes = totalBytes - musicBytes
   if (mainBytes > MAIN_PACKAGE_LIMIT) {
-    throw new Error(`WeChat main package exceeds 4 MiB: ${mainBytes} bytes`)
+    throw new Error(`WeChat main package exceeds ${MAIN_PACKAGE_LIMIT} bytes: ${mainBytes} bytes`)
   }
   if (totalBytes > TOTAL_PACKAGE_LIMIT) {
-    throw new Error(`WeChat total package exceeds 30 MiB: ${totalBytes} bytes`)
+    throw new Error(`WeChat total package exceeds ${TOTAL_PACKAGE_LIMIT} bytes: ${totalBytes} bytes`)
   }
   process.stdout.write(`Package sizes (bytes): ${JSON.stringify({ main: mainBytes, music: musicBytes, total: totalBytes, mainLimit: MAIN_PACKAGE_LIMIT, totalLimit: TOTAL_PACKAGE_LIMIT })}\n`)
 }
@@ -192,6 +191,7 @@ function writeWebPackage(bundleSource, gameName) {
   mkdirSync(webOutput, { recursive: true })
   writeFileSync(join(webOutput, 'game.js'), `${bundleSource}\n`)
   copyFontFiles(webOutput)
+  copyScenery(webOutput)
   copyMusic(webOutput)
   copyFileSync(join(project, WEB_ICON), join(webOutput, 'icon.png'))
   writeFileSync(join(webOutput, 'play.html'), `<!doctype html>
@@ -224,7 +224,7 @@ canvas { position: fixed; inset: 0; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="${gameName}。战机自动开火。拖动下半屏或按方向键移动。"></canvas>
+<canvas id="game" aria-label="${gameName}。战机自动开火。拖动下半屏或按方向键移动。轻推摇杆或按住 Shift 聚焦换色。满能时点右下角或按空格清弹。按 P 暂停。"></canvas>
 <noscript>请启用 JavaScript 以游玩《${gameName}》。</noscript>
 <script src="game.js"></script>
 </body>

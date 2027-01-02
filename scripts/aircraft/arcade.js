@@ -6,7 +6,75 @@ const black = 0x0a1022, white = 0xeefff8
 const cobalt = 0x254ddd, cyan = 0x41dbff, purple = 0x6529a8, rose = 0xff3984
 const tomato = 0xeb3730, gold = 0xffb529, lemon = 0xffff88, mint = 0x62fc86, pine = 0x088496
 
-function mono(p, role, pilot, boss) {
+// Half masks, read from the centre out. Leave the ports and the space
+// between the antennae open even when a craft is only twenty texels wide.
+const masks = {
+  scout: [
+    ['..##', '.###', '####..#', '#..####', '#..#.###', '#####..#', '###....#', '#####', '..#.#', '.##.##'],
+    ['......##', '....###', '#..###', '######..#', '..##.####', '#.####', '####..##', '##..##.##', '#..##']
+  ],
+  flanker: [
+    ['.##', '..##', '########', '##..#####', '##....#.#', '####...##', '.####..##', '...#####', '........#'],
+    ['.......#', '....#..#', '.###..##', '###.###', '#..#####', '.##....##', '#########', '..#.##', '.....###', '.......##']
+  ],
+  dive: [
+    ['.##', '.##', '##', '#####', '##.###', '##..##', '######', '####.##', '.##..##', '.##..#', '..###', '...##', '....#'],
+    ['#', '##', '###', '####..#', '#..#..#', '..#####', '####.##', '##...##', '#####.#', '.###.##', '....##', '...##']
+  ],
+  interceptor: [
+    ['#', '#', '##', '##', '###', '.##', '.###', '##.#', '#..##', '######', '##.####', '.##..###', '.#....##', '.......#'],
+    ['..#', '..#', '#.##', '####', '##.#', '.#.#', '.###', '##.##', '#####', '#..##', '####', '###', '.###', '...##', '....##']
+  ],
+  weaver: [
+    ['....##', '.....##', '###...#', '#######', '#..#.###', '.##..#.#', '########', '.##..##', '.....##', '....##', '...##'],
+    ['..##', '.#.##', '.#..##', '..#..##', '####..##', '#..#####', '###....##', '.###.###', '...####', '.###..##', '.#.....##']
+  ],
+  shield: [
+    ['#####', '#######', '....####', '###...##', '#..##..#', '..###..#', '########', '#...###', '#####', '.#..##', '##...#'],
+    ['###', '#####', '##..###', '#.##.###', '######.##', '#....####', '###...###', '..#####', '###..###', '.##...##', '.......#']
+  ],
+  serpent: [
+    ['...##', '..##', '.###', '####', '#..##', '##..##', '.#####', '###.###', '#..###', '####', '.##', '#']
+  ]
+}
+
+function invader(p, role, series) {
+  const rows = masks[role]?.[series - 1]
+  if (rows) {
+    p.mirror(() => rows.forEach((row, y) => {
+      for (let i = 0; i < row.length; i++) {
+        if (row[i] === '#') p.rect(white, i * 5, (y - (rows.length >> 1)) * 5, 5, 5)
+      }
+    }))
+  } else {
+    const arms = role === 'spinner' ? 4 : role === 'mine' ? 6 : 3
+    for (let i = 0; i < arms; i++) {
+      const a = (i + (series === 1 ? 0.5 : 0)) * Math.PI * 2 / arms
+      const cell = (r, t, w) => p.rect(white, Math.round(r*Math.cos(a) - t*Math.sin(a) - w/2) * 5,
+        Math.round(r*Math.sin(a) + t*Math.cos(a) - w/2) * 5, w*5, w*5)
+      for (let j = 2; j <= 7; j++) cell(j, 0, 2)
+      if (series === 1) {
+        cell(6, 0, 4)
+        cell(6, 2, 2)
+        cell(6, -2, 2)
+      } else if (role === 'spinner') {
+        cell(5, 0, 3)
+        cell(6, 0, 3)
+      } else {
+        cell(5, 2, 2)
+        cell(6, 3, 2)
+        cell(7, 3, 2)
+      }
+    }
+    p.rect(white, -17, -17, 34, 34)
+    p.rect(black, -10, -10, 20, 20)
+    if (series === 2) p.rect(white, -5, -5, 10, 10)
+  }
+  p.rim(black)
+}
+
+function mono(p, role, pilot, boss, series) {
+  if (series) return invader(p, role, series)
   const block = (x, y, w, h, ink = white) => p.rect(ink, 5 * x, 5 * y, w * 5, h * 5)
   const twin = role === 'relay' || role === 'weaver' || role === 'scythe'
   const wide = role === 'shear' || role === 'flanker' || role === 'wing'
@@ -101,7 +169,81 @@ function mono(p, role, pilot, boss) {
   p.rim(black)
 }
 
-function pixel(p, role, pilot, boss) {
+// Beetle shells and moth wings. Keep one bright pair of eyes towards the
+// nose, and use the outer silhouette to distinguish the two broods.
+function beetle(p, role, series) {
+  const curled = series === 2
+  const arms = { spinner: 4, wanderer: 3, mine: 6 }[role]
+  const hot = role === 'shield' || role === 'dive' || role === 'mine'
+  const [dark, body, gleam] = hot ? [tomato, gold, lemon]
+    : role === 'scout' || role === 'weaver' || role === 'wanderer' ? [pine, mint, cyan] : [purple, rose, gold]
+  if (arms) {
+    for (let i = 0; i < arms; i++) {
+      const a = (i + (curled ? 0 : 0.5)) * 2 * Math.PI / arms
+      const at = (r, s) => [r*Math.cos(a) - s*Math.sin(a), r*Math.sin(a) + s*Math.cos(a)]
+      if (curled) {
+        p.line(dark, 13, 0, 0, ...at(24, -9), ...at(35, 0), ...at(26, 15))
+        p.line(body, 7, ...at(15, -7), ...at(24, -10), ...at(36, -1))
+        p.oval(gleam, ...at(28, 14), 5)
+      } else {
+        p.line(dark, 11, ...at(6, 0), ...at(26, 0))
+        p.poly(dark, ...at(7, 0), ...at(28, -15), ...at(43, 0), ...at(28, 15))
+        p.poly(body, ...at(13, 0), ...at(29, -12), ...at(43, 0), ...at(28, 9))
+        p.oval(black, ...at(29, 0), 6)
+        p.oval(lemon, ...at(33, -2), 4)
+      }
+    }
+    p.oval(black, 0, 0, 18)
+    p.oval(dark, 0, 0, 14)
+    p.oval(gold, 0, 0, 9)
+    p.oval(white, -2, -2, 6)
+  } else {
+    // Width, leading tip, trailing tip, abdomen and horns.
+    const plans = {
+      scout: [[33,-28,21,25,13],[42,3,31,19,28]],
+      flanker: [[43,-11,2,18,34],[40,-30,2,26,10]],
+      dive: [[25,-3,35,37,31],[30,-22,30,31,22]],
+      interceptor: [[24,20,39,31,38],[34,11,23,40,27]],
+      weaver: [[44,-33,-7,31,18],[39,-25,39,23,30]],
+      shield: [[38,-24,19,19,33],[44,-9,9,28,15]],
+      serpent: [[24,-17,9,35,39]]
+    }
+    const [x, y, tip, tail, horn] = plans[role][series - 1]
+    p.mirror(() => {
+      p.line(body, 6, 5, -11, 12, -horn, 20, -horn)
+      p.line(dark, 11, 7, -2, x - 12, (tip + y) / 2)
+      if (role === 'weaver' || role === 'shield') {
+        p.oval(dark, 23, 19, 12, 17)
+        p.oval(body, 23, 15, 8, 13)
+      }
+      if (curled) {
+        p.poly(dark, 5, -11, x, y, x - 6, tip, 15, 17, 4, 6)
+        p.line(body, 8, 9, -8, x - 4, y + 3, x - 10, tip - 4)
+        p.line(gleam, 4, 11, -11, x - 4, y)
+      } else {
+        p.oval(dark, x - 13, (tip + y) / 2, 14, (tip - y) / 2 + 5)
+        p.oval(body, x - 13, (tip + y) / 2 - 4, 11, (tip - y) / 2 + 2)
+        p.line(gleam, 6, 9, -6, x - 12, y)
+      }
+      p.oval(black, x - 12, (y + tip) / 2, 5)
+      p.oval(lemon, x - 13, (y + tip) / 2 - 3, 3)
+    })
+    p.poly(black, -14, 0, 0, tail + 4, 14, 0)
+    p.poly(dark, -11, 0, 0, tail, 11, 0)
+    p.rect(body, -7, 9, 14, 5)
+    if (tail > 26) p.rect(gleam, -4, 19, 8, 5)
+    p.oval(black, 0, -6, 16, 15)
+    p.oval(dark, 0, -10, 13, 10)
+    p.mirror(() => {
+      p.rect(gold, 2, -13, 10, 9)
+      p.rect(white, 3, -12, 6, 5)
+    })
+  }
+  p.rim(black)
+}
+
+function pixel(p, role, pilot, boss, series) {
+  if (series) return beetle(p, role, series)
   const twin = role === 'relay' || role === 'weaver' || role === 'scythe'
   const wide = role === 'shear' || role === 'flanker' || role === 'wing'
   const dart = role === 'lance' || role === 'interceptor'

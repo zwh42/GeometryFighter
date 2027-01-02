@@ -3,7 +3,7 @@ import type { DomCanvas, WebDocument, WebWindow, WindowMetrics } from './platfor
 import { webMusic } from './web-music.ts'
 
 // These settings match the Xiaohongshu release form. The client rechecks eligibility.
-export const XHS_RELEASE = { version: '4.0.0', rewardEnabled: true } as const
+export const XHS_RELEASE = { version: '4.3.0', rewardEnabled: true } as const
 export const XHS_TRACKS = ['music/bgm.mp3', 'music/grid-runner-pulse.mp3', 'music/neon-vector-space.mp3', 'music/gravity-coin-alt.mp3']
 
 interface Rect { width: number; height: number; bottom: number; top: number }

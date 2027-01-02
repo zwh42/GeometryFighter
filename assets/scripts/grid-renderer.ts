@@ -3,9 +3,13 @@
 // stepping, and stadium border rendering.
 
 import type { ArenaDepth } from './arena-depth.ts'
+import { ACID_LIME, drawAcidSignal } from './acid-art.ts'
+import { paintingFor } from './scenery.ts'
+import { drawScenery } from './scenery-art.ts'
 import type { BeatState, Vector } from './core-types.ts'
 import { COLORS, ENEMY_ART_RADIUS, GRID_LINES, LAYOUT, STROKES } from './design-tokens.ts'
 import type { FireworkEffects, RgbTuple, Shockwave } from './effects.ts'
+import type { FrameOptions } from './gl-surface.ts'
 import {
   GRID_SPACING,
   GridWellField,
@@ -18,7 +22,7 @@ import { parseHexRgb, type VectorRenderer } from './renderer.ts'
 import { clamp, length, type GeometryWorld } from './simulation.ts'
 import type { Synth } from './synth.ts'
 import {
-  COAST,
+  ACID,
   FACET,
   MONO,
   NEON,
@@ -76,6 +80,7 @@ export interface GridRenderContext {
   readonly themeGridRgb: RgbTuple
   readonly themeEdgeRgb: RgbTuple
   readonly hasAircraftLayer: boolean
+  readonly frameOptions: Pick<FrameOptions, 'acid' | 'scenery'>
   dustBeat: BeatState | null
 }
 
@@ -88,7 +93,9 @@ export function renderGridLayer(ctx: GridRenderContext, renderer: VectorRenderer
 
   const { eyeX, eyeY, time } = ctx.arenaDepth
   const run = ctx.world.expedition
+  const scene = paintingFor(ctx.era)
   const elapsed = ctx.world.elapsed
+  const quality = ctx.compactArt ? Math.min(1, ctx.qualityTier) : ctx.qualityTier
   renderer.setBlendMode('alpha')
   if (ctx.era <= PIXEL) {
     drawDotField(renderer, ctx.gridLattice, width, height, elapsed, ctx.themeStarsPacked,
@@ -98,10 +105,14 @@ export function renderGridLayer(ctx: GridRenderContext, renderer: VectorRenderer
   } else if (ctx.era === NEON) {
     drawGridLatticeLayer(ctx, renderer, false)
     if (ctx.qualityTier >= 1 && ctx.world.state === 'title') drawFineGridLayer(ctx, renderer)
+  } else if (ctx.era === ACID) {
+    const acid = ctx.frameOptions.acid
+    drawAcidSignal(renderer, width, height, elapsed, acid ? quality : 0, acid?.fade ?? unfold(run))
+  } else if (scene) {
+    drawScenery(renderer, scene, width, height, elapsed, quality, unfold(run), !!ctx.frameOptions.scenery)
   } else if (run && (ctx.era === STARDUST || !ctx.hasAircraftLayer)) {
     // Route colours already belong to this seed. No random rolls or particle allocations.
     const tint = run.stages[Math.max(0, visualSector(run) - 1)]?.color
-    const quality = ctx.compactArt ? Math.min(1, ctx.qualityTier) : ctx.qualityTier
     if (ctx.world.state === 'playing' && !ctx.world.inDeathPause) ctx.dustBeat = ctx.synth.beatSnapshot()
     drawStardust(renderer, width, height, elapsed, ctx.dustBeat,
       tint ? parseHexRgb(tint) : ctx.themeStarsPacked, quality, unfold(run))
@@ -125,9 +136,11 @@ export function renderGridLayer(ctx: GridRenderContext, renderer: VectorRenderer
   const outerBottom = -height * 0.5 + LAYOUT.arenaInset
   const outerW = width - LAYOUT.arenaInset * 2
   const outerH = height - LAYOUT.arenaInset * 2
-  if (ctx.era <= FACET || ctx.era >= COAST) {
-    if (ctx.era === PAPER && !warning && !ctx.borderPulse) renderer.setColor(COLORS.white, 135)
+  if (ctx.era !== NEON && ctx.era !== STARDUST) {
+    if (scene && !warning && !ctx.borderPulse) renderer.setColor(scene.leading, 116)
+    else if (ctx.era === PAPER && !warning && !ctx.borderPulse) renderer.setColor(COLORS.white, 135)
     else if (ctx.era === MONO && !warning && !ctx.borderPulse) renderer.setColor('#acced6', 144)
+    else if (ctx.era === ACID && !warning && !ctx.borderPulse) renderer.setColor(ACID_LIME, 172)
     else renderer.setRgb(edgeR, edgeG, edgeB, 224)
     renderer.setWidth(STROKES.gridBoundary + Math.max(ctx.borderPulse, warning) * 4)
     renderer.rectStroke(outerLeft, outerBottom, outerW, outerH)

@@ -1,3 +1,4 @@
+import { BAY, RAIL, fasteners, panel, slot } from './pixel-ui.ts'
 import type { PlatformHost, TouchPoint } from './platform.ts'
 import type { VectorRenderer } from './renderer.ts'
 import { TextLabel } from './text-surface.ts'
@@ -76,21 +77,14 @@ export class RevivePanel {
     renderer.setBlendMode('alpha')
     renderer.setColor('#010914', 180)
     renderer.rectFill(-width / 2, -height / 2, width, height)
-    renderer.setColor('#071a29', 247)
-    renderer.rectFill(-303, -267, 606, 534)
-    renderer.setWidth(2)
-    renderer.setColor('#387689')
-    renderer.rectStroke(-303, -267, 606, 534)
+    panel(renderer, -303, -267, 606, 534, RAIL, BAY)
+    fasteners(renderer, -303, -267, 606, 534)
     renderer.setColor('#ff696f')
     for (const side of [-1, 1]) {
-      renderer.rectFill(side * 203 - 51, 187, 102, 3)
-      renderer.disc(side * 133, 188, 5, 6)
+      renderer.rectFill(side * 164, 184, side * 83, 8)
+      renderer.rectFill(side * 142, 180, side * 12, 16)
     }
-    renderer.setColor('#43e9e4')
-    renderer.rectFill(-HALF_WIDTH, ACTION_Y - HALF_HEIGHT, HALF_WIDTH * 2, HALF_HEIGHT * 2)
-    if (!this.busy) {
-      renderer.setColor('#6898ab')
-      renderer.rectStroke(-HALF_WIDTH, EXIT_Y - HALF_HEIGHT, HALF_WIDTH * 2, HALF_HEIGHT * 2)
-    }
+    slot(renderer, -HALF_WIDTH, ACTION_Y - HALF_HEIGHT, HALF_WIDTH * 2, HALF_HEIGHT * 2, '#91fff5', '#52dbd7')
+    if (!this.busy) slot(renderer, -HALF_WIDTH, EXIT_Y - HALF_HEIGHT, HALF_WIDTH * 2, HALF_HEIGHT * 2, RAIL)
   }
 }

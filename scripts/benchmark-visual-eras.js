@@ -2,14 +2,17 @@
 
 // Compare two source trees with identical frozen encounters. This times CPU-side
 // rendering, not the GPU, presentation, device heat or the game's frame rate.
-// node scripts/benchmark-visual-eras.js [path/to/assets/scripts] [--direct]
+// node scripts/benchmark-visual-eras.js [path/to/assets/scripts] [--direct] [--fallback]
 const { performance } = require('node:perf_hooks')
 const { resolve } = require('node:path')
 
 const scenes = [
   // Name, elapsed time, bosses down, visual seed. Keep old combat fixtures comparable.
-  ['mono', 1, 0, 213], ['pixel', 16, 0, 14], ['facet', 50, 1, 36], ['neon', 90, 2, 25],
-  ['stardust', 130, 3, 35], ['coast', 160, 4, 100], ['paper', 190, 5, 20]
+  ['mono', 1, 0, 321], ['pixel', 16, 0, 214], ['facet', 50, 1, 529], ['neon', 90, 2, 838],
+  ['stardust', 130, 3, 425], ['coast', 160, 4, 43], ['paper', 190, 5, 797], ['acid', 220, 6, 73],
+  ['carnival', 250, 7, 399], ['belfry', 280, 8, 590], ['highland', 310, 9, 164], ['basalt', 340, 10, 152],
+  ['harvest', 370, 11, 24], ['wash', 400, 12, 624], ['grove', 430, 13, 505], ['dunes', 460, 14, 43],
+  ['silhouette', 490, 15, 350], ['press', 520, 16, 176]
 ]
 
 function stageScene(app, BossFight, index, dense) {
@@ -17,8 +20,10 @@ function stageScene(app, BossFight, index, dense) {
   app.runHandsFreeDemo(false)
   app.demoMode = null
   if (app.eras) {
-    // The five-style prototype used a shorter shuffle with different seeds.
-    const seed = app.eras.cards.length === 5 ? [12, 2, 9, 3, 12][index] : visualSeed
+    // Match both the sector and the incoming boss across historical shuffles.
+    const legacy = { 5: [12, 2, 9, 3, 12], 7: [213, 14, 36, 25, 35, 100, 20],
+      8: [727, 134, 43, 51, 107, 12, 100, 2] }
+    const seed = legacy[app.eras.cards.length]?.[index] ?? visualSeed
     app.eras = new app.eras.constructor(seed)
     if (app.eras.at(cleared) !== index) throw Error('Mismatch in visual benchmark fixture')
   }
@@ -27,7 +32,8 @@ function stageScene(app, BossFight, index, dense) {
   app.time = world.elapsed = elapsed
   world.wave = cleared + 1
   run.cleared = cleared
-  run.extend()
+  // Preserve the original fixture's extra block, then cover later sectors too.
+  do { run.extend() } while (run.stages.length <= cleared)
   if (index) world.build.install(1)
   world.player.y = -220
   world.enemies.length = 0
@@ -47,7 +53,7 @@ function stageScene(app, BossFight, index, dense) {
   app.updateInterface(0)
 }
 
-function benchmark(source, instanced) {
+function benchmark(source, instanced, fallback) {
   const { GameApp } = require(resolve(source, 'game-app.ts'))
   const { BossFight } = require(resolve(source, 'boss-run.ts'))
   const original = Math.random
@@ -63,7 +69,7 @@ function benchmark(source, instanced) {
           createRaster: (width, height) => ({ width, height }),
           rasterizeLabel: label => { label.dirty = false },
           storageGet: () => '', storageSet() {}, now: () => performance.now()
-        }, { drawFrame() {} })
+        }, { drawFrame() {}, prepareScenery: current => !fallback && Boolean(current) })
         // The linear release had no deck. Never label a repeated final
         // starfield in a previous build as the harbor or paper stage.
         if (index >= (app.eras?.cards.length ?? 5)) break
@@ -94,7 +100,7 @@ function benchmark(source, instanced) {
 
 if (require.main === module) {
   const src = process.argv.slice(2).find(arg => !arg.startsWith('--')) || resolve(__dirname, '../assets/scripts')
-  console.log(JSON.stringify(benchmark(src, !process.argv.includes('--direct'))))
+  console.log(JSON.stringify(benchmark(src, !process.argv.includes('--direct'), process.argv.includes('--fallback'))))
 }
 
 module.exports = { stageScene, scenes }

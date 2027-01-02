@@ -1,6 +1,6 @@
 'use strict'
 
-// Render the release mix and a reference with only the new layers muted.
+// Render the release mix and a reference with only the eight ElevenLabs layers muted.
 const { execFileSync, spawnSync } = require('node:child_process')
 const { mkdirSync, readFileSync, cpSync } = require('node:fs')
 const { join, resolve } = require('node:path')
@@ -42,9 +42,11 @@ const sequence = [
 ]
 const mixes = banks.map(bank => {
   const stereo = new Float32Array(18 * rate * 2)
+  let round = 0, blast = 0
   for (const [ms, cue, variant = 0, pan = 0] of sequence) {
     const sound = bank[cue]
-    const pcm = sound.render(variant)
+    const take = cue === 'bullet' ? round++ : cue.endsWith('Blast') ? blast++ : 0
+    const pcm = sound.render(variant, take % sound.takes)
     const offset = Math.round(rate * ms / 1000)
     const angle = (pan + 1) * Math.PI / 4
     for (let i = 0; i < pcm.length; i++) {
@@ -70,7 +72,7 @@ const loudness = mixes.map(pcm => {
 })
 for (const [i, pcm] of mixes.entries()) {
   const gain = 0.78 / peak * 10 ** ((Math.min(...loudness) - loudness[i]) / 20)
-  const title = i ? 'Nova Breach · SFX by elevenlabs.io' : 'Nova Breach · Space combat'
+  const title = i ? 'Nova Breach · Complete mix with elevenlabs.io' : 'Nova Breach · Eight optional layers muted'
   execFileSync('ffmpeg', ['-v','error','-y', ...inputArgs,
     '-af','volume=' + gain, '-b:a','128k','-metadata','title=' + title,
     join(site, i ? 'elevenlabs.mp3' : 'standard.mp3')], { input: Buffer.from(pcm.buffer) })

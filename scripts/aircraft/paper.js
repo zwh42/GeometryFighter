@@ -169,14 +169,82 @@ function rotor(p, role) {
   p.rim(paper)
 }
 
-function missile(p, hostile) {
-  const body = hostile ? lead : blue
-  p.poly(k, 0, -44, 10, -29, 10, 11, 18, 24, 18, 38, 7, 32, 4, 40, -4, 40, -7, 32, -18, 38, -18, 24, -10, 11, -10, -29)
-  p.poly(paper, 0, -38, 6, -27, 6, 17, -6, 17, -6, -27)
-  p.rect(body, -6, -20, 12, 10)
-  p.rect(body, -6, 3, 12, 24)
-  p.line(paper, 3, -3, -20, -3, 16)
-  p.rim(linen)
+// Fabric biplanes and pencil studies of little airships. The rib lines,
+// wing struts and mooring fins have to survive reduction to phone size.
+function squadron(p, role, series) {
+  const count = { spinner: 4, wanderer: 3, mine: 6 }[role]
+  if (count) {
+    for (let i = 0; i < count; i++) {
+      const a = (i + (series === 1 ? 0.5 : 0)) * Math.PI * 2 / count
+      const c = Math.cos(a), s = Math.sin(a)
+      const pt = (x, y) => [x*c - y*s, x*s + y*c]
+      if (series === 1) {
+        p.line(k, 6, 0, 0, ...pt(35, 0))
+        p.oval(k, ...pt(31, 0), 12)
+        p.oval(gray, ...pt(31, 0), 9)
+        p.oval(paper, ...pt(31, 0), 6)
+        p.line(pen, 3, ...pt(31, -9), ...pt(31, 9))
+      } else {
+        p.poly(k, ...pt(6, 2), ...pt(22, -13), ...pt(45, 1), ...pt(27, 11))
+        p.poly(linen, ...pt(12, 1), ...pt(23, -9), ...pt(40, 1), ...pt(26, 7))
+        p.poly(hatch, ...pt(12, 1), ...pt(40, 1), ...pt(26, 7))
+        p.line(k, 2, ...pt(24, -10), ...pt(26, 9))
+      }
+    }
+    p.oval(k, 0, 0, 16)
+    p.oval(gray, 0, 0, 11)
+    p.oval(k, 0, 0, 8)
+    p.oval(paper, -2, -2, 4)
+  } else if (series === 1) {
+    const rig = {
+      scout: [39,0,14,61], flanker: [45,-9,7,53], dive: [25,-7,19,70],
+      interceptor: [36,21,12,76], weaver: [42,5,9,49], shield: [42,-3,13,61],
+      serpent: [23,-12,6,64]
+    }
+    const [w, rise, gap, length] = rig[role]
+    p.mirror(() => {
+      const brace = w - 12
+      p.line(pen, 4, brace, rise - 12, brace, gap + rise)
+      p.line(pen, 2, 9, gap, brace, rise - 11, 9, -14)
+      for (const b of [1, 0]) {
+        const x = w - b * 5, y = b ? gap : -12
+        p.poly(k, 0, y - 10, x - 6, y - 8 + rise, x, y + rise, x - 4, y + 8 + rise, 0, y + 10)
+        p.poly(b ? hatch : linen, 0, y - 7, x - 8, y - 5 + rise, x - 3, y + rise, x - 5, y + 4 + rise, 0, y + 6)
+        p.line(pen, 2.4, x - 10, y - 5 + rise, x - 11, y + 6 + rise)
+        p.line(k, 2, 8, y + 2, x - 5, y + 2 + rise)
+      }
+      if (role === 'weaver' || role === 'shield') {
+        p.oval(k, 21, 0, 6, 26)
+        p.oval(gray, 21, 0, 3, 23)
+        if (role === 'weaver') prop(p, 21, -27, 13)
+      }
+    })
+    const nose = -length * 0.48
+    p.oval(k, 0, length * 0.47, 16, 6)
+    p.oval(linen, 0, length * 0.47, 13, 3)
+    fuselage(p, 0, nose, length, gray, false)
+    prop(p, 0, nose - 6, role === 'serpent' ? 10 : 16)
+  } else {
+    const gasbags = {
+      scout: [14,29,31,6], flanker: [11,24,43,-9], dive: [18,34,26,19],
+      interceptor: [11,38,29,23], weaver: [9,30,38,3], shield: [21,29,40,0]
+    }
+    const [r, h, span, lift] = gasbags[role]
+    p.mirror(() => {
+      p.poly(k, 3, -15, span, lift - 4, span - 4, lift + 10, 4, 12)
+      p.line(hatch, 5, 5, -6, span - 4, lift + 1)
+      p.line(k, 8, 0, h - 13, r + 7, h - 1)
+      p.line(linen, 3, 0, h - 13, r + 7, h - 1)
+      if (role === 'weaver') cell(p, 23, -2, 8, 22)
+      else prop(p, span - 9, lift - 6, 9)
+    })
+    cell(p, 0, -3, r, h)
+    p.oval(k, 0, 0, 8, 12)
+    p.oval(gray, -1, -2, 4, 8)
+    p.line(k, 2, -7, -1, 7, -1)
+  }
+  p.rim(k)
+  p.rim(paper)
 }
 
-module.exports = { fighter: airplane, fortress, rotor, missile }
+module.exports = { fighter: airplane, fortress, rotor, squadron }

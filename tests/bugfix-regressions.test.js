@@ -117,15 +117,16 @@ test('high fire-rate buffs do not accumulate unbounded negative fireClock debt',
   assert.ok(world.fireClock >= 0, `fireClock should never accumulate negative debt (got ${world.fireClock})`)
 })
 
-test('AircraftLayer grows dynamically beyond its initial 512-quad capacity without overflow', () => {
+test('AircraftLayer grows dynamically beyond its initial quad capacity without overflow', () => {
   const layer = new AircraftLayer()
   layer.begin(0, 5, null, false)
   const initialLen = layer.data.length
+  const shots = initialLen / FLEET_STRIDE / 6 + 88
   const bullet = { x: 0, y: 0, vx: 0, vy: 600, angle: Math.PI / 2, kind: 'bullet', source: 'player' }
-  for (let i = 0; i < 600; i += 1) {
+  for (let i = 0; i < shots; i += 1) {
     layer.tracer(bullet, false, false)
   }
-  assert.equal(layer.vertices, 600 * 6)
+  assert.equal(layer.vertices, shots * 6)
   assert.ok(layer.data.length >= layer.vertices * FLEET_STRIDE)
   assert.ok(layer.data.length > initialLen)
 })

@@ -7,7 +7,7 @@ export function bootWebGame(createPlatform: (canvas: HTMLCanvasElement) => Platf
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!
   try {
     const platform = createPlatform(canvas)
-    const surface = new GlSurface(platform.glCanvas)
+    const surface = new GlSurface(platform.glCanvas, platform.createImage)
     const app = new GameApp(platform, surface, { localScoresOnly: true })
     app.renderer.setInstanced(surface.instanced)
     app.start()

@@ -546,7 +546,11 @@ export function createOpenDataRuntime(api: OpenDataApi, options: OpenDataRuntime
       const row = shown[index]
       const rank = rows.findIndex(other => other.score === row.score) + 1
       const top = index * ROW_HEIGHT
+      context.fillStyle = '#213d5e'
+      context.fillRect(12, top + ROW_HEIGHT - 2, width - 24, 2)
       if (row.self) {
+        context.fillStyle = INK.self
+        context.fillRect(4, top + 10, 4, ROW_HEIGHT - 20)
         context.fillStyle = 'rgba(185, 255, 54, 0.16)'
         context.fillRect(8, top + 4, width - 16, ROW_HEIGHT - 8)
       }
@@ -634,6 +638,9 @@ export function createOpenDataRuntime(api: OpenDataApi, options: OpenDataRuntime
     const image = row.avatar === '' ? undefined : avatars.get(row.avatar)
     const loaded = image !== undefined && image !== null && image.width > 0 && image.height > 0
     context.save()
+    // A square mounting plate leaves the original friend picture intact.
+    context.fillStyle = '#3d617e'
+    context.fillRect(x - 2, y - 2, AVATAR_SIZE + 4, AVATAR_SIZE + 4)
     context.beginPath()
     context.arc(x + AVATAR_SIZE / 2, y + AVATAR_SIZE / 2, AVATAR_SIZE / 2, 0, Math.PI * 2)
     context.closePath()

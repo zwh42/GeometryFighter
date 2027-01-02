@@ -6,8 +6,9 @@ const { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync }
 const { join, resolve } = require('node:path')
 const { GAME_NAME } = require('../assets/scripts/branding.ts')
 const { XHS_TRACKS, XHS_RELEASE } = require('../assets/scripts/xhs-platform.ts')
-const { fontFiles } = require('./web-package.js')
+const { fontFiles, copyScenery } = require('./web-package.js')
 const { version } = XHS_RELEASE
+const { zipBytes: ZIP_LIMIT } = require('./release/platforms.json').xhs.limits
 
 const project = resolve(__dirname, '..')
 const root = join(project, 'build', 'xhs')
@@ -25,7 +26,7 @@ buildSync({
 const game = readFileSync(join(output, 'game.js'), 'utf8')
 if (/\b(localStorage|sessionStorage|XMLHttpRequest|WebSocket|WebAssembly|indexedDB|globalThis)\b|\b(fetch|eval|Function)\(/.test(game))
   throw Error('Unsupported Web API in the mini tool')
-const files = ['index.html', 'game.js', 'fonts/licenses.json', ...XHS_TRACKS]
+const files = ['index.html', 'game.js', 'fonts/licenses.json', ...copyScenery(output), ...XHS_TRACKS]
 const licenses = {}
 for (const font of fontFiles) {
   if (font.endsWith('.txt')) {
@@ -40,5 +41,5 @@ writeFileSync(join(output, 'fonts/licenses.json'), JSON.stringify(licenses))
 for (const path of XHS_TRACKS) copyFileSync(join(project, path), join(output, path))
 rmSync(zip, { force: true })
 execFileSync('zip', ['-q', '-X', zip, ...files], { cwd: output })
-if (statSync(zip).size > 10000000) throw Error('ZIP exceeds the 10 MB upload limit')
+if (statSync(zip).size > ZIP_LIMIT) throw Error(`ZIP exceeds the ${ZIP_LIMIT} byte upload limit`)
 console.log('小红书小工具', zip)

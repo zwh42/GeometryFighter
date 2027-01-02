@@ -1,5 +1,5 @@
 // HUD text renders through offscreen 2D canvases rasterized only when their
-// string or color changes, then composited as textured quads by the GL layer.
+// string or palette changes, then composited as textured quads by the GL layer.
 // This module owns label state only; the platform layer performs rasterization.
 
 export interface LabelConfig {
@@ -35,6 +35,7 @@ export class TextLabel {
   // shell drives it from titleGlowPulse, so it never touches rasterization.
   glow = 0
   private needsRaster = true
+  private onPaper = false
   private completedRasterRevision = 0
   readonly pixelWidth: number
   readonly pixelHeight: number
@@ -61,6 +62,14 @@ export class TextLabel {
 
   get rasterRevision(): number {
     return this.completedRasterRevision
+  }
+
+  get paper(): boolean { return this.onPaper }
+
+  set paper(value: boolean) {
+    if (this.onPaper === value) return
+    this.onPaper = value
+    this.dirty = true
   }
 
   setText(value: string): void {
